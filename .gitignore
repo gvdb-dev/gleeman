@@ -1,0 +1,8 @@
+.DS_Store
+.build/
+DerivedData/
+xcuserdata/
+build/
+
+# The private repository is kept in this folder, with its own history.
+/internal/

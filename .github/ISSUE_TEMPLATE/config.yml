@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ask a question
+    url: https://github.com/gvdb-dev/gleeman/discussions
+    about: How to do something, or whether Gleeman can.
+  - name: No GitHub account? Email
+    url: mailto:hello@gvdb.dev
+    about: Write to us instead. Use this for anything private too, such as an order or your email address, which should not go in a public issue.

@@ -1,0 +1,53 @@
+name: Something went wrong
+description: The app did something you did not expect, or failed to do something.
+labels: [bug]
+body:
+  - type: textarea
+    id: did
+    attributes:
+      label: What you did
+      description: The steps, as far as you remember them.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What you saw or heard, including the words of any message. A screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected instead
+  - type: input
+    id: version
+    attributes:
+      label: Gleeman version
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: iPhone model and iOS version
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where you were listening
+      options:
+        - The phone itself or headphones
+        - CarPlay
+        - A car or speaker over Bluetooth
+        - Somewhere else
+  - type: dropdown
+    id: source
+    attributes:
+      label: Where the book came from
+      options:
+        - A file on the phone
+        - iCloud Drive
+        - An Audiobookshelf server
+        - VoxCarrel
+        - Not sure
