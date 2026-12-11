@@ -18,6 +18,8 @@ enum SleepLength: Equatable {
     /// When the sleep timer stops the book, if it is on.
     private(set) var sleepEnds: Date?
     private(set) var sleepLength: SleepLength?
+    /// The place before the last big jump, while it is still on offer.
+    private(set) var wayBack: WayBack?
 
     @ObservationIgnored var onPlay: () -> Void = {}
     @ObservationIgnored var onPause: () -> Void = {}
@@ -35,6 +37,8 @@ enum SleepLength: Equatable {
     @ObservationIgnored private let player = AVPlayer()
     @ObservationIgnored private var watching: NSKeyValueObservation?
     @ObservationIgnored private var heard: [ClosedRange<Double>] = []
+    @ObservationIgnored private var jumps = Jumps()
+    @ObservationIgnored private var fading: Task<Void, Never>?
     @ObservationIgnored private var pausedAt = Date.distantPast
     @ObservationIgnored private var wantsToPlay = false
     @ObservationIgnored private var cutOff = false
@@ -75,6 +79,8 @@ enum SleepLength: Equatable {
         await save()
         let saved = await places.place(for: book.id)
         self.book = book
+        jumps.forget()
+        offerChanged()
         place = min(saved.seconds, max(0, book.duration - 1))
         heard = saved.heard
         pausedAt = saved.saved
@@ -146,12 +152,37 @@ enum SleepLength: Equatable {
         remote.skipBackwardCommand.preferredIntervals = [NSNumber(value: Settings.skipBack)]
     }
 
-    func skip(_ seconds: Double) { seek(to: place + seconds) }
+    /// The short skips never leave a way back, whatever their length.
+    func skip(_ seconds: Double) { seek(to: place + seconds, remember: false) }
 
-    func seek(to seconds: Double) {
+    func seek(to seconds: Double, remember: Bool = true) {
         guard let book else { return }
-        move(to: min(max(0, seconds), max(0, book.duration - 1)))
+        let target = min(max(0, seconds), max(0, book.duration - 1))
+        if remember {
+            jumps.moved(from: place, to: target, at: .now)
+            offerChanged()
+        }
+        move(to: target)
         Task { await save() }
+    }
+
+    /// Returns to the place before the last big jump, or forward again after doing so.
+    func takeWayBack() {
+        guard let target = jumps.take(from: place, at: .now) else { return offerChanged() }
+        offerChanged()
+        move(to: target)
+        Task { await save() }
+    }
+
+    private func offerChanged() {
+        wayBack = jumps.offer(at: .now)
+        fading?.cancel()
+        guard wayBack != nil else { return }
+        fading = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Jumps.lasts))
+            guard !Task.isCancelled, let self else { return }
+            self.wayBack = self.jumps.offer(at: .now)
+        }
     }
 
     func nextChapter() {

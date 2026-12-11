@@ -38,7 +38,7 @@ struct SettingsScreen: View {
 
                 group("Listening", [
                     ("Skip back", AnyView(choice($skipBack, lengths) { "\(Int($0)) s" }), nil),
-                    ("Skip forward", AnyView(choice($skipForward, lengths) { "\(Int($0)) s" }), nil),
+                    ("Skip forward", AnyView(choice($skipForward, lengths) { "\(Int($0)) s" }), "Hold either skip button to change chapter."),
                     ("Speed for new books", AnyView(choice($defaultSpeed, [0.8, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2]) { Words.speed($0) }), nil),
                     ("Sleep timer starts at", AnyView(choice($sleepDefault, [5, 15, 30, 45, 60]) { "\($0) min" }), nil),
                     ("Go back a little after a pause", AnyView(toggle($restartEarlier)), "A few seconds after a break, more after a day."),

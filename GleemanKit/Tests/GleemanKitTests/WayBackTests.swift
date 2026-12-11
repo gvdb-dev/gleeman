@@ -1,0 +1,80 @@
+import Foundation
+import Testing
+@testable import GleemanKit
+
+private let noon = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+@Suite struct WayBackTests {
+    @Test func aBigJumpOffersTheWayBack() {
+        var jumps = Jumps()
+        jumps.moved(from: 760, to: 1800, at: noon)
+        #expect(jumps.offer(at: noon) == WayBack(place: 760, forward: false))
+    }
+
+    @Test func aJumpBackwardsOffersTheWayBackToo() {
+        var jumps = Jumps()
+        jumps.moved(from: 1800, to: 900, at: noon)
+        #expect(jumps.offer(at: noon) == WayBack(place: 1800, forward: false))
+    }
+
+    @Test func aJumpOfAMinuteOrLessOffersNothing() {
+        var jumps = Jumps()
+        jumps.moved(from: 760, to: 820, at: noon)
+        #expect(jumps.offer(at: noon) == nil)
+    }
+
+    @Test func aSmallJumpLeavesAnEarlierOfferInPlace() {
+        var jumps = Jumps()
+        jumps.moved(from: 760, to: 1800, at: noon)
+        jumps.moved(from: 1800, to: 1830, at: noon + 2)
+        #expect(jumps.offer(at: noon + 3) == WayBack(place: 760, forward: false))
+    }
+
+    @Test func theOfferLastsTenSeconds() {
+        var jumps = Jumps()
+        jumps.moved(from: 760, to: 1800, at: noon)
+        #expect(jumps.offer(at: noon + 9.9) != nil)
+        #expect(jumps.offer(at: noon + 10) == nil)
+    }
+
+    @Test func aNewBigJumpReplacesTheOffer() {
+        var jumps = Jumps()
+        jumps.moved(from: 760, to: 1800, at: noon)
+        jumps.moved(from: 1805, to: 3600, at: noon + 5)
+        #expect(jumps.offer(at: noon + 6) == WayBack(place: 1805, forward: false))
+    }
+
+    @Test func goingBackOffersTheWayForwardOnce() {
+        var jumps = Jumps()
+        jumps.moved(from: 760, to: 1800, at: noon)
+        #expect(jumps.take(from: 1803, at: noon + 3) == 760)
+        #expect(jumps.offer(at: noon + 4) == WayBack(place: 1803, forward: true))
+        #expect(jumps.offer(at: noon + 13) == nil)
+        #expect(jumps.take(from: 762, at: noon + 5) == 1803)
+        #expect(jumps.offer(at: noon + 6) == nil)
+    }
+
+    @Test func nothingIsTakenOnceTheOfferHasGone() {
+        var jumps = Jumps()
+        jumps.moved(from: 760, to: 1800, at: noon)
+        #expect(jumps.take(from: 1811, at: noon + 11) == nil)
+    }
+
+    @Test func forgettingClearsTheOffer() {
+        var jumps = Jumps()
+        jumps.moved(from: 760, to: 1800, at: noon)
+        jumps.forget()
+        #expect(jumps.offer(at: noon) == nil)
+    }
+
+    @Test func theWordsNameTheChapterAndTheTimeInIt() {
+        let chapters = [Chapter(title: "Economy", start: 0), Chapter(title: "Sounds", start: 3600), Chapter(title: "Solitude", start: 5500)]
+        #expect(wayBackWords(WayBack(place: 4360, forward: false), chapters: chapters, bookTitle: "Walden") == "Back to Sounds · 12:40")
+        #expect(wayBackWords(WayBack(place: 5500, forward: true), chapters: chapters, bookTitle: "Walden") == "Forward to Solitude · 0:00")
+    }
+
+    @Test func aBookOfOneChapterGetsTheTimeAlone() {
+        let chapters = [Chapter(title: "Walden", start: 0)]
+        #expect(wayBackWords(WayBack(place: 3725, forward: false), chapters: chapters, bookTitle: "Walden") == "Back to 1:02:05")
+    }
+}

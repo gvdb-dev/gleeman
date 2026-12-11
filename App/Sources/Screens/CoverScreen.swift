@@ -10,6 +10,9 @@ struct CoverScreen: View {
     @State private var menu: Popup?
     @State private var sheet: Sheet?
     @State private var scrub: Double?
+    /// Set when a skip button was held, so letting go does not skip as well.
+    @State private var held = false
+    @State private var chapterJumps = 0
     @State private var forAll = false
     /// 1 on the widest phones; smaller where the row would not fit.
     @State private var fit = 1.0
@@ -153,6 +156,8 @@ struct CoverScreen: View {
                 .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .capsule).accessibilityLabel("Marks, \(model.openMarks.count)")
             }
             .padding(.bottom, 14)
+            .overlay(alignment: .topLeading) { wayBack(book).offset(y: -58) }
+            .sensoryFeedback(.impact(weight: .medium), trigger: chapterJumps)
             GeometryReader { geo in
                 let w = geo.size.width
                 ZStack(alignment: .leading) {
@@ -194,7 +199,7 @@ struct CoverScreen: View {
                 }
                 .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel("Speed, \(Words.speed(player.speed))")
                 Spacer(minLength: 0)
-                skip(-Settings.skipBack, "gobackward", "Back")
+                skip(-Settings.skipBack, "gobackward", "Back", hold: "Start of chapter") { player.previousChapter() }
                 Spacer(minLength: 0)
                 Button { player.toggle() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 38 * fit)).frame(width: 96 * fit, height: 96 * fit)
@@ -202,7 +207,7 @@ struct CoverScreen: View {
                 }
                 .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel(player.isPlaying ? "Pause" : "Play")
                 Spacer(minLength: 0)
-                skip(Settings.skipForward, "goforward", "Forward")
+                skip(Settings.skipForward, "goforward", "Forward", hold: "Next chapter") { player.nextChapter() }
                 Spacer(minLength: 0)
                 sleepChip
             }
@@ -221,8 +226,11 @@ struct CoverScreen: View {
         }
     }
 
-    private func skip(_ seconds: Double, _ symbol: String, _ name: String) -> some View {
-        Button { model.player.skip(seconds) } label: {
+    /// A tap skips; a hold of half a second changes chapter.
+    private func skip(_ seconds: Double, _ symbol: String, _ name: String, hold: String, _ chapter: @escaping () -> Void) -> some View {
+        Button {
+            if held { held = false } else { model.player.skip(seconds) }
+        } label: {
             ZStack {
                 Image(systemName: symbol).font(.system(size: 30, weight: .medium))
                 Text("\(Int(abs(seconds)))").font(.system(size: 10.5, weight: .bold)).monospacedDigit().offset(y: 1.5)
@@ -230,7 +238,33 @@ struct CoverScreen: View {
             .frame(width: 68 * fit, height: 68 * fit)
         }
         .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle)
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+            held = true
+            chapterJumps += 1
+            chapter()
+        })
         .accessibilityLabel("\(name) \(Int(abs(seconds))) seconds")
+        .accessibilityAction(named: hold, chapter)
+    }
+
+    /// "Back to Sounds · 12:40", for ten seconds after a big jump.
+    @ViewBuilder private func wayBack(_ book: Book) -> some View {
+        let way = model.player.wayBack
+        ZStack(alignment: .leading) {
+            if let way {
+                Button { model.player.takeWayBack() } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: way.forward ? "arrow.uturn.forward" : "arrow.uturn.backward").font(.system(size: 14, weight: .bold))
+                        Text(wayBackWords(way, chapters: book.chapters, bookTitle: book.title)).font(.system(size: 15.5, weight: .semibold)).monospacedDigit().lineLimit(1)
+                    }
+                    .padding(.leading, 14).padding(.trailing, 17).frame(height: 42)
+                }
+                .glassEffect(.regular.tint(.white.opacity(0.16)).interactive(), in: .capsule)
+                .transition(.opacity.combined(with: .offset(y: 6)))
+                .id(way)
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: way)
     }
 
     private var sleepChip: some View {

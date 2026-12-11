@@ -1,0 +1,60 @@
+import Foundation
+
+/// A place the listener can return to after a jump.
+public struct WayBack: Hashable, Sendable {
+    public let place: Double
+    /// True when this undoes a return, so it leads forward again.
+    public let forward: Bool
+
+    public init(place: Double, forward: Bool) {
+        self.place = place
+        self.forward = forward
+    }
+}
+
+/// Remembers the place before the last big jump, for a short while.
+public struct Jumps: Sendable {
+    /// A move of more than this many seconds is a jump worth a way back.
+    public static let big = 60.0
+    /// How long the way back is offered.
+    public static let lasts = 10.0
+
+    private var kept: (way: WayBack, at: Date)?
+
+    public init() {}
+
+    /// Called for every move the listener makes. Small ones change nothing.
+    public mutating func moved(from: Double, to: Double, at now: Date) {
+        if abs(to - from) > Self.big { kept = (WayBack(place: from, forward: false), now) }
+    }
+
+    /// The way back on offer, if there still is one.
+    public func offer(at now: Date) -> WayBack? {
+        guard let kept, now.timeIntervalSince(kept.at) < Self.lasts else { return nil }
+        return kept.way
+    }
+
+    /// Takes the offer and returns where to go. Going back offers the way forward once; going forward offers nothing.
+    public mutating func take(from place: Double, at now: Date) -> Double? {
+        guard let way = offer(at: now) else { return nil }
+        kept = way.forward ? nil : (WayBack(place: place, forward: true), now)
+        return way.place
+    }
+
+    public mutating func forget() { kept = nil }
+}
+
+/// "Back to Sounds · 12:40": the chapter and the time within it. A book of one chapter gets the time alone.
+public func wayBackWords(_ way: WayBack, chapters: [Chapter], bookTitle: String) -> String {
+    let lead = way.forward ? "Forward to" : "Back to"
+    guard !chapters.isEmpty else { return "\(lead) \(clockWords(way.place))" }
+    let chapter = chapters[chapterIndex(at: way.place, in: chapters)]
+    let time = clockWords(way.place - chapter.start)
+    return chapters.count == 1 || chapter.title == bookTitle ? "\(lead) \(time)" : "\(lead) \(chapter.title) · \(time)"
+}
+
+/// 12:40, or 1:02:05.
+public func clockWords(_ seconds: Double) -> String {
+    let s = Int(max(0, seconds))
+    return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+}
