@@ -85,7 +85,7 @@ extension UIImage {
 }
 
 extension UIImage {
-    /// The picture without plain bars around it, as on covers padded out to a square.
+    /// The picture without the plain bars of a cover padded out to a square. `coverTrim` decides what counts as a bar.
     func trimmed() -> UIImage {
         let n = 64
         var pixels = [UInt8](repeating: 0, count: n * n * 4)
@@ -99,16 +99,9 @@ extension UIImage {
         }
         func busy(column x: Int) -> Bool { (0..<n).filter { differs(x, $0) }.count > n / 16 }
         func busy(row y: Int) -> Bool { (0..<n).filter { differs($0, y) }.count > n / 16 }
-        guard var left = (0..<n).first(where: busy(column:)), var right = (0..<n).last(where: busy(column:)),
-              var top = (0..<n).first(where: busy(row:)), var bottom = (0..<n).last(where: busy(row:)) else { return self }
-        // A side that was trimmed loses one more step, so no sliver of the bar is left along it.
-        if left > 0 { left += 1 }
-        if right < n - 1 { right -= 1 }
-        if top > 0 { top += 1 }
-        if bottom < n - 1 { bottom -= 1 }
-        let width = Double(right - left + 1) / Double(n), height = Double(bottom - top + 1) / Double(n)
-        // Only bars worth removing, and never down to a sliver.
-        guard min(width, height) < 0.9, width > 0.3, height > 0.3 else { return self }
+        guard let trim = coverTrim(rows: (0..<n).map(busy(row:)), columns: (0..<n).map(busy(column:))) else { return self }
+        let left = trim.columns.lowerBound, top = trim.rows.lowerBound
+        let width = Double(trim.columns.count) / Double(n), height = Double(trim.rows.count) / Double(n)
         let w = Double(cgImage.width), h = Double(cgImage.height)
         let box = CGRect(x: Double(left) / Double(n) * w, y: Double(top) / Double(n) * h, width: width * w, height: height * h).integral
         return cgImage.cropping(to: box).map { UIImage(cgImage: $0) } ?? self
