@@ -48,6 +48,9 @@ struct SettingsScreen: View {
                     ("Sound when a mark is made", AnyView(toggle($markSound)), nil),
                     ("Next track on headphones makes a mark", AnyView(toggle($nextTrackMarks)), "Instead of going to the next chapter."),
                 ])
+                ForEach(Array(model.extensions.settings.enumerated()), id: \.offset) { _, section in
+                    group(section.name, section.rows(model).map { ($0.name, $0.control, $0.note) })
+                }
                 if shows("Appearance") {
                     label("Appearance")
                     Picker("Appearance", selection: $appearance) {

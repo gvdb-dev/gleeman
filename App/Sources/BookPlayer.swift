@@ -24,6 +24,8 @@ enum SleepLength: Equatable {
     @ObservationIgnored var onNextTrack: (Date) -> Void = { _ in }
     /// The library changed: a book was played, finished or given a speed.
     @ObservationIgnored var onChange: () -> Void = {}
+    /// A book's item has been made and is about to be given to the player.
+    @ObservationIgnored var onItem: (AVPlayerItem, Book) async -> Void = { _, _ in }
     /// A book played to its end.
     @ObservationIgnored var onFinish: (Book) -> Void = { _ in }
 
@@ -82,6 +84,7 @@ enum SleepLength: Equatable {
         guard let url = fileURL else { return }
         let item = AVPlayerItem(url: url)
         item.audioTimePitchAlgorithm = .timeDomain
+        await onItem(item, book)
         player.replaceCurrentItem(with: item)
         await player.seek(to: CMTime(seconds: place, preferredTimescale: 600))
         showNowPlaying()

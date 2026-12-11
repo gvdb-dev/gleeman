@@ -35,6 +35,8 @@ import UIKit
     let log: EventLog
     let player: BookPlayer
     let activity = LiveActivity()
+    /// What has been added to the app; nothing, in the open app.
+    let extensions = AppExtensions()
     @ObservationIgnored private(set) var marking: Marking!
 
     private(set) var books: [Book] = []
@@ -79,6 +81,8 @@ import UIKit
         log = EventLog(file: root.appending(path: "events.jsonl")) { await phoneState() }
         player = BookPlayer(library: library, places: places, log: log)
         marking = Marking(model: self)
+        installExtensions(into: extensions)
+        player.onItem = { [extensions] item, book in for prepare in extensions.onItem { await prepare(item, book) } }
     }
 
     func start() {
@@ -99,6 +103,7 @@ import UIKit
             if let book = await library.latest() { await player.open(book) }
             await refreshMarks()
             try? await marks.emptyBin(now: .now)
+            for start in extensions.onStart { start(self) }
             await marking.findMissingWords()
         }
     }
