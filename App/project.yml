@@ -1,0 +1,65 @@
+# Generate the Xcode project with: xcodegen
+name: Gleeman
+options:
+  bundleIdPrefix: app.gvdb
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: 5ZF26XH32Y
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  GleemanKit:
+    path: ../GleemanKit
+targets:
+  Gleeman:
+    type: application
+    platform: iOS
+    sources: [Sources, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.gvdb.Gleeman
+    dependencies:
+      - package: GleemanKit
+      - target: GleemanWidgets
+        embed: true
+    info:
+      path: Generated/App-Info.plist
+      properties:
+        CFBundleDisplayName: Gleeman
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [audio]
+        NSSupportsLiveActivities: true
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        ITSAppUsesNonExemptEncryption: false
+        NSSpeechRecognitionUsageDescription: Turns the passages you mark into words, on this iPhone.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Audiobook
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.audio, com.apple.m4a-audio, public.mp3, com.apple.protected-mpeg-4-audio-b]
+  GleemanWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widgets, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.gvdb.Gleeman.Widgets
+    dependencies:
+      - package: GleemanKit
+    info:
+      path: Generated/Widgets-Info.plist
+      properties:
+        CFBundleDisplayName: Gleeman
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

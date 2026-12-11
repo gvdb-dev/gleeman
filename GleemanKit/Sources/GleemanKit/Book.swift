@@ -1,0 +1,64 @@
+import Foundation
+
+/// A chapter, by where it starts: seconds from the start of the book.
+public struct Chapter: Codable, Equatable, Sendable {
+    public var title: String
+    public var start: Double
+
+    public init(title: String, start: Double) {
+        self.title = title
+        self.start = start
+    }
+}
+
+/// One audio file of a book, as kept in the book's folder.
+public struct BookFile: Codable, Equatable, Sendable {
+    public var name: String
+    public var duration: Double
+    /// Tells the same file apart from any other, wherever it is added from.
+    public var fingerprint: String
+
+    public init(name: String, duration: Double, fingerprint: String) {
+        self.name = name
+        self.duration = duration
+        self.fingerprint = fingerprint
+    }
+}
+
+public struct Book: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var title: String
+    public var author: String
+    public var narrator: String
+    public var series: String?
+    public var seriesNumber: Double?
+    public var files: [BookFile]
+    /// Never empty: a book with no chapters of its own has one, with its title.
+    public var chapters: [Chapter]
+    public var hasCover: Bool
+    public var added: Date
+    public var lastPlayed: Date?
+    public var finished: Bool
+    /// Nil means the speed set for all books.
+    public var speed: Double?
+
+    public init(id: UUID = UUID(), title: String, author: String, narrator: String, series: String? = nil, seriesNumber: Double? = nil,
+                files: [BookFile], chapters: [Chapter], hasCover: Bool, added: Date = .now, lastPlayed: Date? = nil,
+                finished: Bool = false, speed: Double? = nil) {
+        self.id = id
+        self.title = title
+        self.author = author
+        self.narrator = narrator
+        self.series = series
+        self.seriesNumber = seriesNumber
+        self.files = files
+        self.chapters = chapters
+        self.hasCover = hasCover
+        self.added = added
+        self.lastPlayed = lastPlayed
+        self.finished = finished
+        self.speed = speed
+    }
+
+    public var duration: Double { files.reduce(0) { $0 + $1.duration } }
+}
