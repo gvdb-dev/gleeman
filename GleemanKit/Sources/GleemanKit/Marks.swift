@@ -1,0 +1,131 @@
+import Foundation
+
+public enum TextSource: String, Codable, Sendable {
+    /// No words yet, or none to be had.
+    case none
+    /// Transcribed on this phone.
+    case phone
+    /// Corrected by the listener.
+    case edited
+}
+
+/// A passage the listener chose to keep. Times are seconds from the start of the book.
+public struct Mark: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var book: UUID
+    public var start: Double
+    public var end: Double
+    /// Where the book was when the button was pressed.
+    public var pressed: Double
+    public var text: String
+    public var textFrom: TextSource
+    public var note: String
+    public var made: Date
+    public var changed: Date
+    public var reviewed: Bool
+    /// When it was put in the bin, if it was.
+    public var binned: Date?
+}
+
+public enum MarkError: Error, Equatable { case unreadable }
+
+/// Marks, one file a book, written whole and swapped in. A press returns only once it is on disk.
+public actor MarkStore {
+    private let folder: URL
+    private var lastPress: (book: UUID, at: Date, mark: UUID)?
+
+    private struct Kept: Codable {
+        var marks: [Mark] = []
+        /// Marks emptied from the bin, and when: what a later sync needs to know.
+        var deleted: [UUID: Date] = [:]
+    }
+
+    public init(folder: URL) {
+        self.folder = folder.appending(path: "Marks")
+    }
+
+    public func marks(for book: UUID) throws -> [Mark] {
+        try load(book).marks.filter { $0.binned == nil }.sorted { $0.start < $1.start }
+    }
+
+    public func binned(for book: UUID) throws -> [Mark] {
+        try load(book).marks.filter { $0.binned != nil }.sorted { $0.start < $1.start }
+    }
+
+    public func deleted(for book: UUID) throws -> [UUID] { Array(try load(book).deleted.keys) }
+
+    /// Makes a mark of the `length` seconds before `place`. A press within five seconds of the last, on the same book, extends that mark.
+    public func press(book: UUID, place: Double, at: Date, length: Double = 30) throws -> (mark: Mark, isNew: Bool) {
+        var kept = try load(book)
+        if let last = lastPress, last.book == book, abs(at.timeIntervalSince(last.at)) <= 5, let index = kept.marks.firstIndex(where: { $0.id == last.mark && $0.binned == nil }) {
+            kept.marks[index].end = max(kept.marks[index].end, place)
+            kept.marks[index].pressed = place
+            kept.marks[index].changed = at
+            try save(kept, book)
+            lastPress = (book, at, last.mark)
+            return (kept.marks[index], false)
+        }
+        let mark = Mark(id: UUID(), book: book, start: max(0, place - length), end: place, pressed: place, text: "", textFrom: .none, note: "",
+                        made: at, changed: at, reviewed: false, binned: nil)
+        kept.marks.append(mark)
+        try save(kept, book)
+        lastPress = (book, at, mark.id)
+        return (mark, true)
+    }
+
+    public func update(_ id: UUID, in book: UUID, _ change: @Sendable (inout Mark) -> Void) throws {
+        var kept = try load(book)
+        guard let index = kept.marks.firstIndex(where: { $0.id == id }) else { return }
+        let before = kept.marks[index]
+        change(&kept.marks[index])
+        kept.marks[index].changed = max(Date.now, before.changed.addingTimeInterval(0.001))
+        try save(kept, book)
+    }
+
+    public func bin(_ id: UUID, in book: UUID, at: Date) throws {
+        try update(id, in: book) { $0.binned = at }
+    }
+
+    public func restore(_ id: UUID, in book: UUID) throws {
+        try update(id, in: book) { $0.binned = nil }
+    }
+
+    /// Deletes marks binned more than `days` ago, in every book, and remembers that they were deleted.
+    public func emptyBin(olderThan days: Int = 30, now: Date) throws {
+        for book in books() {
+            var kept = try load(book)
+            let old = kept.marks.filter { $0.binned.map { now.timeIntervalSince($0) > Double(days) * 86400 } ?? false }
+            guard !old.isEmpty else { continue }
+            for mark in old { kept.deleted[mark.id] = now }
+            kept.marks.removeAll { mark in old.contains { $0.id == mark.id } }
+            try save(kept, book)
+        }
+    }
+
+    /// Marks made since `since` that have no words, in every book. A file that cannot be read is passed over.
+    public func wordless(since: Date) -> [Mark] {
+        var found: [Mark] = []
+        for book in books() {
+            guard let kept = try? load(book) else { continue }
+            found += kept.marks.filter { $0.textFrom == .none && $0.binned == nil && $0.made >= since }
+        }
+        return found.sorted { $0.made < $1.made }
+    }
+
+    private func books() -> [UUID] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).compactMap { UUID(uuidString: String($0.dropLast(5))) }
+    }
+
+    private func file(_ book: UUID) -> URL { folder.appending(path: "\(book.uuidString).json") }
+
+    private func load(_ book: UUID) throws -> Kept {
+        guard FileManager.default.fileExists(atPath: file(book).path) else { return Kept() }
+        guard let data = try? Data(contentsOf: file(book)), let kept = try? JSONDecoder().decode(Kept.self, from: data) else { throw MarkError.unreadable }
+        return kept
+    }
+
+    private func save(_ kept: Kept, _ book: UUID) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONEncoder().encode(kept).write(to: file(book), options: .atomic)
+    }
+}

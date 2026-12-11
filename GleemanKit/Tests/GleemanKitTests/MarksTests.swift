@@ -1,0 +1,142 @@
+import Foundation
+import Testing
+@testable import GleemanKit
+
+struct MarksTests {
+    let book = UUID(), start = Date(timeIntervalSince1970: 1_000_000)
+
+    @Test func aPressIsOnDiskWhenItReturns() async throws {
+        let folder = try emptyFolder()
+        let made = try await MarkStore(folder: folder).press(book: book, place: 100, at: start)
+        #expect(made.isNew)
+        #expect(try await MarkStore(folder: folder).marks(for: book) == [made.mark])
+    }
+
+    @Test func aMarkCoversTheHalfMinuteBefore() async throws {
+        let mark = try await MarkStore(folder: try emptyFolder()).press(book: book, place: 100, at: start).mark
+        #expect(mark.start == 70 && mark.end == 100 && mark.pressed == 100)
+        #expect(mark.text == "" && mark.textFrom == .none && !mark.reviewed && mark.binned == nil)
+    }
+
+    @Test func aMarkNeverStartsBeforeTheBook() async throws {
+        let mark = try await MarkStore(folder: try emptyFolder()).press(book: book, place: 12, at: start).mark
+        #expect(mark.start == 0 && mark.end == 12)
+    }
+
+    @Test func twoPressesWithinFiveSecondsAreOneMark() async throws {
+        let store = MarkStore(folder: try emptyFolder())
+        let first = try await store.press(book: book, place: 100, at: start)
+        let second = try await store.press(book: book, place: 104.9, at: start.addingTimeInterval(4.9))
+        #expect(!second.isNew && second.mark.id == first.mark.id)
+        #expect(second.mark.start == 70 && second.mark.end == 104.9)
+        #expect(try await store.marks(for: book).count == 1)
+    }
+
+    @Test func pressesMoreThanFiveSecondsApartAreTwo() async throws {
+        let store = MarkStore(folder: try emptyFolder())
+        _ = try await store.press(book: book, place: 100, at: start)
+        #expect(try await store.press(book: book, place: 105.1, at: start.addingTimeInterval(5.1)).isNew)
+        #expect(try await store.marks(for: book).count == 2)
+    }
+
+    @Test func aPressOnAnotherBookIsItsOwnMark() async throws {
+        let store = MarkStore(folder: try emptyFolder()), other = UUID()
+        _ = try await store.press(book: book, place: 100, at: start)
+        #expect(try await store.press(book: other, place: 100, at: start.addingTimeInterval(1)).isNew)
+        #expect(try await store.marks(for: other).count == 1)
+    }
+
+    @Test func marksComeInTheOrderOfTheBook() async throws {
+        let store = MarkStore(folder: try emptyFolder())
+        _ = try await store.press(book: book, place: 500, at: start)
+        _ = try await store.press(book: book, place: 100, at: start.addingTimeInterval(60))
+        #expect(try await store.marks(for: book).map(\.end) == [100, 500])
+    }
+
+    @Test func aBinnedMarkCanComeBack() async throws {
+        let store = MarkStore(folder: try emptyFolder())
+        let mark = try await store.press(book: book, place: 100, at: start).mark
+        try await store.bin(mark.id, in: book, at: start)
+        #expect(try await store.marks(for: book).isEmpty)
+        #expect(try await store.binned(for: book).map(\.id) == [mark.id])
+        try await store.restore(mark.id, in: book)
+        #expect(try await store.marks(for: book).map(\.id) == [mark.id])
+    }
+
+    @Test func theBinIsEmptiedAfterThirtyDaysAndRemembersWhat() async throws {
+        let folder = try emptyFolder(), store = MarkStore(folder: folder), day = 86400.0
+        let old = try await store.press(book: book, place: 100, at: start).mark
+        let recent = try await store.press(book: book, place: 900, at: start.addingTimeInterval(60)).mark
+        try await store.bin(old.id, in: book, at: start)
+        try await store.bin(recent.id, in: book, at: start.addingTimeInterval(2 * day))
+        try await store.emptyBin(now: start.addingTimeInterval(31 * day))
+        #expect(try await store.binned(for: book).map(\.id) == [recent.id])
+        #expect(try await MarkStore(folder: folder).deleted(for: book) == [old.id])
+    }
+
+    @Test func updatingSetsChanged() async throws {
+        let store = MarkStore(folder: try emptyFolder())
+        let mark = try await store.press(book: book, place: 100, at: start).mark
+        try await store.update(mark.id, in: book) { $0.note = "Use this" }
+        let after = try #require(try await store.marks(for: book).first)
+        #expect(after.note == "Use this" && after.changed > mark.changed)
+    }
+
+    @Test func wordlessFindsOnlyMarksWithoutText() async throws {
+        let store = MarkStore(folder: try emptyFolder())
+        let with = try await store.press(book: book, place: 100, at: start).mark
+        let without = try await store.press(book: UUID(), place: 100, at: start.addingTimeInterval(60)).mark
+        try await store.update(with.id, in: book) { $0.text = "words"; $0.textFrom = .phone }
+        #expect(await store.wordless(since: start.addingTimeInterval(-1)).map(\.id) == [without.id])
+        #expect(await store.wordless(since: start.addingTimeInterval(3600)).isEmpty)
+    }
+
+    @Test func aBrokenMarksFileIsNotOverwritten() async throws {
+        let folder = try emptyFolder(), file = folder.appending(path: "Marks/\(book.uuidString).json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{".utf8).write(to: file)
+        let store = MarkStore(folder: folder)
+        await #expect(throws: MarkError.unreadable) { try await store.press(book: book, place: 100, at: start) }
+        #expect(try String(contentsOf: file, encoding: .utf8) == "{")
+    }
+}
+
+struct MarkWordsTests {
+    /// Sentences of five words, a word every two seconds, beginning at the times given.
+    func words(sentencesAt starts: [Double], closing: String = ".") -> [TimedWord] {
+        starts.flatMap { start in
+            (0..<5).map { TimedWord(text: $0 == 4 ? "end\(closing)" : "word", start: start + Double($0) * 2, end: start + Double($0) * 2 + 1) }
+        }
+    }
+
+    @Test func theMarkStartsAtTheSentenceBefore() {
+        #expect(markStart(pressed: 100, words: words(sentencesAt: [50, 62, 75])) == 62)
+    }
+
+    @Test func aSentenceBeginningExactlyThirtySecondsBackIsUsed() {
+        #expect(markStart(pressed: 100, words: words(sentencesAt: [58, 70, 82])) == 70)
+    }
+
+    @Test func withNoEarlySentenceItStartsAtTheFirstWord() {
+        #expect(markStart(pressed: 100, words: words(sentencesAt: [80, 90])) == 80)
+    }
+
+    @Test func withNoWordsItIsThirtySecondsBack() {
+        #expect(markStart(pressed: 100, words: []) == 70)
+        #expect(markStart(pressed: 12, words: []) == 0)
+    }
+
+    @Test func aClosingQuoteStillEndsASentence() {
+        #expect(markStart(pressed: 100, words: words(sentencesAt: [50, 62, 75], closing: "?\u{201D}")) == 62)
+    }
+
+    @Test func aWordInsideASentenceIsNotAStart() {
+        let run = (0..<30).map { TimedWord(text: "word", start: 55 + Double($0), end: 55.5 + Double($0)) }
+        #expect(markStart(pressed: 100, words: run) == 55)
+    }
+
+    @Test func textJoinsTheWordsInRange() {
+        let all = [TimedWord(text: "Before.", start: 1, end: 2), TimedWord(text: "The", start: 10, end: 11), TimedWord(text: "cost", start: 11, end: 12), TimedWord(text: "after", start: 30, end: 31)]
+        #expect(text(of: all, from: 10, to: 20) == "The cost")
+    }
+}
