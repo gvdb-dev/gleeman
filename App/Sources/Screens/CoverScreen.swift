@@ -1,0 +1,314 @@
+import GleemanKit
+import SwiftUI
+
+/// The listening screen: the cover, and the control area everything else sits on.
+struct CoverScreen: View {
+    @Bindable var model: Model
+    /// The app's own light or dark, for the sheets this dark screen opens.
+    let outer: ColorScheme
+    @Environment(\.dismiss) private var dismiss
+    @State private var menu: Popup?
+    @State private var sheet: Sheet?
+    @State private var scrub: Double?
+    @State private var forAll = false
+    /// 1 on the widest phones; smaller where the row would not fit.
+    @State private var fit = 1.0
+
+    enum Popup { case speed, sleep }
+    enum Sheet: String, Identifiable {
+        case chapters, marks
+        var id: String { rawValue }
+    }
+
+    var body: some View {
+        let player = model.player
+        if let book = player.book {
+            let look = model.look(for: book)
+            GeometryReader { geo in
+                ZStack(alignment: .top) {
+                    Color.clear.onAppear { fit = min(1, (geo.size.width - 56) / 384) }.onChange(of: geo.size.width) { fit = min(1, (geo.size.width - 56) / 384) }
+                    VStack(spacing: 0) {
+                        look.edge.frame(height: geo.safeAreaInsets.top + 18)
+                        look.tone
+                    }
+                    .ignoresSafeArea()
+                    CoverView(book: book, model: model)
+                        .frame(width: geo.size.width, height: geo.size.width)
+                        .overlay(alignment: .bottom) {
+                            LinearGradient(stops: [.init(color: look.tone.opacity(0), location: 0), .init(color: look.tone, location: 0.8)], startPoint: .top, endPoint: .bottom)
+                                .frame(height: 160).offset(y: 34)
+                        }
+                        .padding(.top, 18)
+                    Capsule().fill((look.pale ? Color.black : .white).opacity(0.5)).frame(width: 40, height: 5).padding(.top, 6)
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        low(book)
+                    }
+                    .padding(.horizontal, 28).padding(.bottom, 10)
+                    if let menu {
+                        Color.black.opacity(0.32).ignoresSafeArea().onTapGesture { self.menu = nil }
+                        Group { if menu == .speed { speedMenu } else { sleepMenu } }
+                            .padding(.horizontal, 20).padding(.bottom, 208)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: menu == .speed ? .bottomLeading : .bottomTrailing)
+                            .transition(.scale(scale: 0.9, anchor: menu == .speed ? .bottomLeading : .bottomTrailing).combined(with: .opacity))
+                    }
+                }
+            }
+            .foregroundStyle(.white)
+            .animation(.snappy(duration: 0.22), value: menu)
+            .gesture(DragGesture(minimumDistance: 30).onEnded { if $0.translation.height > 110, abs($0.translation.width) < 90 { dismiss() } })
+            .preferredColorScheme(look.pale ? .light : .dark)
+            .sheet(item: $sheet) { which in
+                Group {
+                    if which == .chapters { ChapterList(model: model) } else { MarksScreen(model: model) }
+                }
+                .preferredColorScheme(outer)
+            }
+        } else {
+            Color.black.ignoresSafeArea().onAppear { dismiss() }
+        }
+    }
+
+    private func low(_ book: Book) -> some View {
+        let player = model.player
+        let length = max(1, player.chapterEnd - player.chapterStart)
+        let fraction = scrub ?? min(1, max(0, (player.place - player.chapterStart) / length))
+        let ticks = model.openMarks.filter { $0.pressed >= player.chapterStart && $0.pressed < player.chapterEnd }.map { ($0.pressed - player.chapterStart) / length }
+        let shown = player.chapterStart + fraction * length
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(book.title).font(.system(size: 26, weight: .bold)).tracking(-0.4).lineLimit(2)
+                    Text(player.chapterTitle == book.title ? book.author : player.chapterTitle).font(.system(size: 17)).opacity(0.72).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Button { sheet = .chapters } label: { Image(systemName: "list.bullet").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44) }
+                    .glassEffect(.regular.interactive(), in: .circle).accessibilityLabel("Chapters")
+                Button { sheet = .marks } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "bookmark.fill").font(.system(size: 14))
+                        Text("\(model.openMarks.count)").font(.system(size: 15, weight: .semibold)).monospacedDigit()
+                    }
+                    .padding(.horizontal, 13).frame(height: 44)
+                }
+                .glassEffect(.regular.interactive(), in: .capsule).accessibilityLabel("Marks, \(model.openMarks.count)")
+            }
+            .padding(.bottom, 14)
+            GeometryReader { geo in
+                let w = geo.size.width
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.24)).frame(height: 4)
+                    Capsule().fill(.white).frame(width: max(0, w * fraction), height: 4)
+                    ForEach(Array(ticks.enumerated()), id: \.offset) { _, tick in
+                        RoundedRectangle(cornerRadius: 2).fill(Theme.mark).frame(width: 4, height: 12).offset(x: w * tick - 2)
+                    }
+                    Circle().fill(.white).frame(width: scrub == nil ? 12 : 18, height: scrub == nil ? 12 : 18).offset(x: w * fraction - (scrub == nil ? 6 : 9))
+                }
+                .frame(height: 30)
+                .contentShape(.rect)
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { scrub = min(1, max(0, $0.location.x / w)) }
+                    .onEnded { _ in
+                        if let scrub { player.seek(to: player.chapterStart + scrub * length) }
+                        scrub = nil
+                    })
+            }
+            .frame(height: 30)
+            .accessibilityElement().accessibilityLabel("Place in chapter").accessibilityValue(Words.clock(shown - player.chapterStart))
+            HStack {
+                Text(Words.clock(shown - player.chapterStart))
+                Spacer()
+                Text("\(Words.length((player.chapterEnd - shown) / player.speed)) left")
+            }
+            .font(.system(size: 14)).monospacedDigit().opacity(0.72)
+            controls.padding(.top, 26)
+        }
+    }
+
+    /// The control area: one row, and Mark across the bottom.
+    private var controls: some View {
+        let player = model.player
+        return VStack(spacing: 22) {
+            HStack(spacing: 0) {
+                Button { menu = .speed } label: {
+                    Text(Words.speed(player.speed)).font(.system(size: 15, weight: .semibold)).monospacedDigit().minimumScaleFactor(0.7).frame(width: 56 * fit, height: 56 * fit)
+                }
+                .glassEffect(.regular.interactive(), in: .circle).accessibilityLabel("Speed, \(Words.speed(player.speed))")
+                Spacer(minLength: 0)
+                skip(-Settings.skipBack, "gobackward", "Back")
+                Spacer(minLength: 0)
+                Button { player.toggle() } label: {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 38 * fit)).frame(width: 96 * fit, height: 96 * fit)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .glassEffect(.regular.interactive(), in: .circle).accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+                Spacer(minLength: 0)
+                skip(Settings.skipForward, "goforward", "Forward")
+                Spacer(minLength: 0)
+                sleepChip
+            }
+            Button { Task { await model.marking.mark(from: .button, pressed: .now) } } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: model.marked ? "checkmark" : "bookmark.fill").font(.system(size: 18, weight: .semibold))
+                    Text(model.marked ? "Marked" : "Mark").font(.system(size: 19, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity).frame(height: 64)
+                .background(model.marked ? Color(red: 0.969, green: 0.835, blue: 0.4) : Theme.mark, in: .capsule)
+                .foregroundStyle(Theme.markInk)
+                .shadow(color: .black.opacity(0.35), radius: 10, y: 8)
+            }
+            .accessibilityLabel("Mark")
+            .animation(.snappy(duration: 0.15), value: model.marked)
+        }
+    }
+
+    private func skip(_ seconds: Double, _ symbol: String, _ name: String) -> some View {
+        Button { model.player.skip(seconds) } label: {
+            ZStack {
+                Image(systemName: symbol).font(.system(size: 30, weight: .medium))
+                Text("\(Int(abs(seconds)))").font(.system(size: 10.5, weight: .bold)).monospacedDigit().offset(y: 1.5)
+            }
+            .frame(width: 68 * fit, height: 68 * fit)
+        }
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel("\(name) \(Int(abs(seconds))) seconds")
+    }
+
+    private var sleepChip: some View {
+        let left = model.player.sleepLeft
+        return Button { menu = .sleep } label: {
+            VStack(spacing: 2) {
+                Image(systemName: "moon.fill").font(.system(size: left == nil ? 19 : 14))
+                if let left { Text(left >= 60 ? "\(Int((left / 60).rounded(.up)))m" : "\(Int(max(0, left)))s").font(.system(size: 11, weight: .semibold)).monospacedDigit() }
+            }
+            .frame(width: 56 * fit, height: 56 * fit)
+            .foregroundStyle(left == nil ? Color.white : Color(red: 0.06, green: 0.08, blue: 0.08))
+            .background(left == nil ? Color.clear : Color.white.opacity(0.9), in: .circle)
+        }
+        .glassEffect(left == nil ? .regular.interactive() : .identity, in: .circle)
+        .accessibilityLabel(left == nil ? "Sleep timer" : "Sleep timer, \(Words.length(left ?? 0)) left")
+    }
+
+    private var speedMenu: some View {
+        let player = model.player
+        return VStack(spacing: 12) {
+            HStack {
+                step("minus") { player.setSpeed(player.speed - 0.05, forAllBooks: forAll) }
+                Spacer()
+                Text(String(format: "%.2f×", player.speed)).font(.system(size: 30, weight: .semibold)).monospacedDigit()
+                Spacer()
+                step("plus") { player.setSpeed(player.speed + 0.05, forAllBooks: forAll) }
+            }
+            HStack(spacing: 8) {
+                ForEach([1.0, 1.2, 1.5, 2.0], id: \.self) { quick in
+                    let on = abs(player.speed - quick) < 0.001
+                    Button { player.setSpeed(quick, forAllBooks: forAll) } label: {
+                        Text(String(format: "%.1f", quick)).font(.system(size: 16, weight: .semibold)).monospacedDigit()
+                            .frame(maxWidth: .infinity).frame(height: 42)
+                            .background(on ? Color.white : Color.white.opacity(0.13), in: .rect(cornerRadius: 14))
+                            .foregroundStyle(on ? Color.black : Color.white)
+                    }
+                }
+            }
+            Divider().overlay(.white.opacity(0.2))
+            Toggle("Use for all books", isOn: $forAll).tint(.white.opacity(0.55)).font(.system(size: 17))
+                .onChange(of: forAll) { if forAll { player.setSpeed(player.speed, forAllBooks: true) } }
+        }
+        .padding(18).frame(width: 300)
+        .background(.ultraThinMaterial.opacity(0.98), in: .rect(cornerRadius: 28))
+        .environment(\.colorScheme, .dark)
+        .onAppear { forAll = false }
+    }
+
+    private func step(_ symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 18, weight: .semibold)).frame(width: 46, height: 46).background(.white.opacity(0.13), in: .circle)
+        }
+        .buttonRepeatBehavior(.enabled)
+    }
+
+    private var sleepMenu: some View {
+        let player = model.player
+        return VStack(spacing: 0) {
+            ForEach([5, 15, 30, 45, 60], id: \.self) { minutes in
+                sleepRow("\(minutes) minutes", on: player.sleepLength == .minutes(minutes)) { player.sleep(.minutes(minutes)) }
+            }
+            Divider().overlay(.white.opacity(0.2)).padding(.vertical, 6).padding(.horizontal, 12)
+            sleepRow("End of chapter", on: player.sleepLength == .chapterEnd) { player.sleep(.chapterEnd) }
+            if player.sleepLength != nil { sleepRow("Turn off", on: false) { player.sleep(nil) } }
+        }
+        .padding(8).frame(width: 262)
+        .background(.ultraThinMaterial.opacity(0.98), in: .rect(cornerRadius: 28))
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func sleepRow(_ title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            menu = nil
+        } label: {
+            HStack {
+                Text(title).font(.system(size: 17, weight: on ? .semibold : .regular))
+                Spacer()
+                if on { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)) }
+            }
+            .padding(.horizontal, 16).frame(height: 50)
+            .background(on ? Color.white.opacity(0.13) : .clear, in: .rect(cornerRadius: 20))
+            .contentShape(.rect)
+        }
+    }
+}
+
+/// The chapters of the open book. Tap one to go there.
+struct ChapterList: View {
+    let model: Model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let player = model.player
+        if let book = player.book {
+            let now = player.chapter
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Chapters").font(.system(size: 22, weight: .bold)).padding(.horizontal, 24).padding(.top, 26)
+                Text("\(book.chapters.count) \(book.chapters.count == 1 ? "chapter" : "chapters"), \(Words.length((book.duration - player.place) / player.speed)) left")
+                    .font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 12)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(book.chapters.enumerated()), id: \.offset) { index, chapter in
+                                let end = index + 1 < book.chapters.count ? book.chapters[index + 1].start : book.duration
+                                let marks = model.openMarks.filter { $0.pressed >= chapter.start && $0.pressed < end }.count
+                                Button {
+                                    player.seek(to: chapter.start)
+                                    dismiss()
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Group {
+                                            if index == now { Image(systemName: "waveform").font(.system(size: 14, weight: .semibold)) } else { Text("\(index + 1)").foregroundStyle(.secondary) }
+                                        }
+                                        .font(.system(size: 15)).monospacedDigit().frame(width: 26, alignment: .trailing)
+                                        Text(chapter.title).font(.system(size: 17, weight: index == now ? .semibold : .regular)).lineLimit(1)
+                                            .foregroundStyle(index < now ? .secondary : .primary)
+                                        Spacer(minLength: 4)
+                                        HStack(spacing: 3) { ForEach(0..<min(marks, 4), id: \.self) { _ in Circle().fill(Theme.mark).frame(width: 6, height: 6) } }
+                                        Text(index == now ? "\(Words.length((end - player.place) / player.speed)) left" : Words.length(end - chapter.start))
+                                            .font(.system(size: 15)).foregroundStyle(.secondary).monospacedDigit()
+                                    }
+                                    .padding(.horizontal, 12).frame(height: 60)
+                                    .background(index == now ? Theme.field : .clear, in: .rect(cornerRadius: 16))
+                                    .contentShape(.rect)
+                                }
+                                .buttonStyle(.plain).id(index)
+                                .accessibilityLabel("\(chapter.title), \(marks) marks")
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                    }
+                    .onAppear { proxy.scrollTo(max(0, now - 1), anchor: .top) }
+                }
+            }
+            .background(Theme.ground)
+            .presentationDragIndicator(.visible)
+        }
+    }
+}

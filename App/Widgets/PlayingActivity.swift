@@ -6,40 +6,59 @@ import WidgetKit
     var body: some Widget { PlayingActivity() }
 }
 
-/// The lock screen panel: the book, the chapter and a Mark button.
+/// The lock screen row: the book, the chapter and Mark. Play and skip are in the system's own player.
 struct PlayingActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: PlayingAttributes.self) { context in
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(context.attributes.title).font(.headline).lineLimit(1)
-                    Text(context.state.chapter).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer()
-                MarkButton()
+            HStack(spacing: 13) {
+                words(context)
+                Spacer(minLength: 0)
+                MarkButton(marked: context.state.marked)
             }
-            .padding()
+            .padding(.leading, 18).padding(.trailing, 14).padding(.vertical, 14)
+            .activityBackgroundTint(Color(red: 0.08, green: 0.1, blue: 0.1).opacity(0.75))
+            .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) { Text(context.attributes.title).font(.headline).lineLimit(1) }
-                DynamicIslandExpandedRegion(.bottom) { MarkButton() }
+                DynamicIslandExpandedRegion(.leading) { EmptyView() }
+                DynamicIslandExpandedRegion(.bottom) {
+                    HStack(spacing: 13) {
+                        words(context)
+                        Spacer(minLength: 0)
+                        MarkButton(marked: context.state.marked)
+                    }
+                    .padding(.horizontal, 6)
+                }
             } compactLeading: {
-                Image(systemName: "book")
+                Image(systemName: "book.closed.fill")
             } compactTrailing: {
-                Image(systemName: context.state.isPlaying ? "waveform" : "pause.fill")
+                Image(systemName: context.state.marked ? "checkmark" : context.state.isPlaying ? "waveform" : "pause.fill")
+                    .foregroundStyle(Color(red: 0.949, green: 0.761, blue: 0.188))
             } minimal: {
-                Image(systemName: "book")
+                Image(systemName: "book.closed.fill")
             }
         }
+    }
+
+    private func words(_ context: ActivityViewContext<PlayingAttributes>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(context.attributes.title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+            Text((context.state.isPlaying ? "" : "Paused · ") + context.state.chapter).font(.system(size: 14.5)).opacity(0.7).lineLimit(1)
+        }
+        .foregroundStyle(.white)
     }
 }
 
 private struct MarkButton: View {
+    let marked: Bool
+
     var body: some View {
         Button(intent: MarkIntent(fromLiveActivity: true)) {
-            Label("Mark", systemImage: "bookmark.fill").fontWeight(.semibold).padding(.vertical, 6).padding(.horizontal, 4)
+            Label(marked ? "Marked" : "Mark", systemImage: marked ? "checkmark" : "bookmark.fill")
+                .font(.system(size: 17, weight: .bold)).padding(.horizontal, 8).frame(height: 36)
         }
-        .tint(Color(red: 0.95, green: 0.76, blue: 0.19))
-        .foregroundStyle(Color(red: 0.16, green: 0.13, blue: 0))
+        .buttonBorderShape(.capsule)
+        .tint(marked ? Color.white.opacity(0.2) : Color(red: 0.949, green: 0.761, blue: 0.188))
+        .foregroundStyle(marked ? Color.white : Color(red: 0.165, green: 0.125, blue: 0))
     }
 }

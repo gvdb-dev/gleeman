@@ -1,0 +1,150 @@
+import SwiftUI
+
+/// One short page.
+struct SettingsScreen: View {
+    let model: Model
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("skipBack") private var skipBack = 30.0
+    @AppStorage("skipForward") private var skipForward = 30.0
+    @AppStorage("defaultSpeed") private var defaultSpeed = 1.0
+    @AppStorage("sleepDefault") private var sleepDefault = 30
+    @AppStorage("restartEarlier") private var restartEarlier = true
+    @AppStorage("markLength") private var markLength = 30.0
+    @AppStorage("markSound") private var markSound = true
+    @AppStorage("nextTrackMarks") private var nextTrackMarks = false
+    @AppStorage("appearance") private var appearance = "system"
+    @State private var query = ""
+    @State private var advanced = false
+    @State private var bytes: Int64?
+
+    private let lengths = [10.0, 15, 20, 30, 45, 60]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text("Settings").font(.system(size: 34, weight: .bold)).tracking(-0.8)
+                    Spacer()
+                    Button("Done") { dismiss() }.font(.system(size: 16, weight: .semibold)).padding(.horizontal, 16).frame(height: 44)
+                        .background(Theme.field, in: .capsule).foregroundStyle(Color.primary)
+                }
+                .frame(height: 52)
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search settings", text: $query).autocorrectionDisabled()
+                }
+                .font(.system(size: 17)).padding(.horizontal, 14).frame(height: 44).background(Theme.field, in: .capsule)
+                .padding(.top, 10).padding(.bottom, 22)
+
+                group("Listening", [
+                    ("Skip back", AnyView(choice($skipBack, lengths) { "\(Int($0)) s" }), nil),
+                    ("Skip forward", AnyView(choice($skipForward, lengths) { "\(Int($0)) s" }), nil),
+                    ("Speed for new books", AnyView(choice($defaultSpeed, [0.8, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2]) { Words.speed($0) }), nil),
+                    ("Sleep timer starts at", AnyView(choice($sleepDefault, [5, 15, 30, 45, 60]) { "\($0) min" }), nil),
+                    ("Go back a little after a pause", AnyView(toggle($restartEarlier)), "A few seconds after a break, more after a day."),
+                ])
+                group("Marks", [
+                    ("A mark keeps the last", AnyView(choice($markLength, [15.0, 30, 45, 60]) { "\(Int($0)) s" }), nil),
+                    ("Sound when a mark is made", AnyView(toggle($markSound)), nil),
+                    ("Next track on headphones makes a mark", AnyView(toggle($nextTrackMarks)), "Instead of going to the next chapter."),
+                ])
+                if shows("Appearance") {
+                    label("Appearance")
+                    Picker("Appearance", selection: $appearance) {
+                        Text("System").tag("system")
+                        Text("Light").tag("light")
+                        Text("Dark").tag("dark")
+                    }
+                    .pickerStyle(.segmented).padding(.bottom, 22)
+                }
+                group("Storage", [
+                    ("Books on this iPhone", AnyView(Text(bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "").foregroundStyle(.secondary).monospacedDigit()), nil),
+                ])
+                if shows("Advanced") || shows("Share the log") {
+                    VStack(spacing: 0) {
+                        Button { withAnimation(.snappy) { advanced.toggle() } } label: {
+                            HStack {
+                                Text("Advanced")
+                                Spacer()
+                                Image(systemName: advanced ? "chevron.down" : "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+                            }
+                            .font(.system(size: 17)).padding(.horizontal, 16).frame(minHeight: 52).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        if advanced || !query.isEmpty {
+                            Divider().padding(.leading, 16)
+                            ShareLink(item: Model.root.appending(path: "events.jsonl")) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Share the log").font(.system(size: 17))
+                                        Text("What the app did and when, for when something goes wrong. No book text.").font(.system(size: 13)).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "square.and.arrow.up").foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 52)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .background(Theme.card, in: .rect(cornerRadius: 22)).padding(.bottom, 22)
+                }
+                Text("Gleeman \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")").font(.system(size: 13)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, 24).padding(.top, 18).padding(.bottom, 30)
+        }
+        .background(Theme.ground)
+        .scrollDismissesKeyboard(.immediately)
+        .task { bytes = await model.storage() }
+        .onDisappear { model.player.settingsChanged() }
+    }
+
+    private func shows(_ name: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty || name.localizedCaseInsensitiveContains(q)
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text.uppercased()).font(.system(size: 13, weight: .semibold)).kerning(1).foregroundStyle(.secondary).padding(.leading, 14).padding(.bottom, 8)
+    }
+
+    @ViewBuilder private func group(_ name: String, _ rows: [(String, AnyView, String?)]) -> some View {
+        let shown = rows.filter { shows($0.0) || shows(name) }
+        if !shown.isEmpty {
+            label(name)
+            VStack(spacing: 0) {
+                ForEach(Array(shown.enumerated()), id: \.offset) { index, row in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.0).font(.system(size: 17))
+                            if let small = row.2 { Text(small).font(.system(size: 13)).foregroundStyle(.secondary) }
+                        }
+                        Spacer(minLength: 0)
+                        row.1
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 52)
+                    if index < shown.count - 1 { Divider().padding(.leading, 16) }
+                }
+            }
+            .background(Theme.card, in: .rect(cornerRadius: 22)).padding(.bottom, 22)
+        }
+    }
+
+    private func toggle(_ value: Binding<Bool>) -> some View {
+        // Dark when on, never yellow: yellow means a mark.
+        Toggle("", isOn: value).labelsHidden().tint(Color.primary.opacity(0.85))
+    }
+
+    private func choice<Value: Hashable>(_ value: Binding<Value>, _ options: [Value], _ name: @escaping (Value) -> String) -> some View {
+        Menu {
+            Picker("", selection: value) { ForEach(options, id: \.self) { Text(name($0)).tag($0) } }
+        } label: {
+            HStack(spacing: 4) {
+                Text(name(value.wrappedValue)).monospacedDigit()
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(.secondary).font(.system(size: 17))
+        }
+        .tint(.secondary)
+    }
+}

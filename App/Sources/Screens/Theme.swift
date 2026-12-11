@@ -1,0 +1,167 @@
+import GleemanKit
+import SwiftUI
+import UIKit
+
+enum Theme {
+    /// Yellow means a mark, and nothing else.
+    static let mark = Color(red: 0.949, green: 0.761, blue: 0.188)
+    static let markInk = Color(red: 0.165, green: 0.125, blue: 0)
+    static let ground = dynamic(light: (0.965, 0.969, 0.965), dark: (0.055, 0.067, 0.067))
+    static let paper = dynamic(light: (0.984, 0.980, 0.965), dark: (0.055, 0.067, 0.067))
+    static let card = dynamic(light: (1, 1, 1), dark: (0.102, 0.118, 0.118))
+    static let field = Color.primary.opacity(0.07)
+    static let hair = Color.primary.opacity(0.1)
+
+    private static func dynamic(light: (Double, Double, Double), dark: (Double, Double, Double)) -> Color {
+        Color(uiColor: UIColor { traits in
+            let c = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+        })
+    }
+}
+
+/// The colours a cover gives its screen.
+struct Look {
+    /// The cover's lower colour, darkened until white text reads on it.
+    var tone: Color
+    /// The colour along the cover's top edge, carried up behind the clock.
+    var edge: Color
+    /// A pale top edge wants a dark clock.
+    var pale: Bool
+
+    private static let inks: [(Double, Double, Double)] = [
+        (0.165, 0.184, 0.400), (0.133, 0.220, 0.173), (0.227, 0.059, 0.078), (0.114, 0.227, 0.310),
+        (0.231, 0.184, 0.271), (0.059, 0.298, 0.290), (0.353, 0.196, 0.118), (0.173, 0.243, 0.341),
+    ]
+
+    /// The colour of a cover drawn from a title: always the same for the same title.
+    static func ink(for title: String) -> (Double, Double, Double) {
+        inks[title.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xffff } % inks.count]
+    }
+
+    static func drawn(for title: String) -> Look {
+        let c = ink(for: title)
+        return Look(tone: Color(red: c.0 * 0.5, green: c.1 * 0.5, blue: c.2 * 0.5), edge: Color(red: c.0, green: c.1, blue: c.2), pale: false)
+    }
+}
+
+extension UIImage {
+    func look() -> Look {
+        let n = 8
+        var pixels = [UInt8](repeating: 0, count: n * n * 4)
+        guard let cgImage, let context = CGContext(data: &pixels, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return Look(tone: Color(white: 0.1), edge: Color(white: 0.1), pale: false) }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: n, height: n))
+        func average(rows: Range<Int>) -> (Double, Double, Double) {
+            var sum = (0.0, 0.0, 0.0)
+            for row in rows { for column in 0..<n {
+                let i = (row * n + column) * 4
+                sum.0 += Double(pixels[i]); sum.1 += Double(pixels[i + 1]); sum.2 += Double(pixels[i + 2])
+            } }
+            let count = Double(rows.count * n) * 255
+            return (sum.0 / count, sum.1 / count, sum.2 / count)
+        }
+        func light(_ c: (Double, Double, Double)) -> Double { 0.2126 * c.0 + 0.7152 * c.1 + 0.0722 * c.2 }
+        let top = average(rows: 0..<1), bottom = average(rows: (n - 2)..<n)
+        let scale = min(1, 0.11 / max(0.001, light(bottom)))
+        return Look(tone: Color(red: bottom.0 * scale, green: bottom.1 * scale, blue: bottom.2 * scale),
+                    edge: Color(red: top.0, green: top.1, blue: top.2), pale: light(top) > 0.6)
+    }
+}
+
+/// A book's cover, or one drawn from its title where the file had none.
+struct CoverView: View {
+    let book: Book
+    let model: Model
+
+    var body: some View {
+        GeometryReader { geo in
+            if let image = model.cover(for: book) {
+                Image(uiImage: image).resizable().scaledToFill().frame(width: geo.size.width, height: geo.size.height).clipped()
+            } else {
+                let c = Look.ink(for: book.title), w = geo.size.width
+                ZStack(alignment: .topLeading) {
+                    Color(red: c.0, green: c.1, blue: c.2)
+                    VStack(alignment: .leading, spacing: w * 0.06) {
+                        Rectangle().frame(width: w * 0.11, height: max(1.5, w * 0.012))
+                        Text(book.title).font(.system(size: w * 0.115, weight: .semibold, design: .serif)).lineLimit(4).minimumScaleFactor(0.6)
+                        Spacer(minLength: 0)
+                        Text(book.author.uppercased()).font(.system(size: max(5, w * 0.042))).kerning(w * 0.006).opacity(0.8).lineLimit(1)
+                    }
+                    .foregroundStyle(Color(red: 0.945, green: 0.918, blue: 0.847))
+                    .padding(w * 0.085)
+                }
+            }
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .accessibilityLabel("Cover of \(book.title)")
+    }
+}
+
+enum Words {
+    /// 18:24, or 1:12:40.
+    static func clock(_ seconds: Double) -> String {
+        let s = Int(max(0, seconds))
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    /// 43 min, or 2 h 41 min.
+    static func length(_ seconds: Double) -> String {
+        let minutes = Int((max(0, seconds) / 60).rounded())
+        if minutes < 1 { return "\(Int(max(0, seconds))) s" }
+        if minutes < 60 { return "\(minutes) min" }
+        return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
+    }
+
+    /// 1.2×, 1.25×, 1×.
+    static func speed(_ speed: Double) -> String {
+        speed.formatted(.number.precision(.fractionLength(0...2))) + "×"
+    }
+}
+
+/// The small bar with play and Mark, shown wherever the cover screen is not.
+struct MiniBar: View {
+    let model: Model
+    var open: (() -> Void)?
+
+    var body: some View {
+        if let book = model.player.book {
+            HStack(spacing: 12) {
+                HStack(spacing: 12) {
+                    CoverView(book: book, model: model).frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 8))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(book.title).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
+                        Text(model.player.chapterTitle == book.title ? book.author : model.player.chapterTitle).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(.rect)
+                .onTapGesture { open?() }
+                Button { model.player.toggle() } label: {
+                    Image(systemName: model.player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 22)).frame(width: 44, height: 44)
+                }
+                .foregroundStyle(.primary)
+                .accessibilityLabel(model.player.isPlaying ? "Pause" : "Play")
+                MarkCircle(model: model)
+            }
+            .padding(.leading, 12).padding(.trailing, 10)
+            .frame(height: 68)
+            .glassEffect(.regular, in: .capsule)
+            .padding(.horizontal, 12).padding(.bottom, 4)
+        }
+    }
+}
+
+/// The round yellow Mark button of the small bar.
+struct MarkCircle: View {
+    let model: Model
+
+    var body: some View {
+        Button { Task { await model.marking.mark(from: .button, pressed: .now) } } label: {
+            Image(systemName: model.marked ? "checkmark" : "bookmark.fill").font(.system(size: 19, weight: .semibold))
+                .frame(width: 48, height: 48).background(Theme.mark, in: .circle).foregroundStyle(Theme.markInk)
+        }
+        .accessibilityLabel("Mark")
+    }
+}

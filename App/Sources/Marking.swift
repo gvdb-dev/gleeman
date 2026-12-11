@@ -32,7 +32,11 @@ struct Shortcuts: AppShortcutsProvider {
             Confirmation.give(playing: player.isPlaying)
             model.justMarked = .now
             await model.refreshMarks()
-            await model.activity.show(why: "mark")
+            await model.activity.show(why: "mark", marked: true)
+            Task { [model] in
+                try? await Task.sleep(for: .seconds(2))
+                await model.activity.show(why: "mark shown")
+            }
             findWords(for: made.mark, in: book)
         } catch {
             UINotificationFeedbackGenerator().notificationOccurred(.error)
@@ -43,6 +47,7 @@ struct Shortcuts: AppShortcutsProvider {
     /// Marks left without words, by a crash or a phone that was busy, are tried again.
     func findMissingWords() async {
         let support = await transcriber.support()
+        model.canTranscribe = support["available"] == "yes"
         await model.log.write("transcriber", support)
         for mark in await model.marks.wordless(since: .now.addingTimeInterval(-7 * 86400)) {
             guard let book = await model.library.book(mark.book) else { continue }

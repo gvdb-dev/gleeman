@@ -1,0 +1,264 @@
+import AVFoundation
+import GleemanKit
+import SwiftUI
+
+/// Plays one mark on a player of its own, so the book keeps its place.
+@MainActor @Observable final class MarkPlayer {
+    private(set) var playing: UUID?
+    private(set) var fraction = 0.0
+    @ObservationIgnored private let player = AVPlayer()
+    @ObservationIgnored private var start = 0.0
+    @ObservationIgnored private var end = 0.0
+    @ObservationIgnored private var resume = false
+    @ObservationIgnored private weak var book: BookPlayer?
+    @ObservationIgnored private static weak var current: MarkPlayer?
+
+    init() {
+        Self.current = self
+        player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { time in
+            let seconds = time.seconds
+            MainActor.assumeIsolated { Self.current?.reached(seconds) }
+        }
+    }
+
+    func toggle(_ mark: Mark, file: URL, book: BookPlayer) {
+        if playing == mark.id { stop(); return }
+        if playing == nil {
+            resume = book.isPlaying
+            book.pause()
+        }
+        self.book = book
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        start = mark.start
+        end = max(mark.end, mark.start + 1)
+        fraction = 0
+        playing = mark.id
+        player.replaceCurrentItem(with: AVPlayerItem(url: file))
+        player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        player.play()
+    }
+
+    /// Stops the mark. The book starts again only if it was playing.
+    func stop() {
+        guard playing != nil else { return }
+        player.pause()
+        playing = nil
+        if resume { book?.play() }
+        resume = false
+    }
+
+    private func reached(_ seconds: Double) {
+        guard playing != nil, seconds.isFinite else { return }
+        fraction = min(1, max(0, (seconds - start) / (end - start)))
+        if seconds >= end { stop() }
+    }
+}
+
+/// The marks of the open book: new ones first, the rest by chapter.
+struct MarksScreen: View {
+    @Bindable var model: Model
+    @Environment(\.dismiss) private var dismiss
+    @State private var replay = MarkPlayer()
+    @State private var binned: [Mark] = []
+    @State private var undo: Mark?
+    @State private var showBinned = false
+
+    var body: some View {
+        if let book = model.player.book {
+            let marks = model.openMarks, new = marks.filter { !$0.reviewed }, kept = marks.filter(\.reviewed)
+            let chapters = Dictionary(grouping: kept) { chapterIndex(at: $0.pressed, in: book.chapters) }
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    CoverView(book: book, model: model).frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 7))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Marks").font(.system(size: 28, weight: .bold)).tracking(-0.5)
+                        HStack(spacing: 4) {
+                            Text(book.title).lineLimit(1)
+                            Text("· \(marks.isEmpty ? "No marks yet" : "\(marks.count) \(marks.count == 1 ? "mark" : "marks")")").fixedSize().monospacedDigit()
+                        }
+                        .font(.system(size: 14)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.down").font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44).background(Theme.field, in: .circle).foregroundStyle(Color.primary)
+                    }
+                    .accessibilityLabel("Close")
+                }
+                .padding(.horizontal, 24).padding(.top, 26).padding(.bottom, 14)
+                if marks.isEmpty && binned.isEmpty {
+                    VStack(spacing: 12) {
+                        Text("Nothing marked yet.").font(.system(size: 26, design: .serif))
+                        Text("Press Mark while you listen and the last half minute is kept here, in the book\u{2019}s own words.")
+                            .font(.system(size: 17)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, 44).padding(.top, 110)
+                    Spacer()
+                } else {
+                    List {
+                        if !new.isEmpty {
+                            title("New", action: "Keep all") { Task { await keepAll(new, in: book) } }
+                            ForEach(new) { row($0, book) }
+                        }
+                        ForEach(chapters.keys.sorted(), id: \.self) { index in
+                            title(book.chapters[index].title)
+                            ForEach(chapters[index] ?? []) { row($0, book) }
+                        }
+                        if !binned.isEmpty { bin(book) }
+                    }
+                    .listStyle(.plain).scrollContentBackground(.hidden).scrollDismissesKeyboard(.interactively)
+                }
+            }
+            .background(Theme.paper)
+            .overlay(alignment: .bottom) {
+                if let undo {
+                    HStack {
+                        Text("Mark binned")
+                        Spacer()
+                        Button("Undo") { Task { await restore(undo, in: book) } }.fontWeight(.bold)
+                    }
+                    .font(.system(size: 16)).padding(.horizontal, 22).frame(height: 52)
+                    .background(Color.primary, in: .capsule).foregroundStyle(Theme.paper)
+                    .padding(.horizontal, 24).padding(.bottom, 8)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .safeAreaInset(edge: .bottom) { MiniBar(model: model) { dismiss() } }
+            .animation(.snappy, value: undo?.id)
+            .presentationDragIndicator(.visible)
+            .task { await load(book) }
+            .onDisappear { replay.stop() }
+        }
+    }
+
+    private func title(_ text: String, action: String? = nil, _ run: @escaping () -> Void = {}) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(text.uppercased()).font(.system(size: 13, weight: .semibold)).kerning(1).foregroundStyle(.secondary).lineLimit(1)
+            Spacer()
+            if let action { Button(action, action: run).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Color.primary).buttonStyle(.borderless) }
+        }
+        .listRowSeparator(.hidden).listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 12, leading: 24, bottom: 2, trailing: 24))
+    }
+
+    private func row(_ mark: Mark, _ book: Book) -> some View {
+        MarkRow(mark: mark, book: book, model: model, replay: replay)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 10, leading: 24, bottom: 0, trailing: 24))
+            .swipeActions(edge: .trailing) {
+                Button(role: .destructive) { Task { await bin(mark, in: book) } } label: { Label("Bin", systemImage: "trash") }
+            }
+    }
+
+    private func bin(_ book: Book) -> some View {
+        Section {
+            Button { showBinned.toggle() } label: {
+                HStack {
+                    Text("Recently binned").font(.system(size: 15.5))
+                    Spacer()
+                    Text("\(binned.count)").monospacedDigit()
+                    Image(systemName: showBinned ? "chevron.down" : "chevron.right").font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            if showBinned {
+                ForEach(binned) { mark in
+                    HStack {
+                        Text(mark.text.isEmpty ? Words.clock(mark.pressed) : mark.text).font(.system(size: 15, design: .serif)).lineLimit(2).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Restore") { Task { await restore(mark, in: book) } }.buttonStyle(.borderless).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.primary)
+                    }
+                }
+            }
+        }
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 10, leading: 24, bottom: 10, trailing: 24))
+    }
+
+    private func load(_ book: Book) async {
+        await model.refreshMarks()
+        binned = (try? await model.marks.binned(for: book.id)) ?? []
+    }
+
+    private func keepAll(_ marks: [Mark], in book: Book) async {
+        for mark in marks { try? await model.marks.update(mark.id, in: book.id) { $0.reviewed = true } }
+        await load(book)
+    }
+
+    private func bin(_ mark: Mark, in book: Book) async {
+        if replay.playing == mark.id { replay.stop() }
+        try? await model.marks.bin(mark.id, in: book.id, at: .now)
+        await load(book)
+        undo = mark
+        try? await Task.sleep(for: .seconds(5))
+        if undo?.id == mark.id { undo = nil }
+    }
+
+    private func restore(_ mark: Mark, in book: Book) async {
+        try? await model.marks.restore(mark.id, in: book.id)
+        undo = nil
+        await load(book)
+    }
+}
+
+private struct MarkRow: View {
+    let mark: Mark
+    let book: Book
+    let model: Model
+    let replay: MarkPlayer
+    @State private var note = ""
+    @FocusState private var writing: Bool
+
+    var body: some View {
+        let playing = replay.playing == mark.id
+        let chapter = book.chapters[chapterIndex(at: mark.pressed, in: book.chapters)].title
+        VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 9) {
+                if !mark.text.isEmpty {
+                    Text(highlighted(mark.text)).font(.system(size: 19, design: .serif)).lineSpacing(6)
+                } else if model.canTranscribe && mark.textFrom == .none {
+                    Text("Words on the way").font(.system(size: 16)).italic().foregroundStyle(.secondary)
+                }
+                HStack(spacing: 7) {
+                    Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 11))
+                    Text(chapter).lineLimit(1).frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+                    Text("·")
+                    Text(Words.clock(mark.pressed))
+                    Text("·")
+                    Text("\(Int((mark.end - mark.start).rounded())) s")
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 13.5)).monospacedDigit().foregroundStyle(.secondary)
+                if playing { ProgressView(value: replay.fraction).tint(.primary) }
+            }
+            .contentShape(.rect)
+            .onTapGesture { if let file = model.player.fileURL { replay.toggle(mark, file: file, book: model.player) } }
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+            .accessibilityHint(playing ? "Stops this mark" : "Plays this mark")
+            HStack(alignment: .top, spacing: 0) {
+                if !note.isEmpty || writing { Rectangle().fill(writing ? Color.primary : Theme.hair).frame(width: 2).padding(.trailing, 9) }
+                TextField("Add a note", text: $note, axis: .vertical).font(.system(size: 15.5)).focused($writing)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.bottom, 16)
+        .overlay(alignment: .bottom) { Theme.hair.frame(height: 0.5) }
+        .onAppear { note = mark.note }
+        .onChange(of: note) {
+            guard note != mark.note else { return }
+            let note = note
+            Task {
+                try? await model.marks.update(mark.id, in: book.id) { $0.note = note }
+                await model.refreshMarks()
+            }
+        }
+    }
+
+    private func highlighted(_ text: String) -> AttributedString {
+        var line = AttributedString(text)
+        line.backgroundColor = Theme.mark.opacity(0.34)
+        return line
+    }
+}

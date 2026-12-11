@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
     var body: some Scene {
         WindowGroup {
             if let model = Model.shared {
-                Workbench(model: model)
+                Root(model: model)
                     .onOpenURL { url in Task { await model.add([url], move: false) } }
             } else {
                 ContentUnavailableView("The library could not be read", systemImage: "exclamationmark.triangle",
@@ -27,45 +27,16 @@ import UniformTypeIdentifiers
     }
 }
 
-/// A plain screen for trying the engine, until the drawn screens are built.
-struct Workbench: View {
+/// The library, with the cover screen over it.
+struct Root: View {
     @Bindable var model: Model
-    @State private var picking = false
+    @AppStorage("appearance") private var appearance = "system"
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let player = model.player
-        NavigationStack {
-            List {
-                Section("Playing") {
-                    Text(player.book?.title ?? "No book").font(.headline)
-                    Text("\(player.chapterTitle), \(Int(player.place)) s, \(player.speed.formatted())×")
-                    HStack {
-                        Button("Back") { player.skip(-Settings.skipBack) }
-                        Spacer()
-                        Button(player.isPlaying ? "Pause" : "Play") { player.toggle() }
-                        Spacer()
-                        Button("Forward") { player.skip(Settings.skipForward) }
-                    }
-                    .buttonStyle(.bordered)
-                    Button("Mark (\(model.openMarks.count))") { Task { await model.marking.mark(from: .button, pressed: .now) } }
-                        .buttonStyle(.borderedProminent).tint(.yellow).foregroundStyle(.black)
-                }
-                Section("Books") {
-                    ForEach(model.books) { book in
-                        Button(book.title) { Task { await player.open(book); await model.refreshMarks() } }
-                    }
-                }
-            }
-            .navigationTitle("Gleeman")
-            .toolbar { Button("Add", systemImage: "plus") { picking = true } }
-            .fileImporter(isPresented: $picking, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
-                if case .success(let urls) = result { Task { await model.add(urls, move: false) } }
-            }
-            .alert("This file could not be added", isPresented: .init(get: { model.importProblem != nil }, set: { if !$0 { model.importProblem = nil } })) {
-                Button("OK") {}
-            } message: {
-                Text(model.importProblem ?? "")
-            }
-        }
+        LibraryScreen(model: model)
+            .fullScreenCover(isPresented: $model.showingCover) { CoverScreen(model: model, outer: scheme) }
+            .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
+            .tint(.primary)
     }
 }

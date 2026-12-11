@@ -7,7 +7,7 @@ import UIKit
     private static let saved = UserDefaults.standard
 
     static func register() {
-        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false])
+        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "sleepDefault": 30])
     }
 
     static var skipBack: Double { saved.double(forKey: "skipBack") }
@@ -20,6 +20,7 @@ import UIKit
     static var markLength: Double { saved.double(forKey: "markLength") }
     static var markSound: Bool { saved.bool(forKey: "markSound") }
     static var nextTrackMarks: Bool { saved.bool(forKey: "nextTrackMarks") }
+    static var sleepDefault: Int { saved.integer(forKey: "sleepDefault") }
 }
 
 /// Everything the screens share: the library, the player and the marks.
@@ -40,9 +41,27 @@ import UIKit
     /// The marks of the open book, for the progress line and the count.
     private(set) var openMarks: [Mark] = []
     /// When the last mark was made, so the button can say so for a moment.
-    var justMarked: Date?
+    var justMarked: Date? {
+        didSet {
+            guard let stamp = justMarked else { return }
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                if self?.justMarked == stamp { self?.justMarked = nil }
+            }
+        }
+    }
+    /// True for two seconds after a mark, while the button says so.
+    var marked: Bool { justMarked != nil }
     /// A message for the listener about a file that could not be added.
-    var importProblem: String?
+    var importProblem: (title: String, message: String)?
+    /// Whether the cover screen is up.
+    var showingCover = false
+    /// Seconds into each book, for the library's rings and shelf.
+    private(set) var progress: [UUID: Double] = [:]
+    /// False on a phone, or for a language, that cannot turn speech into words.
+    var canTranscribe = false
+    @ObservationIgnored private var covers: [UUID: UIImage] = [:]
+    @ObservationIgnored private var looks: [UUID: Look] = [:]
     @ObservationIgnored private var takingIn = false
 
     private init() throws {
@@ -77,7 +96,72 @@ import UIKit
     }
 
     func refresh() async {
-        books = await library.books()
+        let all = await library.books()
+        var seconds: [UUID: Double] = [:]
+        for book in all { seconds[book.id] = await places.place(for: book.id).seconds }
+        books = all
+        progress = seconds
+    }
+
+    /// How far into a book the listener is, from 0 to 1.
+    func fraction(of book: Book) -> Double {
+        if book.finished { return 1 }
+        let seconds = book.id == player.book?.id ? player.place : progress[book.id] ?? 0
+        return book.duration > 0 ? min(1, seconds / book.duration) : 0
+    }
+
+    func seconds(into book: Book) -> Double {
+        book.id == player.book?.id ? player.place : progress[book.id] ?? 0
+    }
+
+    /// Opens a book on the cover screen, without starting it.
+    func open(_ book: Book) async {
+        await player.open(book)
+        await refreshMarks()
+        showingCover = true
+    }
+
+    /// Starts a book from the library without opening it.
+    func play(_ book: Book) async {
+        await player.open(book)
+        await refreshMarks()
+        player.play()
+    }
+
+    func remove(_ book: Book) async {
+        if player.book?.id == book.id { await player.close() }
+        try? await library.remove(book.id)
+        covers[book.id] = nil
+        await log.write("book removed")
+        await refresh()
+        await refreshMarks()
+    }
+
+    func setFinished(_ book: Book, _ finished: Bool) async {
+        if !finished {
+            if player.book?.id == book.id { player.pause(); player.seek(to: 0) }
+            try? await places.save(Place(), for: book.id)
+        }
+        try? await library.update(book.id) { $0.finished = finished }
+        await refresh()
+    }
+
+    /// The size of the books on this phone, in bytes.
+    func storage() async -> Int64 {
+        let folder = library.root.appending(path: "Books")
+        return await Task.detached {
+            var total: Int64 = 0
+            let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey])
+            while let url = files?.nextObject() as? URL { total += Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+            return total
+        }.value
+    }
+
+    func look(for book: Book) -> Look {
+        if let look = looks[book.id] { return look }
+        let look = cover(for: book)?.look() ?? Look.drawn(for: book.title)
+        looks[book.id] = look
+        return look
     }
 
     func refreshMarks() async {
@@ -96,16 +180,16 @@ import UIKit
                 let book = try await importer.add(url, move: move)
                 await log.write("book added", ["chapters": String(book.chapters.count), "hours": String(format: "%.1f", book.duration / 3600)])
             } catch ImportError.protected {
-                importProblem = "\u{201C}\(name)\u{201D} has copy protection, so Gleeman cannot play it. Gleeman plays files without it, such as M4B and MP3."
+                importProblem = ("This file is protected", "\u{201C}\(name)\u{201D} has copy protection, so Gleeman cannot play it. Gleeman plays files without it, such as M4B and MP3.")
                 await log.write("book refused", ["why": "protected"])
             } catch ImportError.notAudio {
-                importProblem = "\u{201C}\(name)\u{201D} is not an audio file Gleeman can play."
+                importProblem = ("This file could not be added", "\u{201C}\(name)\u{201D} is not an audio file Gleeman can play.")
                 await log.write("book refused", ["why": "not audio"])
             } catch ImportError.alreadyHere {
                 await log.write("book refused", ["why": "already here"])
                 if move { try? FileManager.default.removeItem(at: url) }
             } catch {
-                importProblem = "\u{201C}\(name)\u{201D} could not be added. \(error.localizedDescription)"
+                importProblem = ("This file could not be added", "\u{201C}\(name)\u{201D}: \(error.localizedDescription)")
                 await log.write("book refused", ["why": "\(error)"])
             }
         }
@@ -124,7 +208,10 @@ import UIKit
 
     func cover(for book: Book) -> UIImage? {
         guard book.hasCover else { return nil }
-        return UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path)
+        if let cover = covers[book.id] { return cover }
+        let cover = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path)
+        covers[book.id] = cover
+        return cover
     }
 }
 

@@ -58,7 +58,8 @@ enum SleepLength: Equatable {
             let seconds = time.seconds
             MainActor.assumeIsolated { Self.current?.reached(seconds) }
         }
-        watching = player.observe(\.timeControlStatus) { _, _ in
+        // The player reports this from its own queue, so the closure must not be tied to the main actor.
+        watching = player.observe(\.timeControlStatus) { @Sendable _, _ in
             Task { @MainActor in Self.current?.statusChanged() }
         }
         listenToTheSystem()
@@ -75,9 +76,7 @@ enum SleepLength: Equatable {
         pausedAt = saved.saved
         speed = book.speed ?? Settings.defaultSpeed
         sleep(nil)
-        artwork = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path).map { image in
-            MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-        }
+        artwork = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path).map(Self.artwork)
         guard let url = fileURL else { return }
         let item = AVPlayerItem(url: url)
         item.audioTimePitchAlgorithm = .timeDomain
@@ -85,6 +84,11 @@ enum SleepLength: Equatable {
         await player.seek(to: CMTime(seconds: place, preferredTimescale: 600))
         showNowPlaying()
         await log.write("book opened", ["place": String(Int(place))])
+    }
+
+    /// iOS asks for the picture from a queue of its own, so this must not be tied to the main actor.
+    private nonisolated static func artwork(_ image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
     }
 
     func play() {
@@ -119,6 +123,23 @@ enum SleepLength: Equatable {
     }
 
     func toggle() { isPlaying ? pause() : play() }
+
+    /// Stops and lets go of the book, as when it is removed.
+    func close() async {
+        pause()
+        await save()
+        book = nil
+        place = 0
+        player.replaceCurrentItem(with: nil)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    /// The skip lengths were changed in Settings.
+    func settingsChanged() {
+        let remote = MPRemoteCommandCenter.shared()
+        remote.skipForwardCommand.preferredIntervals = [NSNumber(value: Settings.skipForward)]
+        remote.skipBackwardCommand.preferredIntervals = [NSNumber(value: Settings.skipBack)]
+    }
 
     func skip(_ seconds: Double) { seek(to: place + seconds) }
 
