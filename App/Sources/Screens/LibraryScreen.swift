@@ -17,7 +17,7 @@ struct LibraryScreen: View {
     var body: some View {
         ZStack {
             Theme.ground.ignoresSafeArea()
-            if model.books.isEmpty { empty } else if let series = openSeries {
+            if !model.loaded { Color.clear } else if model.books.isEmpty { empty } else if let series = openSeries {
                 SeriesList(model: model, series: series, removing: $removing) { opened = nil }.transition(.move(edge: .trailing))
             } else { full }
         }

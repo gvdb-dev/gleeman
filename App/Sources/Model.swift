@@ -38,6 +38,8 @@ import UIKit
     @ObservationIgnored private(set) var marking: Marking!
 
     private(set) var books: [Book] = []
+    /// False until the library has been read once, so the empty screen is not shown by mistake.
+    private(set) var loaded = false
     /// The marks of the open book, for the progress line and the count.
     private(set) var openMarks: [Mark] = []
     /// When the last mark was made, so the button can say so for a moment.
@@ -107,6 +109,7 @@ import UIKit
         for book in all { seconds[book.id] = await places.place(for: book.id).seconds }
         books = all
         progress = seconds
+        loaded = true
     }
 
     /// Books added before series were read are asked once what series they belong to.
