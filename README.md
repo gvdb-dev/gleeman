@@ -4,6 +4,14 @@ An iPhone audiobook player for files you own, and for keeping what you heard.
 
 > **Status:** early. It builds and runs from source on an iPhone. It is not in the App Store yet.
 
+<p>
+  <img src="docs/screenshots/library.png" width="250" alt="The library: a book to continue, and a grid of covers with a series shown as a stack">
+  <img src="docs/screenshots/player.png" width="250" alt="The player: the cover across the top, a timeline with three marks on it, and a large yellow Mark button">
+  <img src="docs/screenshots/marks.png" width="250" alt="The marks for one book: three highlighted passages, each with its time, one with a note">
+</p>
+
+The books shown are in the public domain, and their covers were drawn for these pictures.
+
 ## What it is for
 
 - **Your own files.** DRM-free M4B, M4A and MP3. Protected files, such as Audible's AAX, will not play.
