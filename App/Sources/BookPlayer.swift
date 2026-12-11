@@ -1,0 +1,308 @@
+import AVFoundation
+import GleemanKit
+import MediaPlayer
+import Observation
+import UIKit
+
+enum SleepLength: Equatable {
+    case minutes(Int)
+    case chapterEnd
+}
+
+/// Plays one book, keeps its place, and answers the lock screen, headphones and calls.
+@MainActor @Observable final class BookPlayer {
+    private(set) var book: Book?
+    private(set) var isPlaying = false
+    private(set) var place = 0.0
+    private(set) var speed = 1.0
+    /// When the sleep timer stops the book, if it is on.
+    private(set) var sleepEnds: Date?
+    private(set) var sleepLength: SleepLength?
+
+    @ObservationIgnored var onPlay: () -> Void = {}
+    @ObservationIgnored var onPause: () -> Void = {}
+    @ObservationIgnored var onNextTrack: (Date) -> Void = { _ in }
+    /// The library changed: a book was played, finished or given a speed.
+    @ObservationIgnored var onChange: () -> Void = {}
+
+    @ObservationIgnored private let library: Library
+    @ObservationIgnored private let places: PlaceStore
+    @ObservationIgnored private let log: EventLog
+    @ObservationIgnored private let player = AVPlayer()
+    @ObservationIgnored private var watching: NSKeyValueObservation?
+    @ObservationIgnored private var heard: [ClosedRange<Double>] = []
+    @ObservationIgnored private var pausedAt = Date.distantPast
+    @ObservationIgnored private var wantsToPlay = false
+    @ObservationIgnored private var cutOff = false
+    @ObservationIgnored private var stopped = Date.distantPast
+    @ObservationIgnored private var sleepStopped = Date.distantPast
+    @ObservationIgnored private var lastSleep: SleepLength?
+    @ObservationIgnored private var artwork: MPMediaItemArtwork?
+    @ObservationIgnored private static weak var current: BookPlayer?
+
+    var chapter: Int { book.map { chapterIndex(at: place, in: $0.chapters) } ?? 0 }
+    var chapterStart: Double { book?.chapters[chapter].start ?? 0 }
+    var chapterEnd: Double {
+        guard let book else { return 0 }
+        return chapter + 1 < book.chapters.count ? book.chapters[chapter + 1].start : book.duration
+    }
+    var chapterTitle: String { book?.chapters[chapter].title ?? "" }
+    var fileURL: URL? { book.flatMap { book in book.files.first.map { library.folder(for: book.id).appending(path: $0.name) } } }
+
+    init(library: Library, places: PlaceStore, log: EventLog) {
+        self.library = library
+        self.places = places
+        self.log = log
+        Self.current = self
+        player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 2), queue: .main) { time in
+            let seconds = time.seconds
+            MainActor.assumeIsolated { Self.current?.reached(seconds) }
+        }
+        watching = player.observe(\.timeControlStatus) { _, _ in
+            Task { @MainActor in Self.current?.statusChanged() }
+        }
+        listenToTheSystem()
+    }
+
+    func open(_ book: Book) async {
+        if self.book?.id == book.id { return }
+        pause()
+        await save()
+        let saved = await places.place(for: book.id)
+        self.book = book
+        place = min(saved.seconds, max(0, book.duration - 1))
+        heard = saved.heard
+        pausedAt = saved.saved
+        speed = book.speed ?? Settings.defaultSpeed
+        sleep(nil)
+        artwork = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path).map { image in
+            MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        }
+        guard let url = fileURL else { return }
+        let item = AVPlayerItem(url: url)
+        item.audioTimePitchAlgorithm = .timeDomain
+        player.replaceCurrentItem(with: item)
+        await player.seek(to: CMTime(seconds: place, preferredTimescale: 600))
+        showNowPlaying()
+        await log.write("book opened", ["place": String(Int(place))])
+    }
+
+    func play() {
+        guard let book else { return }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            Task { await log.write("audio session failed", ["why": "\(error)"]) }
+        }
+        if !isPlaying, !wantsToPlay {
+            if Settings.restartEarlier {
+                let back = restartPlace(from: place, pausedFor: Date.now.timeIntervalSince(pausedAt), chapters: book.chapters)
+                if back < place { move(to: back) }
+            }
+            // Pressing play soon after the sleep timer stopped the book starts the same timer again.
+            if let lastSleep, Date.now.timeIntervalSince(sleepStopped) < 120 { sleep(lastSleep) }
+            if place >= book.duration - 1 { move(to: 0) }
+        }
+        wantsToPlay = true
+        player.volume = 1
+        player.playImmediately(atRate: Float(speed))
+        Task {
+            try? await library.update(book.id) { $0.lastPlayed = .now; if $0.finished { $0.finished = false } }
+            onChange()
+        }
+    }
+
+    func pause() {
+        wantsToPlay = false
+        player.pause()
+    }
+
+    func toggle() { isPlaying ? pause() : play() }
+
+    func skip(_ seconds: Double) { seek(to: place + seconds) }
+
+    func seek(to seconds: Double) {
+        guard let book else { return }
+        move(to: min(max(0, seconds), max(0, book.duration - 1)))
+        Task { await save() }
+    }
+
+    func nextChapter() {
+        guard let book, chapter + 1 < book.chapters.count else { return }
+        seek(to: book.chapters[chapter + 1].start)
+    }
+
+    func previousChapter() {
+        guard let book else { return }
+        // Within the first seconds of a chapter, go to the one before.
+        seek(to: place - chapterStart < 3 && chapter > 0 ? book.chapters[chapter - 1].start : chapterStart)
+    }
+
+    func setSpeed(_ new: Double, forAllBooks: Bool) {
+        guard let book else { return }
+        speed = min(3.5, max(0.5, (new * 20).rounded() / 20))
+        if isPlaying { player.rate = Float(speed) }
+        if forAllBooks { Settings.defaultSpeed = speed }
+        let speed = speed
+        Task {
+            try? await library.update(book.id) { $0.speed = speed }
+            onChange()
+        }
+        showNowPlaying()
+    }
+
+    func sleep(_ length: SleepLength?) {
+        sleepLength = length
+        player.volume = 1
+        switch length {
+        case .minutes(let minutes): sleepEnds = .now.addingTimeInterval(Double(minutes) * 60)
+        case .chapterEnd, nil: sleepEnds = nil
+        }
+        if length != nil { lastSleep = length }
+    }
+
+    /// Seconds until the sleep timer stops the book, if it is on.
+    var sleepLeft: Double? {
+        switch sleepLength {
+        case .minutes: sleepEnds.map { $0.timeIntervalSinceNow }
+        case .chapterEnd: (chapterEnd - place) / speed
+        case nil: nil
+        }
+    }
+
+    func save() async {
+        guard let book else { return }
+        try? await places.save(Place(seconds: place, heard: heard, saved: isPlaying ? .now : pausedAt), for: book.id)
+    }
+
+    private func move(to seconds: Double) {
+        place = seconds
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        showNowPlaying()
+    }
+
+    private func reached(_ seconds: Double) {
+        guard isPlaying, seconds.isFinite, let book else { return }
+        let chapterBefore = chapter
+        place = seconds
+        hear(seconds, in: &heard)
+        if Int(seconds * 2) % 10 == 0 { Task { await save() } }
+        if chapter != chapterBefore {
+            // The chapter-end timer stops at the join, not a moment into the next chapter.
+            if sleepLength == .chapterEnd { stopForSleep(); return }
+            showNowPlaying()
+        }
+        if let left = sleepLeft, sleepLength != nil {
+            player.volume = Float(sleepVolume(secondsLeft: left))
+            if left <= 0 { stopForSleep() }
+        }
+        if seconds >= book.duration - 0.6 { finish() }
+    }
+
+    private func stopForSleep() {
+        pause()
+        player.volume = 1
+        sleepStopped = .now
+        sleepLength = nil
+        sleepEnds = nil
+        Task { await log.write("sleep timer stopped the book") }
+    }
+
+    private func finish() {
+        guard let book else { return }
+        pause()
+        Task {
+            try? await library.update(book.id) { $0.finished = true }
+            await log.write("book finished")
+            onChange()
+        }
+    }
+
+    private func statusChanged() {
+        let now = player.timeControlStatus != .paused
+        guard now != isPlaying else { return }
+        isPlaying = now
+        if !now {
+            stopped = .now
+            pausedAt = .now
+        }
+        showNowPlaying()
+        Task {
+            await save()
+            await log.write(now ? "play" : "pause", ["place": String(format: "%.1f", place)])
+        }
+        now ? onPlay() : onPause()
+    }
+
+    private func showNowPlaying() {
+        guard let book else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: book.title,
+            MPMediaItemPropertyArtist: chapterTitle,
+            MPMediaItemPropertyPlaybackDuration: chapterEnd - chapterStart,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: place - chapterStart,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? speed : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: speed,
+        ]
+        if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func listenToTheSystem() {
+        let remote = MPRemoteCommandCenter.shared(), log = log
+        func on(_ command: MPRemoteCommand, _ name: String, _ action: @escaping @MainActor @Sendable (BookPlayer, Date) -> Void) {
+            command.addTarget { @Sendable _ in
+                let pressed = Date.now
+                Task { @MainActor in
+                    if let player = Self.current { action(player, pressed) }
+                    await log.write("remote", ["command": name])
+                }
+                return .success
+            }
+        }
+        on(remote.playCommand, "play") { player, _ in player.play() }
+        on(remote.pauseCommand, "pause") { player, _ in player.pause() }
+        on(remote.togglePlayPauseCommand, "toggle") { player, _ in player.toggle() }
+        on(remote.nextTrackCommand, "next") { $0.onNextTrack($1) }
+        on(remote.previousTrackCommand, "previous") { player, _ in player.previousChapter() }
+        on(remote.skipForwardCommand, "forward") { player, _ in player.skip(Settings.skipForward) }
+        on(remote.skipBackwardCommand, "back") { player, _ in player.skip(-Settings.skipBack) }
+        remote.skipForwardCommand.preferredIntervals = [NSNumber(value: UserDefaults.standard.double(forKey: "skipForward"))]
+        remote.skipBackwardCommand.preferredIntervals = [NSNumber(value: UserDefaults.standard.double(forKey: "skipBack"))]
+        remote.changePlaybackPositionCommand.addTarget { @Sendable event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            let position = event.positionTime
+            Task { @MainActor in
+                if let player = Self.current { player.seek(to: player.chapterStart + position) }
+            }
+            return .success
+        }
+
+        let center = NotificationCenter.default
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
+            let began = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue
+            let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            let resume = !began && options.contains(.shouldResume)
+            Task { @MainActor in
+                guard let player = Self.current else { return }
+                // Only a book the call cut off should start again.
+                if began { player.cutOff = player.wantsToPlay && (player.isPlaying || player.stopped.timeIntervalSinceNow > -3) }
+                let cutOff = player.cutOff
+                if resume, cutOff { player.play() }
+                await log.write(began ? "interrupted" : "interruption over", ["resume": resume ? "yes" : "no", "wasPlaying": cutOff ? "yes" : "no"])
+            }
+        }
+        center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { note in
+            let unplugged = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
+            guard unplugged else { return }
+            Task { @MainActor in
+                Self.current?.pause()
+                await log.write("headphones gone")
+            }
+        }
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in await Self.current?.save() }
+        }
+    }
+}
