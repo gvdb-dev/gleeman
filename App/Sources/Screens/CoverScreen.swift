@@ -45,6 +45,8 @@ struct CoverScreen: View {
                         low(book)
                     }
                     .padding(.horizontal, 28).padding(.bottom, 10)
+                    // Glass stays dark over the tone, even when a pale cover turns the clock dark.
+                    .environment(\.colorScheme, .dark)
                     if let menu {
                         Color.black.opacity(0.32).ignoresSafeArea().onTapGesture { self.menu = nil }
                         Group { if menu == .speed { speedMenu } else { sleepMenu } }
