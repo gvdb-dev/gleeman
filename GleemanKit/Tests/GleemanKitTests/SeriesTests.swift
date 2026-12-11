@@ -9,20 +9,20 @@ private func book(_ title: String, _ series: String? = nil, _ number: Double? = 
 
 @Suite struct SeriesTagTests {
     @Test func readsTheSeriesTagAndItsPart() {
-        let found = seriesTags(["SERIES": "Slough House", "SERIES-PART": "6"])
-        #expect(found.name == "Slough House")
+        let found = seriesTags(["SERIES": "Barsetshire", "SERIES-PART": "6"])
+        #expect(found.name == "Barsetshire")
         #expect(found.number == 6)
     }
 
     @Test func fallsBackToTheMovementTags() {
-        let found = seriesTags(["©mvn": "Jack Ryan", "©mvi": "8"])
-        #expect(found.name == "Jack Ryan")
+        let found = seriesTags(["©mvn": "Sherlock Holmes", "©mvi": "8"])
+        #expect(found.name == "Sherlock Holmes")
         #expect(found.number == 8)
     }
 
     @Test func fallsBackToTheGroupingWithAHashNumber() {
-        let found = seriesTags(["©grp": "Jack Ryan #2.5"])
-        #expect(found.name == "Jack Ryan")
+        let found = seriesTags(["©grp": "Sherlock Holmes #2.5"])
+        #expect(found.name == "Sherlock Holmes")
         #expect(found.number == 2.5)
     }
 
@@ -59,12 +59,12 @@ private func book(_ title: String, _ series: String? = nil, _ number: Double? = 
     }
 
     @Test func oneBookOfASeriesStaysABook() {
-        let items = shelf([book("Six", "Slough House", 6)])
+        let items = shelf([book("Six", "Barsetshire", 6)])
         guard case .book = items[0] else { Issue.record("a stack of one"); return }
     }
 
     @Test func seriesNamesMatchWhateverTheirCaseOrSpacing() {
-        #expect(shelf([book("A", "Jack Ryan ", 1), book("B", "jack ryan", 2)]).count == 1)
+        #expect(shelf([book("A", "Sherlock Holmes ", 1), book("B", "sherlock holmes", 2)]).count == 1)
     }
 
     @Test func booksWithoutANumberComeLastByTitle() {

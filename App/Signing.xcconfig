@@ -1,0 +1,2 @@
+// Signing is each builder's own. Copy Local.example.xcconfig to Local.xcconfig for a build on a phone.
+#include? "Local.xcconfig"

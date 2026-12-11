@@ -9,3 +9,6 @@ build/
 
 *.xcodeproj
 App/Generated/
+
+# Each builder's own signing.
+App/Local.xcconfig

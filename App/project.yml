@@ -2,11 +2,14 @@
 name: Gleeman
 options:
   bundleIdPrefix: app.gvdb
+  # Signing is each builder's own: see Local.example.xcconfig. The Simulator needs none.
   deploymentTarget:
     iOS: "26.0"
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
 settings:
   base:
-    DEVELOPMENT_TEAM: 5ZF26XH32Y
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "6.0"
     TARGETED_DEVICE_FAMILY: "1"
