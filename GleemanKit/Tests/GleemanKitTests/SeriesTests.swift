@@ -37,6 +37,16 @@ private func book(_ title: String, _ series: String? = nil, _ number: Double? = 
     }
 }
 
+@Suite struct TagNameTests {
+    @Test func tagNamesAreShortened() {
+        #expect(AVBookReader.shortName("itlk/com.apple.iTunes.SERIES-PART") == "SERIES-PART")
+        #expect(AVBookReader.shortName("itsk/%A9mvn") == "©mvn")
+        #expect(AVBookReader.shortName("itsk/grup") == "©grp")
+        #expect(AVBookReader.shortName("id3/TIT1") == "©grp")
+        #expect(AVBookReader.shortName(nil) == nil)
+    }
+}
+
 @Suite struct ShelfTests {
     @Test func twoBooksOfASeriesBecomeOneStackInOrder() {
         let items = shelf([book("Five", "Holmes", 5), book("Lone"), book("One", "Holmes", 1)])

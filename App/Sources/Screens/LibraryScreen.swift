@@ -10,13 +10,18 @@ struct LibraryScreen: View {
     @State private var picking = false
     @State private var settings = false
     @State private var removing: Book?
+    /// The series whose list is open, by its name.
+    @State private var opened: String?
     @FocusState private var searching: Bool
 
     var body: some View {
         ZStack {
             Theme.ground.ignoresSafeArea()
-            if model.books.isEmpty { empty } else { full }
+            if model.books.isEmpty { empty } else if let series = openSeries {
+                SeriesList(model: model, series: series, removing: $removing) { opened = nil }.transition(.move(edge: .trailing))
+            } else { full }
         }
+        .animation(.snappy(duration: 0.28), value: opened)
         .safeAreaInset(edge: .bottom) { MiniBar(model: model) { model.showingCover = true } }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.audio, .data], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { Task { await model.add(urls, move: false) } }
@@ -99,7 +104,12 @@ struct LibraryScreen: View {
                     shelf
                     Text("All books").font(.system(size: 20, weight: .bold)).padding(.bottom, 12)
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 20), GridItem(.flexible())], spacing: 22) {
-                        ForEach(sorted) { book in tile(book) }
+                        ForEach(GleemanKit.shelf(sorted)) { item in
+                            switch item {
+                            case .book(let book): tile(book)
+                            case .series(let series): stack(series)
+                            }
+                        }
                     }
                 } else {
                     results
@@ -118,6 +128,42 @@ struct LibraryScreen: View {
         }
     }
 
+    /// The open series as the library has it now, so its ticks and lines keep up.
+    private var openSeries: Series? {
+        guard let opened else { return nil }
+        for case .series(let series) in GleemanKit.shelf(model.books) where series.name == opened { return series }
+        return nil
+    }
+
+    /// A series as one fanned stack, with the next book to hear on top.
+    private func stack(_ series: Series) -> some View {
+        let top = series.top, behind = Array(series.books.filter { $0.id != top.id }.prefix(2))
+        return Button { searching = false; opened = series.name } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                GeometryReader { geo in
+                    let side = geo.size.width * 0.82
+                    ZStack(alignment: .bottomLeading) {
+                        ForEach(Array(behind.enumerated().reversed()), id: \.element.id) { index, book in
+                            CoverView(book: book, model: model).frame(width: side, height: side).clipShape(.rect(cornerRadius: 9))
+                                .overlay(Color.black.opacity(index == 0 ? 0.07 : 0.14).clipShape(.rect(cornerRadius: 9)))
+                                .rotationEffect(.degrees(index == 0 ? 4 : 8))
+                                .offset(x: side * (index == 0 ? 0.105 : 0.2), y: -side * (index == 0 ? 0.1 : 0.185))
+                                .shadow(color: .black.opacity(0.2), radius: 5, y: 3)
+                        }
+                        CoverView(book: top, model: model).frame(width: side, height: side).clipShape(.rect(cornerRadius: 9))
+                            .shadow(color: .black.opacity(0.28), radius: 8, y: 6)
+                    }
+                    .frame(width: geo.size.width, height: geo.size.width, alignment: .bottomLeading)
+                }
+                .aspectRatio(1, contentMode: .fit)
+                Text(series.name).font(.system(size: 15, weight: .semibold)).lineLimit(1).padding(.top, 9)
+                Text("\(series.books.count) books · \(top.author)").font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(series.name), series, \(series.books.count) books")
+    }
+
     /// Books begun and not finished, the last played first.
     private var begun: [Book] {
         model.books.filter { $0.lastPlayed != nil && !$0.finished }.sorted { $0.lastPlayed! > $1.lastPlayed! }
@@ -133,6 +179,7 @@ struct LibraryScreen: View {
                 HStack(spacing: 14) {
                     CoverView(book: first, model: model).frame(width: 104, height: 104).clipShape(.rect(cornerRadius: 10))
                     VStack(alignment: .leading, spacing: 3) {
+                        if let line = model.seriesLine(first) { Text(line).font(.system(size: 13, weight: .semibold)).lineLimit(1) }
                         Text(first.title).font(.system(size: 19, weight: .bold)).lineLimit(2)
                         Text(first.chapters[index].title == first.title ? first.author : first.chapters[index].title).font(.system(size: 14.5)).foregroundStyle(.secondary).lineLimit(1)
                         Text("\(Words.length(end - seconds)) left in chapter").font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
@@ -183,16 +230,11 @@ struct LibraryScreen: View {
                     .overlay(alignment: .bottomTrailing) { ring(model.fraction(of: book)).padding(7) }
                     .shadow(color: .black.opacity(0.22), radius: 10, y: 8)
                 Text(book.title).font(.system(size: 15, weight: .semibold)).lineLimit(1).padding(.top, 9)
-                Text(book.author).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                Text([book.author, model.seriesLine(book, numberFirst: false)?.replacingOccurrences(of: " · Book", with: ", Book")].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .buttonStyle(.plain)
-        .contextMenu {
-            Button("Mark as finished") { Task { await model.setFinished(book, true) } }
-            Button("Mark as not started") { Task { await model.setFinished(book, false) } }
-            Divider()
-            Button("Remove from this iPhone", role: .destructive) { removing = book }
-        }
+        .contextMenu { BookMenu(model: model, book: book, removing: $removing) }
         .accessibilityLabel("\(book.title), \(book.author)")
     }
 
@@ -210,30 +252,137 @@ struct LibraryScreen: View {
 
     private var results: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
-        let found: [(Book, String)] = model.books.compactMap { book in
+        // A series whose name matches comes first, then its books in order, then everything else that matches.
+        let named: [Series] = GleemanKit.shelf(model.books).compactMap { if case .series(let series) = $0, series.name.localizedCaseInsensitiveContains(q) { series } else { nil } }
+        let inNamed = Set(named.flatMap { $0.books.map(\.id) })
+        let found: [(Book, String)] = model.books.filter { !inNamed.contains($0.id) }.compactMap { book in
             if book.title.localizedCaseInsensitiveContains(q) { return (book, book.author) }
             if book.author.localizedCaseInsensitiveContains(q) { return (book, book.author) }
             if book.narrator.localizedCaseInsensitiveContains(q) { return (book, "Narrated by \(book.narrator)") }
-            if let series = book.series, series.localizedCaseInsensitiveContains(q) { return (book, series) }
+            if let series = book.series, series.localizedCaseInsensitiveContains(q) { return (book, model.seriesLine(book, numberFirst: false) ?? series) }
             return nil
         }
         return VStack(alignment: .leading, spacing: 0) {
-            if found.isEmpty { Text("No book matches \u{201C}\(q)\u{201D}.").foregroundStyle(.secondary).padding(.top, 8) }
-            ForEach(found, id: \.0.id) { book, line in
-                Button { Task { await model.open(book) } } label: {
-                    HStack(spacing: 14) {
-                        CoverView(book: book, model: model).frame(width: 54, height: 54).clipShape(.rect(cornerRadius: 6))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(book.title).font(.system(size: 16.5, weight: .semibold)).lineLimit(1)
-                            Text(line).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.vertical, 9).contentShape(.rect)
+            if found.isEmpty && named.isEmpty { Text("No book matches \u{201C}\(q)\u{201D}.").foregroundStyle(.secondary).padding(.top, 8) }
+            ForEach(named) { series in
+                Button { searching = false; query = ""; opened = series.name } label: {
+                    row(cover: series.top, title: series.name, line: "Series · \(series.books.count) books", stacked: true)
                 }
                 .buttonStyle(.plain)
                 Divider()
+                ForEach(series.books) { book in
+                    Button { Task { await model.open(book) } } label: { row(cover: book, title: book.title, line: model.seriesLine(book, numberFirst: false) ?? book.author) }.buttonStyle(.plain)
+                    Divider()
+                }
+            }
+            ForEach(found, id: \.0.id) { book, line in
+                Button { Task { await model.open(book) } } label: { row(cover: book, title: book.title, line: line) }.buttonStyle(.plain)
+                Divider()
             }
         }
+    }
+
+    private func row(cover: Book, title: String, line: String, stacked: Bool = false) -> some View {
+        HStack(spacing: 14) {
+            ZStack {
+                if stacked {
+                    RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.22)).frame(width: 44, height: 44).rotationEffect(.degrees(8)).offset(x: 7, y: -6)
+                    RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.38)).frame(width: 44, height: 44).rotationEffect(.degrees(4)).offset(x: 3, y: -3)
+                }
+                CoverView(book: cover, model: model).frame(width: stacked ? 44 : 54, height: stacked ? 44 : 54).clipShape(.rect(cornerRadius: 6)).offset(x: stacked ? -4 : 0, y: stacked ? 4 : 0)
+            }
+            .frame(width: 54, height: 54)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 16.5, weight: .semibold)).lineLimit(1)
+                Text(line).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 9).contentShape(.rect)
+    }
+}
+
+/// What a long press on a book offers, wherever the book is shown.
+struct BookMenu: View {
+    let model: Model
+    let book: Book
+    @Binding var removing: Book?
+
+    var body: some View {
+        Button("Mark as finished") { Task { await model.setFinished(book, true) } }
+        Button("Mark as not started") { Task { await model.setFinished(book, false) } }
+        Divider()
+        Button("Remove from this iPhone", role: .destructive) { removing = book }
+    }
+}
+
+/// The books of one series, in reading order.
+struct SeriesList: View {
+    let model: Model
+    let series: Series
+    @Binding var removing: Book?
+    let close: () -> Void
+
+    var body: some View {
+        let current = series.top
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Button(action: close) {
+                    Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).background(Theme.field, in: .circle).foregroundStyle(Color.primary)
+                }
+                .accessibilityLabel("Library").frame(height: 52).padding(.bottom, 4)
+                Text(series.name).font(.system(size: 30, weight: .bold)).tracking(-0.7).fixedSize(horizontal: false, vertical: true)
+                Text([series.books[0].author, "\(series.books.count) books", Words.length(series.duration)].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.system(size: 15)).foregroundStyle(.secondary).padding(.top, 3).padding(.bottom, 18)
+                ForEach(series.books) { book in
+                    row(book, current: book.id == current.id && !book.finished)
+                    Divider()
+                    if let words = gapWords(series.missing(after: book)) {
+                        Text(words).font(.system(size: 13.5)).foregroundStyle(.secondary).padding(.vertical, 10).padding(.leading, 35)
+                        Divider()
+                    }
+                }
+            }
+            .padding(.horizontal, 24).padding(.top, 6).padding(.bottom, 24)
+        }
+        .background(Theme.ground)
+        .gesture(DragGesture(minimumDistance: 30).onEnded { if $0.translation.width > 90, abs($0.translation.height) < 70, $0.startLocation.x < 60 { close() } })
+    }
+
+    private func row(_ book: Book, current: Bool) -> some View {
+        let fraction = model.fraction(of: book), seconds = model.seconds(into: book)
+        let playing = model.player.book?.id == book.id && model.player.isPlaying
+        let begun = !book.finished && fraction > 0.005
+        return HStack(spacing: 13) {
+            HStack(spacing: 13) {
+                Text(book.seriesNumber.map(numberWords) ?? "").font(.system(size: 17, weight: .semibold)).foregroundStyle(.secondary).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.6).frame(width: 22)
+                CoverView(book: book, model: model).frame(width: 72, height: 72).clipShape(.rect(cornerRadius: 8)).shadow(color: .black.opacity(0.2), radius: 6, y: 4)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(book.title).font(.system(size: 17, weight: .semibold)).lineLimit(2)
+                    Text(book.finished ? "Finished · \(Words.length(book.duration))" : begun ? "\(Words.length(book.duration - seconds)) left" : Words.length(book.duration))
+                        .font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                    if begun { ProgressView(value: fraction).tint(.primary).frame(width: 120).padding(.top, 5) }
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(.rect)
+            .onTapGesture { Task { await model.open(book) } }
+            if book.finished {
+                Image(systemName: "checkmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary).frame(width: 40, height: 40).accessibilityLabel("Finished")
+            } else {
+                Button {
+                    if playing { model.player.pause() } else { Task { await model.play(book) } }
+                } label: {
+                    Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 14)).frame(width: 40, height: 40)
+                        .background(current ? AnyShapeStyle(Color.primary) : AnyShapeStyle(Theme.field), in: .circle)
+                        .foregroundStyle(current ? Theme.ground : Color.primary)
+                }
+                .accessibilityLabel(playing ? "Pause \(book.title)" : "Play \(book.title)")
+            }
+        }
+        .padding(.vertical, 11)
+        .contextMenu { BookMenu(model: model, book: book, removing: $removing) }
+        .accessibilityElement(children: .contain)
     }
 }

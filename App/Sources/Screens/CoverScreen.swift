@@ -52,7 +52,9 @@ struct CoverScreen: View {
                     Capsule().fill((look.pale ? Color.black : .white).opacity(0.5)).frame(width: 40, height: 5).padding(.top, 4)
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
-                        low(book)
+                        Group {
+                            if model.justFinished == book.id, let next = GleemanKit.next(after: book, in: model.books) { finished(book, next: next) } else { low(book) }
+                        }
                             .padding(.horizontal, 28).padding(.bottom, 10)
                             .background(alignment: .top) {
                                 // Whatever of the cover reaches this far fades out behind the words.
@@ -86,6 +88,38 @@ struct CoverScreen: View {
             }
         } else {
             Color.black.ignoresSafeArea().onAppear { dismiss() }
+        }
+    }
+
+    /// A book in a series has ended: say so, and offer the next one that is here. It never starts by itself.
+    private func finished(_ book: Book, next: Book) -> some View {
+        let skipping = GleemanKit.series(of: book, in: model.books).map { !$0.missing(after: book).isEmpty } ?? false
+        return VStack(alignment: .leading, spacing: 0) {
+            Text("Finished").font(.system(size: 26, weight: .bold)).tracking(-0.4)
+            Text([book.title, model.seriesLine(book, numberFirst: false)?.replacingOccurrences(of: " · Book", with: ", Book")].compactMap { $0 }.joined(separator: " · "))
+                .font(.system(size: 15.5)).opacity(0.7).lineLimit(2).padding(.top, 4)
+            HStack(spacing: 14) {
+                HStack(spacing: 14) {
+                    CoverView(book: next, model: model).frame(width: 84, height: 84).clipShape(.rect(cornerRadius: 8))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(skipping ? "NEXT ON THIS IPHONE" : "NEXT").font(.system(size: 12.5, weight: .semibold)).kerning(1).opacity(0.65)
+                        Text(next.title).font(.system(size: 17.5, weight: .bold)).lineLimit(2)
+                        Text([next.seriesNumber.map { "Book \(numberWords($0))" }, Words.length(next.duration)].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 14)).opacity(0.7).monospacedDigit()
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(.rect)
+                .onTapGesture { Task { await model.open(next) } }
+                Button { Task { await model.play(next) } } label: {
+                    Image(systemName: "play.fill").font(.system(size: 21)).frame(width: 56, height: 56).background(.white, in: .circle).foregroundStyle(.black)
+                }
+                .accessibilityLabel("Play \(next.title)")
+            }
+            .padding(14)
+            .glassEffect(.regular.tint(.white.opacity(0.1)), in: .rect(cornerRadius: 26))
+            .padding(.top, 26)
+            Button { dismiss() } label: { Text("Back to the library").font(.system(size: 16.5, weight: .semibold)).opacity(0.85).frame(maxWidth: .infinity).frame(height: 48) }
+                .padding(.top, 14).padding(.bottom, 70)
         }
     }
 

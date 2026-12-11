@@ -54,6 +54,8 @@ import UIKit
     var marked: Bool { justMarked != nil }
     /// A message for the listener about a file that could not be added.
     var importProblem: (title: String, message: String)?
+    /// The book that has just played to its end, while the cover screen says so.
+    var justFinished: UUID?
     /// Whether the cover screen is up.
     var showingCover = false
     /// Seconds into each book, for the library's rings and shelf.
@@ -79,17 +81,19 @@ import UIKit
 
     func start() {
         MarkIntent.run = { [weak self] source, pressed in await self?.marking.mark(from: source, pressed: pressed) }
-        player.onPlay = { [weak self] in Task { await self?.activity.show(why: "play") } }
+        player.onPlay = { [weak self] in self?.justFinished = nil; Task { await self?.activity.show(why: "play") } }
         player.onPause = { [weak self] in Task { await self?.activity.paused() } }
         player.onNextTrack = { [weak self] pressed in
             guard let self else { return }
             if Settings.nextTrackMarks { Task { await self.marking.mark(from: .headphones, pressed: pressed) } } else { self.player.nextChapter() }
         }
         player.onChange = { [weak self] in Task { await self?.refresh() } }
+        player.onFinish = { [weak self] book in self?.justFinished = book.id }
         Task {
             await log.write("launched")
             await refresh()
             await takeInDocuments()
+            await readSeries()
             if let book = await library.latest() { await player.open(book) }
             await refreshMarks()
             try? await marks.emptyBin(now: .now)
@@ -105,6 +109,28 @@ import UIKit
         progress = seconds
     }
 
+    /// Books added before series were read are asked once what series they belong to.
+    func readSeries() async {
+        var asked = Set(UserDefaults.standard.stringArray(forKey: "seriesAsked") ?? [])
+        var changed = false
+        for book in await library.books() where !asked.contains(book.id.uuidString) {
+            asked.insert(book.id.uuidString)
+            guard book.series == nil, let file = book.files.first,
+                  let found = try? await AVBookReader().read(library.folder(for: book.id).appending(path: file.name)), let name = found.series else { continue }
+            try? await library.update(book.id) { $0.series = name; $0.seriesNumber = found.seriesNumber }
+            changed = true
+        }
+        UserDefaults.standard.set(Array(asked), forKey: "seriesAsked")
+        if changed { await refresh() }
+    }
+
+    /// "Book 2 · Sherlock Holmes", for a book that says its series.
+    func seriesLine(_ book: Book, numberFirst: Bool = true) -> String? {
+        guard let name = book.series, !name.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        guard let number = book.seriesNumber else { return name }
+        return numberFirst ? "Book \(numberWords(number)) · \(name)" : "\(name) · Book \(numberWords(number))"
+    }
+
     /// How far into a book the listener is, from 0 to 1.
     func fraction(of book: Book) -> Double {
         if book.finished { return 1 }
@@ -118,6 +144,7 @@ import UIKit
 
     /// Opens a book on the cover screen, without starting it.
     func open(_ book: Book) async {
+        if justFinished != book.id { justFinished = nil }
         await player.open(book)
         await refreshMarks()
         showingCover = true
@@ -125,6 +152,7 @@ import UIKit
 
     /// Starts a book from the library without opening it.
     func play(_ book: Book) async {
+        justFinished = nil
         await player.open(book)
         await refreshMarks()
         player.play()

@@ -24,6 +24,8 @@ enum SleepLength: Equatable {
     @ObservationIgnored var onNextTrack: (Date) -> Void = { _ in }
     /// The library changed: a book was played, finished or given a speed.
     @ObservationIgnored var onChange: () -> Void = {}
+    /// A book played to its end.
+    @ObservationIgnored var onFinish: (Book) -> Void = { _ in }
 
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let places: PlaceStore
@@ -237,6 +239,7 @@ enum SleepLength: Equatable {
             try? await library.update(book.id) { $0.finished = true }
             await log.write("book finished")
             onChange()
+            onFinish(book)
         }
     }
 

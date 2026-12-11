@@ -78,9 +78,11 @@ public struct AVBookReader: BookReader {
     /// "itlk/com.apple.iTunes.SERIES-PART" is SERIES-PART, "itsk/%A9mvn" is ©mvn, and MP3's names are given their M4B ones.
     static func shortName(_ identifier: String?) -> String? {
         guard let identifier, let slash = identifier.firstIndex(of: "/") else { return nil }
-        var name = String(identifier[identifier.index(after: slash)...]).removingPercentEncoding ?? ""
+        // The copyright sign in these names is written as one Latin-1 byte, which is not valid UTF-8.
+        let raw = identifier[identifier.index(after: slash)...].replacingOccurrences(of: "%A9", with: "©")
+        var name = raw.removingPercentEncoding ?? raw
         if name.hasPrefix("com."), let dot = name.lastIndex(of: ".") { name = String(name[name.index(after: dot)...]) }
-        return ["MVNM": "©mvn", "MVIN": "©mvi", "TIT1": "©grp", "GRP1": "©grp"][name] ?? (name.isEmpty ? nil : name)
+        return ["MVNM": "©mvn", "MVIN": "©mvi", "TIT1": "©grp", "GRP1": "©grp", "grup": "©grp"][name] ?? (name.isEmpty ? nil : name)
     }
 
     private func text(_ items: [AVMetadataItem], _ identifier: AVMetadataIdentifier) async throws -> String? {
