@@ -78,9 +78,7 @@ extension UIImage {
         }
         let top = average(rows: 0..<1), bottom = colour(rows: (n * 2 / 3)..<n)
         let scale = min(1, 0.11 / max(0.001, light(bottom)))
-        // A cover that is not square is shown on a darkened copy of itself, so the strip above matches that.
-        let shape = size.width / max(1, size.height), dim = shape > 0.93 && shape < 1.08 ? 1.0 : 0.82
-        let edge = (top.0 * dim, top.1 * dim, top.2 * dim)
+        let edge = top
         return Look(tone: Color(red: bottom.0 * scale, green: bottom.1 * scale, blue: bottom.2 * scale),
                     edge: Color(red: edge.0, green: edge.1, blue: edge.2), pale: light(edge) > 0.6)
     }
@@ -101,8 +99,13 @@ extension UIImage {
         }
         func busy(column x: Int) -> Bool { (0..<n).filter { differs(x, $0) }.count > n / 16 }
         func busy(row y: Int) -> Bool { (0..<n).filter { differs($0, y) }.count > n / 16 }
-        guard let left = (0..<n).first(where: busy(column:)), let right = (0..<n).last(where: busy(column:)),
-              let top = (0..<n).first(where: busy(row:)), let bottom = (0..<n).last(where: busy(row:)) else { return self }
+        guard var left = (0..<n).first(where: busy(column:)), var right = (0..<n).last(where: busy(column:)),
+              var top = (0..<n).first(where: busy(row:)), var bottom = (0..<n).last(where: busy(row:)) else { return self }
+        // A side that was trimmed loses one more step, so no sliver of the bar is left along it.
+        if left > 0 { left += 1 }
+        if right < n - 1 { right -= 1 }
+        if top > 0 { top += 1 }
+        if bottom < n - 1 { bottom -= 1 }
         let width = Double(right - left + 1) / Double(n), height = Double(bottom - top + 1) / Double(n)
         // Only bars worth removing, and never down to a sliver.
         guard min(width, height) < 0.9, width > 0.3, height > 0.3 else { return self }

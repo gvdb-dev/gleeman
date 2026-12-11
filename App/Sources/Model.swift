@@ -62,6 +62,7 @@ import UIKit
     var canTranscribe = false
     @ObservationIgnored private var covers: [UUID: UIImage] = [:]
     @ObservationIgnored private var looks: [UUID: Look] = [:]
+    @ObservationIgnored private var edges: [UUID: UIImage] = [:]
     @ObservationIgnored private var takingIn = false
 
     private init() throws {
@@ -132,6 +133,8 @@ import UIKit
         if player.book?.id == book.id { await player.close() }
         try? await library.remove(book.id)
         covers[book.id] = nil
+        edges[book.id] = nil
+        looks[book.id] = nil
         await log.write("book removed")
         await refresh()
         await refreshMarks()
@@ -155,6 +158,15 @@ import UIKit
             while let url = files?.nextObject() as? URL { total += Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
             return total
         }.value
+    }
+
+    /// The top sliver of a cover, to carry it up behind the clock.
+    func topEdge(for book: Book) -> UIImage? {
+        if let edge = edges[book.id] { return edge }
+        guard let cover = cover(for: book)?.cgImage else { return nil }
+        let slice = cover.cropping(to: CGRect(x: 0, y: 0, width: cover.width, height: max(2, cover.height / 50))).map { UIImage(cgImage: $0) }
+        edges[book.id] = slice
+        return slice
     }
 
     func look(for book: Book) -> Look {

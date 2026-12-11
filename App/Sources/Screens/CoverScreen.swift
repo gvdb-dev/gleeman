@@ -27,24 +27,48 @@ struct CoverScreen: View {
             GeometryReader { geo in
                 ZStack(alignment: .top) {
                     Color.clear.onAppear { fit = min(1, (geo.size.width - 56) / 384) }.onChange(of: geo.size.width) { fit = min(1, (geo.size.width - 56) / 384) }
+                    let top = geo.safeAreaInsets.top + 18
                     VStack(spacing: 0) {
-                        look.edge.frame(height: geo.safeAreaInsets.top + 18)
+                        // Behind the clock the cover carries on: its own top edge, drawn out and softened.
+                        ZStack {
+                            look.edge
+                            if let edge = model.topEdge(for: book) {
+                                Image(uiImage: edge).resizable().frame(width: geo.size.width, height: top + 24).blur(radius: 14, opaque: true)
+                            }
+                        }
+                        .frame(width: geo.size.width, height: top).clipped()
                         look.tone
                     }
                     .ignoresSafeArea()
-                    CoverView(book: book, model: model)
-                        .frame(width: geo.size.width, height: geo.size.width)
-                        .overlay(alignment: .bottom) {
-                            LinearGradient(stops: [.init(color: look.tone.opacity(0), location: 0), .init(color: look.tone, location: 0.8)], startPoint: .top, endPoint: .bottom)
-                                .frame(height: 160).offset(y: 34)
+                    Group {
+                        if let image = model.cover(for: book) {
+                            // The whole width, from the top. A tall cover runs on under the controls and fades there.
+                            let height = min(geo.size.width * image.size.height / max(1, image.size.width), geo.size.height * 0.78)
+                            Image(uiImage: image).resizable().scaledToFill().frame(width: geo.size.width, height: height, alignment: .top).clipped()
+                        } else {
+                            CoverView(book: book, model: model).frame(width: geo.size.width, height: geo.size.width)
                         }
-                        .padding(.top, 18)
+                    }
+                    .overlay(alignment: .bottom) {
+                        LinearGradient(stops: [.init(color: look.tone.opacity(0), location: 0), .init(color: look.tone, location: 0.8)], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 160).offset(y: 34)
+                    }
+                    .padding(.top, 18)
+                    .accessibilityHidden(true)
                     Capsule().fill((look.pale ? Color.black : .white).opacity(0.5)).frame(width: 40, height: 5).padding(.top, 6)
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
                         low(book)
+                            .padding(.horizontal, 28).padding(.bottom, 10)
+                            .background(alignment: .top) {
+                                // Whatever of the cover reaches this far fades out behind the words.
+                                VStack(spacing: 0) {
+                                    LinearGradient(colors: [look.tone.opacity(0), look.tone], startPoint: .top, endPoint: .bottom).frame(height: 110)
+                                    look.tone
+                                }
+                                .padding(.top, -96).ignoresSafeArea(edges: .bottom)
+                            }
                     }
-                    .padding(.horizontal, 28).padding(.bottom, 10)
                     // Glass stays dark over the tone, even when a pale cover turns the clock dark.
                     .environment(\.colorScheme, .dark)
                     if let menu {
