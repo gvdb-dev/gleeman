@@ -85,7 +85,7 @@ struct CoverScreen: View {
                 }
                 Spacer(minLength: 0)
                 Button { sheet = .chapters } label: { Image(systemName: "list.bullet").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44) }
-                    .glassEffect(.regular.interactive(), in: .circle).accessibilityLabel("Chapters")
+                    .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel("Chapters")
                 Button { sheet = .marks } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "bookmark.fill").font(.system(size: 14))
@@ -93,7 +93,7 @@ struct CoverScreen: View {
                     }
                     .padding(.horizontal, 13).frame(height: 44)
                 }
-                .glassEffect(.regular.interactive(), in: .capsule).accessibilityLabel("Marks, \(model.openMarks.count)")
+                .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .capsule).accessibilityLabel("Marks, \(model.openMarks.count)")
             }
             .padding(.bottom, 14)
             GeometryReader { geo in
@@ -135,7 +135,7 @@ struct CoverScreen: View {
                 Button { menu = .speed } label: {
                     Text(Words.speed(player.speed)).font(.system(size: 15, weight: .semibold)).monospacedDigit().minimumScaleFactor(0.7).frame(width: 56 * fit, height: 56 * fit)
                 }
-                .glassEffect(.regular.interactive(), in: .circle).accessibilityLabel("Speed, \(Words.speed(player.speed))")
+                .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel("Speed, \(Words.speed(player.speed))")
                 Spacer(minLength: 0)
                 skip(-Settings.skipBack, "gobackward", "Back")
                 Spacer(minLength: 0)
@@ -143,7 +143,7 @@ struct CoverScreen: View {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 38 * fit)).frame(width: 96 * fit, height: 96 * fit)
                         .contentTransition(.symbolEffect(.replace))
                 }
-                .glassEffect(.regular.interactive(), in: .circle).accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+                .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel(player.isPlaying ? "Pause" : "Play")
                 Spacer(minLength: 0)
                 skip(Settings.skipForward, "goforward", "Forward")
                 Spacer(minLength: 0)
@@ -172,7 +172,7 @@ struct CoverScreen: View {
             }
             .frame(width: 68 * fit, height: 68 * fit)
         }
-        .glassEffect(.regular.interactive(), in: .circle)
+        .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle)
         .accessibilityLabel("\(name) \(Int(abs(seconds))) seconds")
     }
 
@@ -187,7 +187,7 @@ struct CoverScreen: View {
             .foregroundStyle(left == nil ? Color.white : Color(red: 0.06, green: 0.08, blue: 0.08))
             .background(left == nil ? Color.clear : Color.white.opacity(0.9), in: .circle)
         }
-        .glassEffect(left == nil ? .regular.interactive() : .identity, in: .circle)
+        .glassEffect(left == nil ? .regular.tint(.white.opacity(0.13)).interactive() : .identity, in: .circle)
         .accessibilityLabel(left == nil ? "Sleep timer" : "Sleep timer, \(Words.length(left ?? 0)) left")
     }
 

@@ -47,7 +47,8 @@ struct Look {
 
 extension UIImage {
     func look() -> Look {
-        let n = 8
+        // Fine enough that the top row is the cover's very edge, so the strip above meets it without a seam.
+        let n = 32
         var pixels = [UInt8](repeating: 0, count: n * n * 4)
         guard let cgImage, let context = CGContext(data: &pixels, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
                                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
@@ -63,10 +64,51 @@ extension UIImage {
             return (sum.0 / count, sum.1 / count, sum.2 / count)
         }
         func light(_ c: (Double, Double, Double)) -> Double { 0.2126 * c.0 + 0.7152 * c.1 + 0.0722 * c.2 }
-        let top = average(rows: 0..<1), bottom = average(rows: (n - 2)..<n)
+        /// The colour of the lower third, leaning to its colourful parts so white margins do not wash it out.
+        func colour(rows: Range<Int>) -> (Double, Double, Double) {
+            var sum = (0.0, 0.0, 0.0), total = 0.0
+            for row in rows { for column in 0..<n {
+                let i = (row * n + column) * 4
+                let c = (Double(pixels[i]) / 255, Double(pixels[i + 1]) / 255, Double(pixels[i + 2]) / 255)
+                let high = max(c.0, c.1, c.2), low = min(c.0, c.1, c.2)
+                let weight = (high > 0 ? (high - low) / high : 0) + 0.04
+                sum.0 += c.0 * weight; sum.1 += c.1 * weight; sum.2 += c.2 * weight; total += weight
+            } }
+            return (sum.0 / total, sum.1 / total, sum.2 / total)
+        }
+        let top = average(rows: 0..<1), bottom = colour(rows: (n * 2 / 3)..<n)
         let scale = min(1, 0.11 / max(0.001, light(bottom)))
+        // A cover that is not square is shown on a darkened copy of itself, so the strip above matches that.
+        let shape = size.width / max(1, size.height), dim = shape > 0.93 && shape < 1.08 ? 1.0 : 0.82
+        let edge = (top.0 * dim, top.1 * dim, top.2 * dim)
         return Look(tone: Color(red: bottom.0 * scale, green: bottom.1 * scale, blue: bottom.2 * scale),
-                    edge: Color(red: top.0, green: top.1, blue: top.2), pale: light(top) > 0.6)
+                    edge: Color(red: edge.0, green: edge.1, blue: edge.2), pale: light(edge) > 0.6)
+    }
+}
+
+extension UIImage {
+    /// The picture without plain bars around it, as on covers padded out to a square.
+    func trimmed() -> UIImage {
+        let n = 64
+        var pixels = [UInt8](repeating: 0, count: n * n * 4)
+        guard let cgImage, let context = CGContext(data: &pixels, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return self }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: n, height: n))
+        func differs(_ x: Int, _ y: Int) -> Bool {
+            let i = (y * n + x) * 4
+            return abs(Int(pixels[i]) - Int(pixels[0])) + abs(Int(pixels[i + 1]) - Int(pixels[1])) + abs(Int(pixels[i + 2]) - Int(pixels[2])) > 36
+        }
+        func busy(column x: Int) -> Bool { (0..<n).filter { differs(x, $0) }.count > n / 16 }
+        func busy(row y: Int) -> Bool { (0..<n).filter { differs($0, y) }.count > n / 16 }
+        guard let left = (0..<n).first(where: busy(column:)), let right = (0..<n).last(where: busy(column:)),
+              let top = (0..<n).first(where: busy(row:)), let bottom = (0..<n).last(where: busy(row:)) else { return self }
+        let width = Double(right - left + 1) / Double(n), height = Double(bottom - top + 1) / Double(n)
+        // Only bars worth removing, and never down to a sliver.
+        guard min(width, height) < 0.9, width > 0.3, height > 0.3 else { return self }
+        let w = Double(cgImage.width), h = Double(cgImage.height)
+        let box = CGRect(x: Double(left) / Double(n) * w, y: Double(top) / Double(n) * h, width: width * w, height: height * h).integral
+        return cgImage.cropping(to: box).map { UIImage(cgImage: $0) } ?? self
     }
 }
 
@@ -78,7 +120,19 @@ struct CoverView: View {
     var body: some View {
         GeometryReader { geo in
             if let image = model.cover(for: book) {
-                Image(uiImage: image).resizable().scaledToFill().frame(width: geo.size.width, height: geo.size.height).clipped()
+                let shape = image.size.width / max(1, image.size.height)
+                if shape > 0.93 && shape < 1.08 {
+                    Image(uiImage: image).resizable().scaledToFill().frame(width: geo.size.width, height: geo.size.height).clipped()
+                } else {
+                    // A cover that is not square sits whole on a soft, enlarged copy of itself.
+                    ZStack {
+                        Image(uiImage: image).resizable().scaledToFill().frame(width: geo.size.width, height: geo.size.height)
+                            .blur(radius: geo.size.width * 0.09, opaque: true).overlay(Color.black.opacity(0.18)).clipped()
+                        Image(uiImage: image).resizable().scaledToFit().padding(.vertical, geo.size.width * 0.045)
+                            .shadow(color: .black.opacity(0.35), radius: geo.size.width * 0.03, y: geo.size.width * 0.015)
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height).clipped()
+                }
             } else {
                 let c = Look.ink(for: book.title), w = geo.size.width
                 ZStack(alignment: .topLeading) {

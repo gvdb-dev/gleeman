@@ -209,7 +209,7 @@ import UIKit
     func cover(for book: Book) -> UIImage? {
         guard book.hasCover else { return nil }
         if let cover = covers[book.id] { return cover }
-        let cover = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path)
+        let cover = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path)?.trimmed()
         covers[book.id] = cover
         return cover
     }
