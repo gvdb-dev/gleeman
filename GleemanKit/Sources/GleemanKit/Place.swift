@@ -1,0 +1,44 @@
+import Foundation
+
+/// Where the listener is in a book, and which stretches of it have been played.
+public struct Place: Codable, Equatable, Sendable {
+    public var seconds: Double
+    public var heard: [ClosedRange<Double>]
+    public var saved: Date
+
+    public init(seconds: Double = 0, heard: [ClosedRange<Double>] = [], saved: Date = .now) {
+        self.seconds = seconds
+        self.heard = heard
+        self.saved = saved
+    }
+}
+
+/// One small file a book, written whole and swapped in. It outlives the book's audio.
+public actor PlaceStore {
+    private let folder: URL
+
+    public init(folder: URL) {
+        self.folder = folder.appending(path: "Places")
+    }
+
+    public func place(for book: UUID) -> Place {
+        guard let data = try? Data(contentsOf: file(book)), let place = try? JSONDecoder().decode(Place.self, from: data) else { return Place(saved: .distantPast) }
+        return place
+    }
+
+    public func save(_ place: Place, for book: UUID) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONEncoder().encode(place).write(to: file(book), options: .atomic)
+    }
+
+    private func file(_ book: UUID) -> URL { folder.appending(path: "\(book.uuidString).json") }
+}
+
+/// Notes that the book has played to `place`. A jump, forward or back, starts a new stretch.
+public func hear(_ place: Double, in heard: inout [ClosedRange<Double>]) {
+    if let last = heard.last, place >= last.upperBound, place - last.upperBound < 10 {
+        heard[heard.count - 1] = last.lowerBound...place
+    } else {
+        heard.append(place...place)
+    }
+}

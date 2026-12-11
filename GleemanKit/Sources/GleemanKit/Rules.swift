@@ -1,0 +1,30 @@
+import Foundation
+
+/// The chapter being played: the last one that has started.
+public func chapterIndex(at seconds: Double, in chapters: [Chapter]) -> Int {
+    max(0, (chapters.lastIndex { $0.start <= seconds }) ?? 0)
+}
+
+/// How far back to restart after a pause: the longer away, the more is replayed.
+public func restartBack(pausedFor seconds: Double) -> Double {
+    switch seconds {
+    case ..<60: 0
+    case ..<3600: 3
+    case ..<86400: 10
+    default: 20
+    }
+}
+
+/// Where to restart after a pause. Never before the start of the chapter.
+public func restartPlace(from place: Double, pausedFor: Double, chapters: [Chapter]) -> Double {
+    let start = chapters.isEmpty ? 0 : chapters[chapterIndex(at: place, in: chapters)].start
+    return max(start, place - restartBack(pausedFor: pausedFor))
+}
+
+/// The sleep timer's volume: full until the last twenty seconds, then down to nothing.
+public func sleepVolume(secondsLeft: Double) -> Double {
+    min(1, max(0, secondsLeft / 20))
+}
+
+/// The speeds offered: 0.5 to 3.5 in steps of 0.05.
+public let speeds: [Double] = (0...60).map { (50 + Double($0) * 5) / 100 }
