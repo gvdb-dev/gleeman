@@ -64,6 +64,7 @@ import UIKit
     @ObservationIgnored private var looks: [UUID: Look] = [:]
     @ObservationIgnored private var edges: [UUID: UIImage] = [:]
     @ObservationIgnored private var takingIn = false
+    @ObservationIgnored private var refused = Set(UserDefaults.standard.stringArray(forKey: "refusedFiles") ?? [])
 
     private init() throws {
         Settings.register()
@@ -213,9 +214,27 @@ import UIKit
         guard !takingIn else { return }
         takingIn = true
         defer { takingIn = false }
-        let found = (try? FileManager.default.contentsOfDirectory(at: .documentsDirectory, includingPropertiesForKeys: nil)) ?? []
-        let audio = found.filter { ["m4b", "m4a", "mp3", "aax"].contains($0.pathExtension.lowercased()) }
-        if !audio.isEmpty { await add(audio, move: true) }
+        let files = FileManager.default
+        let found = (try? files.contentsOfDirectory(at: .documentsDirectory, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey])) ?? []
+        var ready: [URL] = []
+        for url in found where ["m4b", "m4a", "mp3", "aax"].contains(url.pathExtension.lowercased()) {
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            let size = values?.fileSize ?? 0
+            // A file still being copied in is left for the next look.
+            if let changed = values?.contentModificationDate, changed.timeIntervalSinceNow > -5 { continue }
+            // An empty file is a copy that failed. It is no one's book.
+            if size == 0 { try? files.removeItem(at: url); await log.write("empty file removed"); continue }
+            // A file refused once is not tried, or complained about, again.
+            if refused.contains("\(url.lastPathComponent)|\(size)") { continue }
+            ready.append(url)
+        }
+        guard !ready.isEmpty else { return }
+        await add(ready, move: true)
+        for url in ready where files.fileExists(atPath: url.path) {
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            refused.insert("\(url.lastPathComponent)|\(size)")
+        }
+        UserDefaults.standard.set(Array(refused), forKey: "refusedFiles")
     }
 
     func cover(for book: Book) -> UIImage? {
