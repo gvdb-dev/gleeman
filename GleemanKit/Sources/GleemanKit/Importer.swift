@@ -38,6 +38,10 @@ public struct Importer: Sendable {
             try files.copyItem(at: url, to: folder.appending(path: name))
             try found.cover?.write(to: folder.appending(path: "cover.jpg"), options: .atomic)
             try await library.add(book)
+        } catch LibraryError.alreadyHere(let twin) {
+            // The same file was being added at the same moment, and got there first.
+            try? files.removeItem(at: folder)
+            throw ImportError.alreadyHere(twin)
         } catch {
             try? files.removeItem(at: folder)
             throw error

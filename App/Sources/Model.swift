@@ -43,6 +43,7 @@ import UIKit
     var justMarked: Date?
     /// A message for the listener about a file that could not be added.
     var importProblem: String?
+    @ObservationIgnored private var takingIn = false
 
     private init() throws {
         Settings.register()
@@ -113,6 +114,9 @@ import UIKit
 
     /// Files dropped into the app's folder in Files are moved into the library.
     func takeInDocuments() async {
+        guard !takingIn else { return }
+        takingIn = true
+        defer { takingIn = false }
         let found = (try? FileManager.default.contentsOfDirectory(at: .documentsDirectory, includingPropertiesForKeys: nil)) ?? []
         let audio = found.filter { ["m4b", "m4a", "mp3", "aax"].contains($0.pathExtension.lowercased()) }
         if !audio.isEmpty { await add(audio, move: true) }

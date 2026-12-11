@@ -143,3 +143,25 @@ struct RealBookTests {
         #expect(chapters.first?.start == 0)
     }
 }
+
+struct SlowReader: BookReader {
+    func read(_ url: URL) async throws -> Found {
+        try await Task.sleep(for: .milliseconds(50))
+        return Found(duration: 600)
+    }
+}
+
+struct TwoAtOnceTests {
+    @Test func theSameFileAddedTwiceAtOnceIsOneBook() async throws {
+        let library = try Library(folder: try emptyFolder()), importer = Importer(library: library, reader: SlowReader())
+        let folder = try emptyFolder(), first = folder.appending(path: "a.m4b"), second = folder.appending(path: "b.m4b")
+        try Data("audio".utf8).write(to: first)
+        try Data("audio".utf8).write(to: second)
+        async let one = try? importer.add(first, move: false)
+        async let two = try? importer.add(second, move: false)
+        let added = await [one, two].compactMap { $0 }
+        #expect(added.count == 1)
+        #expect(await library.books().count == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: library.root.appending(path: "Books").path).count == 1)
+    }
+}

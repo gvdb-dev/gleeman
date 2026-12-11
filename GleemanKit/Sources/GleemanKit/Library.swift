@@ -1,6 +1,10 @@
 import Foundation
 
-public enum LibraryError: Error, Equatable { case unreadable }
+public enum LibraryError: Error, Equatable {
+    case unreadable
+    /// Another book already has this file.
+    case alreadyHere(UUID)
+}
 
 /// The books on this phone. Kept in one file, written whole each time and swapped in.
 public actor Library {
@@ -44,7 +48,12 @@ public actor Library {
     /// The ID a removed book with this file had, else a new one.
     public func id(forFingerprint fingerprint: String) -> UUID { kept.removed[fingerprint] ?? UUID() }
 
+    /// Adds a book, or replaces the one with the same ID. Refuses a file that another book already has.
     public func add(_ book: Book) throws {
+        let prints = Set(book.files.map(\.fingerprint))
+        if let twin = kept.books.first(where: { other in other.id != book.id && other.files.contains { prints.contains($0.fingerprint) } }) {
+            throw LibraryError.alreadyHere(twin.id)
+        }
         var next = kept
         next.books.removeAll { $0.id == book.id }
         next.books.append(book)
