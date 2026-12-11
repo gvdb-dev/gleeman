@@ -27,19 +27,7 @@ struct CoverScreen: View {
             GeometryReader { geo in
                 ZStack(alignment: .top) {
                     Color.clear.onAppear { fit = min(1, (geo.size.width - 56) / 384) }.onChange(of: geo.size.width) { fit = min(1, (geo.size.width - 56) / 384) }
-                    let top = geo.safeAreaInsets.top + 18
-                    VStack(spacing: 0) {
-                        // Behind the clock the cover carries on: its own top edge, drawn out and softened.
-                        ZStack {
-                            look.edge
-                            if let edge = model.topEdge(for: book) {
-                                Image(uiImage: edge).resizable().frame(width: geo.size.width, height: top + 24).blur(radius: 14, opaque: true)
-                            }
-                        }
-                        .frame(width: geo.size.width, height: top).clipped()
-                        look.tone
-                    }
-                    .ignoresSafeArea()
+                    look.tone.ignoresSafeArea()
                     Group {
                         if let image = model.cover(for: book) {
                             // The whole width, from the top. A tall cover runs on under the controls and fades there.
@@ -53,9 +41,15 @@ struct CoverScreen: View {
                         LinearGradient(stops: [.init(color: look.tone.opacity(0), location: 0), .init(color: look.tone, location: 0.8)], startPoint: .top, endPoint: .bottom)
                             .frame(height: 160).offset(y: 34)
                     }
-                    .padding(.top, 18)
+                    .overlay(alignment: .top) {
+                        // A soft veil so the clock reads over a busy cover.
+                        LinearGradient(colors: [(look.pale ? Color.white : .black).opacity(0.5), (look.pale ? Color.white : .black).opacity(0)], startPoint: .top, endPoint: .bottom)
+                            .frame(height: geo.safeAreaInsets.top + 34)
+                    }
+                    // The cover starts at the very top of the phone, behind the clock.
+                    .ignoresSafeArea(edges: .top)
                     .accessibilityHidden(true)
-                    Capsule().fill((look.pale ? Color.black : .white).opacity(0.5)).frame(width: 40, height: 5).padding(.top, 6)
+                    Capsule().fill((look.pale ? Color.black : .white).opacity(0.5)).frame(width: 40, height: 5).padding(.top, 4)
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
                         low(book)
