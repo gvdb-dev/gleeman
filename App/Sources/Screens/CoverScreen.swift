@@ -34,7 +34,12 @@ struct CoverScreen: View {
                             let height = min(geo.size.width * image.size.height / max(1, image.size.width), geo.size.height * 0.78)
                             Image(uiImage: image).resizable().scaledToFill().frame(width: geo.size.width, height: height, alignment: .top).clipped()
                         } else {
-                            CoverView(book: book, model: model).frame(width: geo.size.width, height: geo.size.width)
+                            // A cover drawn from the title keeps its words clear of the clock.
+                            let c = Look.ink(for: book.title)
+                            VStack(spacing: 0) {
+                                Color(red: c.0, green: c.1, blue: c.2).frame(height: geo.safeAreaInsets.top)
+                                CoverView(book: book, model: model).frame(width: geo.size.width, height: geo.size.width)
+                            }
                         }
                     }
                     .overlay(alignment: .bottom) {
@@ -102,7 +107,7 @@ struct CoverScreen: View {
                 HStack(spacing: 14) {
                     CoverView(book: next, model: model).frame(width: 84, height: 84).clipShape(.rect(cornerRadius: 8))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(skipping ? "NEXT ON THIS IPHONE" : "NEXT").font(.system(size: 12.5, weight: .semibold)).kerning(1).opacity(0.65)
+                        Text(skipping ? "NEXT ON THIS IPHONE" : "NEXT").font(.system(size: 12.5, weight: .semibold)).kerning(1).opacity(0.65).lineLimit(1).minimumScaleFactor(0.7)
                         Text(next.title).font(.system(size: 17.5, weight: .bold)).lineLimit(2)
                         Text([next.seriesNumber.map { "Book \(numberWords($0))" }, Words.length(next.duration)].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 14)).opacity(0.7).monospacedDigit()
                     }

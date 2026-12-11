@@ -141,13 +141,13 @@ struct LibraryScreen: View {
         return Button { searching = false; opened = series.name } label: {
             VStack(alignment: .leading, spacing: 0) {
                 GeometryReader { geo in
-                    let side = geo.size.width * 0.82
+                    let side = geo.size.width * 0.8
                     ZStack(alignment: .bottomLeading) {
                         ForEach(Array(behind.enumerated().reversed()), id: \.element.id) { index, book in
                             CoverView(book: book, model: model).frame(width: side, height: side).clipShape(.rect(cornerRadius: 9))
                                 .overlay(Color.black.opacity(index == 0 ? 0.07 : 0.14).clipShape(.rect(cornerRadius: 9)))
                                 .rotationEffect(.degrees(index == 0 ? 4 : 8))
-                                .offset(x: side * (index == 0 ? 0.105 : 0.2), y: -side * (index == 0 ? 0.1 : 0.185))
+                                .offset(x: side * (index == 0 ? 0.075 : 0.14), y: -side * (index == 0 ? 0.085 : 0.16))
                                 .shadow(color: .black.opacity(0.2), radius: 5, y: 3)
                         }
                         CoverView(book: top, model: model).frame(width: side, height: side).clipShape(.rect(cornerRadius: 9))
