@@ -138,7 +138,7 @@ struct RealBookTests {
         let url = URL(fileURLWithPath: ProcessInfo.processInfo.environment["GLEEMAN_SAMPLE"]!)
         let found = try await AVBookReader().read(url)
         let chapters = tidy(found.chapters, duration: found.duration, bookTitle: found.title ?? "")
-        print("sample: hours \(String(format: "%.1f", found.duration / 3600)), chapters \(chapters.count), title \(found.title != nil), author \(found.author != nil), narrator \(found.narrator != nil), cover bytes \(found.cover?.count ?? 0), protected \(found.isProtected)")
+        print("sample: hours \(String(format: "%.1f", found.duration / 3600)), chapters \(chapters.count), title \(found.title != nil), author \(found.author != nil), narrator \(found.narrator != nil), cover bytes \(found.cover?.count ?? 0), protected \(found.isProtected), series \(found.series ?? "none") number \(found.seriesNumber.map(numberWords) ?? "none")")
         #expect(found.duration > 60)
         #expect(chapters.first?.start == 0)
     }

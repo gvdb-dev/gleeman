@@ -57,6 +57,12 @@ public struct AVBookReader: BookReader {
             // Audiobook files usually keep the narrator in the composer field.
             found.narrator = try await text(all, .iTunesMetadataComposer)
             if found.narrator == nil { found.narrator = try await text(all, .id3MetadataComposer) }
+            var tags: [String: String] = [:]
+            for item in all {
+                guard let name = Self.shortName(item.identifier?.rawValue), tags[name] == nil, let value = try? await item.load(.stringValue) else { continue }
+                tags[name] = value
+            }
+            (found.series, found.seriesNumber) = seriesTags(tags)
             if let art = AVMetadataItem.metadataItems(from: common, filteredByIdentifier: .commonIdentifierArtwork).first {
                 found.cover = try? await art.load(.dataValue)
             }
@@ -67,6 +73,14 @@ public struct AVBookReader: BookReader {
         } catch {
             throw ImportError.notAudio
         }
+    }
+
+    /// "itlk/com.apple.iTunes.SERIES-PART" is SERIES-PART, "itsk/%A9mvn" is ©mvn, and MP3's names are given their M4B ones.
+    static func shortName(_ identifier: String?) -> String? {
+        guard let identifier, let slash = identifier.firstIndex(of: "/") else { return nil }
+        var name = String(identifier[identifier.index(after: slash)...]).removingPercentEncoding ?? ""
+        if name.hasPrefix("com."), let dot = name.lastIndex(of: ".") { name = String(name[name.index(after: dot)...]) }
+        return ["MVNM": "©mvn", "MVIN": "©mvi", "TIT1": "©grp", "GRP1": "©grp"][name] ?? (name.isEmpty ? nil : name)
     }
 
     private func text(_ items: [AVMetadataItem], _ identifier: AVMetadataIdentifier) async throws -> String? {
