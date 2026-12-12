@@ -49,6 +49,35 @@ public struct Importer: Sendable {
         if move { try? files.removeItem(at: url) }
         return book
     }
+
+    /// Reads a linked book's copy, newly fetched, and fills in what the file says. A file Gleeman cannot play is freed again.
+    public func fill(_ id: UUID, size: Int64, modified: Date?) async throws -> Book {
+        guard let book = await library.book(id), let file = book.files.first else { throw ImportError.notAudio }
+        let folder = library.folder(for: id)
+        do {
+            let found = try await reader.read(folder.appending(path: file.name))
+            if found.isProtected { throw ImportError.protected }
+            guard found.duration > 0 else { throw ImportError.notAudio }
+            if let cover = found.cover { try cover.write(to: folder.appending(path: "cover.jpg"), options: .atomic) }
+            let title = found.title ?? book.title
+            try await library.update(id) {
+                $0.title = title
+                $0.author = found.author ?? $0.author
+                $0.narrator = found.narrator ?? $0.narrator
+                $0.series = found.series ?? $0.series
+                $0.seriesNumber = found.seriesNumber ?? $0.seriesNumber
+                $0.files[0].duration = found.duration
+                $0.chapters = tidy(found.chapters, duration: found.duration, bookTitle: title)
+                $0.hasCover = found.cover != nil || $0.hasCover
+                $0.link?.size = size
+                $0.link?.modified = modified
+            }
+        } catch {
+            library.free(book)
+            throw error
+        }
+        return await library.book(id) ?? book
+    }
 }
 
 /// The file's size, and a digest of its first and last mebibyte: the same for the same file wherever it comes from.

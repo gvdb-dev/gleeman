@@ -57,7 +57,8 @@ struct Shortcuts: AppShortcutsProvider {
     }
 
     private func findWords(for mark: Mark, in book: Book) {
-        guard let name = book.files.first?.name else { return }
+        // A linked book whose copy has been freed waits until it is on this phone again.
+        guard let name = book.files.first?.name, model.library.hasAudio(book) else { return }
         let url = model.library.folder(for: book.id).appending(path: name)
         finding[mark.id]?.cancel()
         finding[mark.id] = Task { [model, transcriber] in

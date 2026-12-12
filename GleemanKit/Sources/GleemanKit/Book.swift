@@ -43,6 +43,10 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     public var speed: Double?
     /// Nil means the sound of its narrator, or of all books.
     public var sound: Sound?
+    /// For a book in a linked folder: where its file is.
+    public var link: BookLink?
+    /// The listener's own choice to keep a linked book on this phone, or not. Nil means Gleeman decides.
+    public var keep: Bool?
 
     public init(id: UUID = UUID(), title: String, author: String, narrator: String, series: String? = nil, seriesNumber: Double? = nil,
                 files: [BookFile], chapters: [Chapter], hasCover: Bool, added: Date = .now, lastPlayed: Date? = nil,
@@ -64,4 +68,7 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     }
 
     public var duration: Double { files.reduce(0) { $0 + $1.duration } }
+
+    /// A linked book whose file has never been fetched, so only its file name is known.
+    public var isWaiting: Bool { link != nil && duration == 0 }
 }

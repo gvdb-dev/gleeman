@@ -11,6 +11,10 @@ struct SettingsScreen: View {
     @AppStorage("sleepDefault") private var sleepDefault = 30
     @AppStorage("restartEarlier") private var restartEarlier = true
     @AppStorage("evenVolume") private var evenVolume = false
+    @AppStorage("keepStarted") private var keepStarted = true
+    @AppStorage("freeFinished") private var freeFinished = true
+    @State private var linking = false
+    @State private var unlinking: LinkedFolder?
     @AppStorage("markLength") private var markLength = 30.0
     @AppStorage("markSound") private var markSound = true
     @AppStorage("nextTrackMarks") private var nextTrackMarks = false
@@ -73,6 +77,9 @@ struct SettingsScreen: View {
                 }
                 group("Storage", [
                     ("Books on this iPhone", AnyView(Text(bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "").foregroundStyle(.secondary).monospacedDigit()), nil),
+                    ("Linked folders", AnyView(folderMenu), folderNote),
+                    ("Keep the books I am listening to", AnyView(toggle($keepStarted).onChange(of: keepStarted) { tidy() }), "A linked book is copied to this iPhone when you start it."),
+                    ("Free the space when I finish a book", AnyView(toggle($freeFinished).onChange(of: freeFinished) { tidy() }), "The book stays in your library and in its folder."),
                 ])
                 if shows("Advanced") || shows("Share the log") {
                     VStack(spacing: 0) {
@@ -110,6 +117,14 @@ struct SettingsScreen: View {
         .background(Theme.ground)
         .scrollDismissesKeyboard(.immediately)
         .task { bytes = await model.storage() }
+        .fileImporter(isPresented: $linking, allowedContentTypes: [.folder]) { result in
+            if case .success(let folder) = result { Task { await model.link(folder); bytes = await model.storage() } }
+        }
+        .confirmationDialog("Stop linking \u{201C}\(unlinking?.name ?? "")\u{201D}?", isPresented: .init(get: { unlinking != nil }, set: { if !$0 { unlinking = nil } }), titleVisibility: .visible) {
+            Button("Stop linking", role: .destructive) { if let folder = unlinking { Task { await model.unlink(folder); bytes = await model.storage() } } }
+        } message: {
+            Text("Its books leave your library. The folder and its files are not touched, and your marks and places are kept.")
+        }
         .onDisappear { model.player.settingsChanged() }
     }
 
@@ -141,6 +156,35 @@ struct SettingsScreen: View {
                 }
             }
             .background(Theme.card, in: .rect(cornerRadius: 22)).padding(.bottom, 22)
+        }
+    }
+
+    /// The linked folders, each with a way to stop linking it, and a way to link another.
+    private var folderMenu: some View {
+        Menu {
+            ForEach(model.folders) { folder in Button("Stop linking \u{201C}\(folder.name)\u{201D}", role: .destructive) { unlinking = folder } }
+            if !model.folders.isEmpty { Divider() }
+            Button("Link a folder", systemImage: "folder.badge.plus") { linking = true }
+        } label: {
+            HStack(spacing: 4) {
+                Text(model.folders.isEmpty ? "None" : "\(model.folders.count)").monospacedDigit()
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(.secondary).font(.system(size: 17))
+        }
+        .tint(.secondary)
+    }
+
+    private var folderNote: String {
+        if model.folders.isEmpty { return "Their books stay where they are, such as iCloud Drive." }
+        if model.folders.count == 1, let only = model.folders.first { return only.inCloud == true ? "\(only.name), in iCloud Drive" : only.name }
+        return model.folders.map(\.name).joined(separator: ", ")
+    }
+
+    private func tidy() {
+        Task {
+            await model.tidyCopies()
+            bytes = await model.storage()
         }
     }
 

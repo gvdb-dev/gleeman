@@ -1,0 +1,231 @@
+import Foundation
+import GleemanKit
+import Network
+import os
+import UIKit
+
+/// Reaching into a linked folder: finding it again, listing it, copying one file out. Nothing in the folder is ever changed.
+enum FolderAccess {
+    /// Call while the picker's access to the folder is open.
+    static func remember(_ url: URL) -> LinkedFolder? {
+        guard let bookmark = try? url.bookmarkData() else { return nil }
+        var folder = LinkedFolder(name: url.lastPathComponent, bookmark: bookmark)
+        folder.inCloud = url.path.contains("/Mobile Documents/")
+        return folder
+    }
+
+    /// Runs the work with the folder open. Nil if the folder cannot be found.
+    nonisolated static func with<T>(_ folder: LinkedFolder, _ work: (URL) -> T) -> T? {
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: folder.bookmark, bookmarkDataIsStale: &stale) else { return nil }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        return work(url)
+    }
+
+    /// The audiobook files in the folder and the folders inside it. Nil if the folder cannot be read.
+    nonisolated static func list(_ root: URL) -> [FoundFile]? {
+        guard (try? root.checkResourceIsReachable()) == true else { return nil }
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsPackageDescendants], errorHandler: { _, _ in true }) else { return nil }
+        let base = root.resolvingSymlinksInPath().path
+        var found: [FoundFile] = []
+        while let url = walker.nextObject() as? URL {
+            let listed = url.lastPathComponent, name = Linking.realName(listed)
+            guard Linking.isBook(name), let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+            let whole = url.deletingLastPathComponent().resolvingSymlinksInPath().appending(path: name).path
+            guard whole.hasPrefix(base + "/") else { continue }
+            // A file listed under a stand-in name has not been fetched, and its size is not the book's.
+            found.append(FoundFile(path: String(whole.dropFirst(base.count + 1)), size: name == listed ? Int64(values.fileSize ?? 0) : -1, modified: values.contentModificationDate))
+        }
+        return found.sorted { $0.path < $1.path }
+    }
+
+    /// False for a file that is still only in iCloud.
+    nonisolated static func isHere(_ url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]) else { return false }
+        return values.isUbiquitousItem != true || values.ubiquitousItemDownloadingStatus == .current
+    }
+
+    /// Copies a file out of the folder, fetching it from iCloud first if it has to. The copy appears whole or not at all.
+    nonisolated static func copy(_ source: URL, to destination: URL) throws -> (size: Int64, modified: Date?) {
+        let files = FileManager.default, part = destination.appendingPathExtension("part")
+        var failure: NSError?
+        var result: Result<(size: Int64, modified: Date?), Error> = .failure(CocoaError(.fileReadUnknown))
+        NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &failure) { url in
+            do {
+                try? files.removeItem(at: part)
+                try files.copyItem(at: url, to: part)
+                let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                try? files.removeItem(at: destination)
+                try files.moveItem(at: part, to: destination)
+                result = .success((Int64(values.fileSize ?? 0), values.contentModificationDate))
+            } catch {
+                try? files.removeItem(at: part)
+                result = .failure(error)
+            }
+        }
+        if let failure { throw failure }
+        return try result.get()
+    }
+
+    static func online() async -> Bool {
+        await withCheckedContinuation { answer in
+            let monitor = NWPathMonitor(), answered = OSAllocatedUnfairLock(initialState: false)
+            monitor.pathUpdateHandler = { path in
+                let first = answered.withLock { was in defer { was = true }; return !was }
+                guard first else { return }
+                monitor.cancel()
+                answer.resume(returning: path.status == .satisfied)
+            }
+            monitor.start(queue: .global())
+        }
+    }
+}
+
+private enum FetchError: Error { case offline, noFolder }
+
+extension Model {
+    /// Links a folder the listener picked, and lists its books.
+    func link(_ url: URL) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        let folder = FolderAccess.remember(url)
+        if scoped { url.stopAccessingSecurityScopedResource() }
+        guard let folder else {
+            importProblem = ("This folder could not be linked", "Gleeman was not given a way to find \u{201C}\(url.lastPathComponent)\u{201D} again.")
+            return
+        }
+        if let same = await library.folders().first(where: { $0.name == folder.name }) { try? await library.link(LinkedFolder(id: same.id, name: same.name, bookmark: folder.bookmark, added: same.added)) }
+        else { try? await library.link(folder) }
+        await log.write("folder linked", ["cloud": folder.inCloud == true ? "yes" : "no"])
+        await syncFolders()
+    }
+
+    /// Stops listing a folder's books. The folder is not touched; marks and places are kept.
+    func unlink(_ folder: LinkedFolder) async {
+        if let open = player.book, open.link?.folder == folder.id { await player.close() }
+        try? await library.unlink(folder.id)
+        await log.write("folder unlinked")
+        await refresh()
+        await refreshMarks()
+    }
+
+    /// Looks in each linked folder: lists new books, and copies again any kept book whose file has changed.
+    func syncFolders() async {
+        guard !syncing else { return }
+        syncing = true
+        defer { syncing = false }
+        let folders = await library.folders()
+        guard !folders.isEmpty else { return }
+        var stale: [Book] = [], added = 0
+        for folder in folders {
+            let read = await Task.detached { FolderAccess.with(folder) { FolderAccess.list($0) } ?? nil }.value
+            guard let found = read else { await log.write("folder not read"); continue }
+            let books = await library.books(), hidden = await library.hidden()
+            for file in Linking.new(found, in: folder, books: books, hidden: hidden) {
+                let id = await library.id(forFingerprint: Linking.fingerprint(folder: folder.name, path: file.path))
+                if (try? await library.add(Linking.book(for: file, in: folder, id: id))) != nil { added += 1 }
+            }
+            let listed = await library.books()
+            for file in found where file.size >= 0 {
+                guard let book = listed.first(where: { $0.link?.folder == folder.id && $0.link?.path == file.path }) else { continue }
+                sizes[book.id] = file.size
+                // The open book is left alone while it is open: its file is in use.
+                if Linking.changed(book, found: file), library.hasAudio(book), book.id != player.book?.id { stale.append(book) }
+            }
+        }
+        if added > 0 { await log.write("linked books listed", ["new": String(added)]) }
+        await refresh()
+        for book in stale { await fetch(book, quiet: true) }
+        for book in await library.books() where book.keep == true && book.link != nil && !library.hasAudio(book) { await fetch(book, quiet: true) }
+    }
+
+    /// The book, with its file on this phone: fetched first if it is a linked book that is not here.
+    func ready(_ book: Book) async -> Book? {
+        if book.link == nil || library.hasAudio(book) { return book }
+        return await fetch(book)
+    }
+
+    /// Copies a linked book into Gleeman and reads what its file says. Nil if that failed; says why unless quiet.
+    @discardableResult func fetch(_ book: Book, quiet: Bool = false) async -> Book? {
+        guard let link = book.link, let file = book.files.first else { return book }
+        if fetching.contains(book.id) {
+            while fetching.contains(book.id) { try? await Task.sleep(for: .milliseconds(250)) }
+            return await library.book(book.id).flatMap { library.hasAudio($0) ? $0 : nil }
+        }
+        fetching.insert(book.id)
+        let task = UIApplication.shared.beginBackgroundTask(withName: "fetch book")
+        defer {
+            fetching.remove(book.id)
+            UIApplication.shared.endBackgroundTask(task)
+        }
+        let began = Date.now, home = library.folder(for: book.id), destination = home.appending(path: file.name)
+        let folder = await library.folders().first { $0.id == link.folder }, online = await FolderAccess.online()
+        do {
+            guard let folder else { throw FetchError.noFolder }
+            let copied: Result<(size: Int64, modified: Date?), Error>? = await Task.detached {
+                FolderAccess.with(folder) { root in
+                    let source = root.appending(path: link.path)
+                    if !FolderAccess.isHere(source), !online { return .failure(FetchError.offline) }
+                    return Result {
+                        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+                        return try FolderAccess.copy(source, to: destination)
+                    }
+                }
+            }.value
+            guard let copied else { throw FetchError.noFolder }
+            let (size, modified) = try copied.get()
+            let filled = try await Importer(library: library, reader: AVBookReader()).fill(book.id, size: size, modified: modified)
+            forgetCover(book.id)
+            await log.write("book fetched", ["megabytes": String(size >> 20), "seconds": String(Int(Date.now.timeIntervalSince(began)))])
+            await refresh()
+            return filled
+        } catch {
+            let name = "\u{201C}\(book.title)\u{201D}", place = "\u{201C}\(folder?.name ?? "its folder")\u{201D}"
+            let (why, title, message): (String, String, String) = switch error {
+            case FetchError.offline: ("offline", "This book is not on this iPhone", "\(name) is still in iCloud and there is no connection to fetch it. Your place and your marks are safe.")
+            case FetchError.noFolder: ("no folder", "The folder could not be opened", "Gleeman can no longer reach \(place). Link the folder again in Settings.")
+            case ImportError.protected: ("protected", "This file is protected", "\(name) has copy protection, so Gleeman cannot play it.")
+            case ImportError.notAudio: ("not audio", "This book could not be played", "\(name) is not an audio file Gleeman can play.")
+            case let error as CocoaError where [.fileReadNoSuchFile, .fileNoSuchFile].contains(error.code):
+                ("missing", "This book is no longer in its folder", "\(name) was moved or deleted from \(place). Your place and your marks are kept.")
+            default: ("\(error)", "This book could not be fetched", "\(name): \(error.localizedDescription)")
+            }
+            await log.write("fetch failed", ["why": why])
+            if !quiet { importProblem = (title, message) }
+            await refresh()
+            return nil
+        }
+    }
+
+    /// The listener's own choice for one linked book.
+    func setKeep(_ book: Book, _ keep: Bool) async {
+        try? await library.update(book.id) { $0.keep = keep }
+        await log.write("keep", ["on": keep ? "yes" : "no"])
+        await refresh()
+        if keep, !library.hasAudio(book) { await fetch(book) }
+        await tidyCopies()
+    }
+
+    /// Frees the copy of every linked book that should no longer be on this phone.
+    func tidyCopies() async {
+        await refresh()
+        let keeps = Settings.keepStarted, frees = Settings.freeFinished, open = player.book?.id
+        var freed = 0
+        for book in books where book.link != nil && !fetching.contains(book.id) && library.hasAudio(book) {
+            if Keeping.wants(book, started: (progress[book.id] ?? 0) > 0, open: book.id == open, keepsStarted: keeps, freesFinished: frees) { continue }
+            library.free(book)
+            freed += 1
+        }
+        if freed > 0 {
+            await log.write("copies freed", ["books": String(freed)])
+            await refresh()
+        }
+    }
+
+    /// "412 MB. Plays without a connection."
+    func keepNote(_ book: Book) -> String {
+        let size = sizes[book.id] ?? book.link?.size
+        return [size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }, "Plays without a connection."].compactMap { $0 }.joined(separator: ". ")
+    }
+}

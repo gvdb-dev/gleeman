@@ -16,6 +16,10 @@ public actor Library {
         var books: [Book] = []
         /// The ID each removed book had, by its file's fingerprint, so its marks join up if it comes back.
         var removed: [String: UUID] = [:]
+        /// Missing in a library file from before folders could be linked.
+        var folders: [LinkedFolder]?
+        /// Linked books the listener removed, by fingerprint, so they are not listed again.
+        var hidden: [String]?
     }
 
     /// Throws `.unreadable` if there is a library file that cannot be read. It is left as it is.
@@ -74,8 +78,43 @@ public actor Library {
         var next = kept
         next.books.removeAll { $0.id == id }
         for file in book.files { next.removed[file.fingerprint] = id }
+        if book.link != nil { next.hidden = (kept.hidden ?? []) + book.files.map(\.fingerprint) }
         try save(next)
         try? FileManager.default.removeItem(at: folder(for: id))
+    }
+
+    public func folders() -> [LinkedFolder] { kept.folders ?? [] }
+
+    public func hidden() -> Set<String> { Set(kept.hidden ?? []) }
+
+    public func link(_ folder: LinkedFolder) throws {
+        var next = kept
+        next.folders = (kept.folders ?? []).filter { $0.id != folder.id } + [folder]
+        // Linking a folder again brings back the books removed from it.
+        next.hidden = kept.hidden?.filter { !$0.hasPrefix(Linking.fingerprint(folder: folder.name, path: "")) }
+        try save(next)
+    }
+
+    /// Takes a folder's books off the list and frees their copies. Their marks and places are kept, and the folder is not touched.
+    public func unlink(_ id: UUID) throws {
+        var next = kept
+        let gone = kept.books.filter { $0.link?.folder == id }
+        next.books.removeAll { $0.link?.folder == id }
+        for book in gone { for file in book.files { next.removed[file.fingerprint] = book.id } }
+        next.folders = (kept.folders ?? []).filter { $0.id != id }
+        try save(next)
+        for book in gone { try? FileManager.default.removeItem(at: folder(for: book.id)) }
+    }
+
+    /// Whether the book's audio is on this phone, inside Gleeman.
+    public nonisolated func hasAudio(_ book: Book) -> Bool {
+        book.files.first.map { FileManager.default.fileExists(atPath: folder(for: book.id).appending(path: $0.name).path) } ?? false
+    }
+
+    /// Deletes Gleeman's copy of a linked book's audio. The cover and everything known about the book stay.
+    public nonisolated func free(_ book: Book) {
+        guard book.link != nil else { return }
+        for file in book.files { try? FileManager.default.removeItem(at: folder(for: book.id).appending(path: file.name)) }
     }
 
     /// Where a book's audio and cover are kept.

@@ -7,7 +7,7 @@ import UIKit
     private static let saved = UserDefaults.standard
 
     static func register() {
-        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "sleepDefault": 30, "evenVolume": false])
+        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "sleepDefault": 30, "evenVolume": false, "keepStarted": true, "freeFinished": true])
     }
 
     static var skipBack: Double { saved.double(forKey: "skipBack") }
@@ -22,6 +22,10 @@ import UIKit
     static var nextTrackMarks: Bool { saved.bool(forKey: "nextTrackMarks") }
     static var sleepDefault: Int { saved.integer(forKey: "sleepDefault") }
     static var evenVolume: Bool { saved.bool(forKey: "evenVolume") }
+    /// A linked book is copied to this phone when it is started.
+    static var keepStarted: Bool { saved.bool(forKey: "keepStarted") }
+    /// A linked book's copy is freed when the book is finished.
+    static var freeFinished: Bool { saved.bool(forKey: "freeFinished") }
     /// The sounds chosen for all books and for narrators.
     static var sounds: SoundChoices {
         get { saved.data(forKey: "sounds").flatMap { try? JSONDecoder().decode(SoundChoices.self, from: $0) } ?? SoundChoices() }
@@ -70,6 +74,17 @@ import UIKit
     var showingCover = false
     /// Seconds into each book, for the library's rings and shelf.
     private(set) var progress: [UUID: Double] = [:]
+    /// The folders the listener linked.
+    private(set) var folders: [LinkedFolder] = []
+    /// Linked books whose file is not on this phone.
+    private(set) var away: Set<UUID> = []
+    /// Linked books being copied to this phone now.
+    var fetching: Set<UUID> = []
+    /// The size of each linked book's file, as last seen in its folder.
+    @ObservationIgnored var sizes: [UUID: Int64] = [:]
+    @ObservationIgnored var syncing = false
+    /// The book the listener last asked for, so a slow fetch does not open over a later choice.
+    @ObservationIgnored private var asked: UUID?
     /// False on a phone, or for a language, that cannot turn speech into words.
     var canTranscribe = false
     @ObservationIgnored private var covers: [UUID: UIImage] = [:]
@@ -106,7 +121,8 @@ import UIKit
             await refresh()
             await takeInDocuments()
             await readSeries()
-            if let book = await library.latest() { await player.open(book) }
+            if let book = await library.latest(), library.hasAudio(book) { await player.open(book) }
+            await syncFolders()
             await refreshMarks()
             try? await marks.emptyBin(now: .now)
             for start in extensions.onStart { start(self) }
@@ -120,6 +136,8 @@ import UIKit
         for book in all { seconds[book.id] = await places.place(for: book.id).seconds }
         books = all
         progress = seconds
+        folders = await library.folders()
+        away = Set(all.filter { $0.link != nil && !library.hasAudio($0) }.map(\.id))
         loaded = true
     }
 
@@ -129,7 +147,7 @@ import UIKit
         var changed = false
         for book in await library.books() where !asked.contains(book.id.uuidString) {
             asked.insert(book.id.uuidString)
-            guard book.series == nil, let file = book.files.first,
+            guard book.series == nil, let file = book.files.first, library.hasAudio(book),
                   let found = try? await AVBookReader().read(library.folder(for: book.id).appending(path: file.name)), let name = found.series else { continue }
             try? await library.update(book.id) { $0.series = name; $0.seriesNumber = found.seriesNumber }
             changed = true
@@ -158,18 +176,31 @@ import UIKit
 
     /// Opens a book on the cover screen, without starting it.
     func open(_ book: Book) async {
+        asked = book.id
+        guard let book = await ready(book), asked == book.id else { return }
         if justFinished != book.id { justFinished = nil }
         await player.open(book)
         await refreshMarks()
         showingCover = true
+        await tidyCopies()
     }
 
     /// Starts a book from the library without opening it.
     func play(_ book: Book) async {
+        asked = book.id
+        guard let book = await ready(book), asked == book.id else { return }
         justFinished = nil
         await player.open(book)
         await refreshMarks()
         player.play()
+        await tidyCopies()
+    }
+
+    /// A book's cover is read again after its file has been fetched.
+    func forgetCover(_ id: UUID) {
+        covers[id] = nil
+        edges[id] = nil
+        looks[id] = nil
     }
 
     func remove(_ book: Book) async {
@@ -189,7 +220,7 @@ import UIKit
             try? await places.save(Place(), for: book.id)
         }
         try? await library.update(book.id) { $0.finished = finished }
-        await refresh()
+        await tidyCopies()
     }
 
     /// The size of the books on this phone, in bytes.

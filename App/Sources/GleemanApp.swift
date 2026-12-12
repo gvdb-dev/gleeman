@@ -20,7 +20,10 @@ import UniformTypeIdentifiers
         .onChange(of: phase) {
             guard let model = Model.shared else { return }
             Task {
-                if phase == .active { await model.takeInDocuments() }
+                if phase == .active {
+                    await model.takeInDocuments()
+                    await model.syncFolders()
+                }
                 if phase == .background { await model.player.save() }
             }
         }

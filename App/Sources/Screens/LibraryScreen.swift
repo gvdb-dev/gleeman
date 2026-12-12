@@ -12,6 +12,8 @@ struct LibraryScreen: View {
     @State private var removing: Book?
     /// The series whose list is open, by its name.
     @State private var opened: String?
+    /// Whether the picker is choosing a folder to link, not files to add.
+    @State private var linking = false
     @FocusState private var searching: Bool
 
     var body: some View {
@@ -23,8 +25,9 @@ struct LibraryScreen: View {
         }
         .animation(.snappy(duration: 0.28), value: opened)
         .safeAreaInset(edge: .bottom) { MiniBar(model: model) { model.showingCover = true } }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.audio, .data], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { Task { await model.add(urls, move: false) } }
+        .fileImporter(isPresented: $picking, allowedContentTypes: linking ? [.folder] : [.audio, .data], allowsMultipleSelection: !linking) { result in
+            guard case .success(let urls) = result else { return }
+            if linking { if let folder = urls.first { Task { await model.link(folder) } } } else { Task { await model.add(urls, move: false) } }
         }
         .sheet(isPresented: $settings) { SettingsScreen(model: model) }
         .alert(model.importProblem?.title ?? "", isPresented: .init(get: { model.importProblem != nil }, set: { if !$0 { model.importProblem = nil } })) {
@@ -32,10 +35,10 @@ struct LibraryScreen: View {
         } message: {
             Text(model.importProblem?.message ?? "")
         }
-        .confirmationDialog("Remove \u{201C}\(removing?.title ?? "")\u{201D} from this iPhone?", isPresented: .init(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+        .confirmationDialog("Remove \u{201C}\(removing?.title ?? "")\u{201D} from \(removing?.link == nil ? "this iPhone" : "the library")?", isPresented: .init(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let book = removing { Task { await model.remove(book) } } }
         } message: {
-            Text("Your marks and your place are kept.")
+            Text(removing?.link == nil ? "Your marks and your place are kept." : "The file stays in its folder. Your marks and your place are kept.")
         }
     }
 
@@ -56,7 +59,18 @@ struct LibraryScreen: View {
             } else {
                 round("gearshape", "Settings") { settings = true }
             }
-            round("plus", "Add books") { picking = true }
+            Menu {
+                Button { linking = false; picking = true } label: {
+                    Text("Add files")
+                    Text("Copied into Gleeman.")
+                }
+                Divider()
+                Button { linking = true; picking = true } label: {
+                    Text("Link a folder")
+                    Text("Books stay in their own folder.")
+                }
+            } label: { roundLabel("plus") }
+            .accessibilityLabel("Add books")
         }
         .frame(height: 52)
     }
@@ -75,10 +89,12 @@ struct LibraryScreen: View {
             Spacer()
             Text("Your books will be here.").font(.system(size: 30, design: .serif)).multilineTextAlignment(.center).padding(.bottom, 12)
             Text("Add audiobook files you own: M4B, M4A or MP3.").font(.system(size: 17)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.bottom, 26)
-            Button { picking = true } label: {
+            Button { linking = false; picking = true } label: {
                 Label("Add books", systemImage: "plus").font(.system(size: 17, weight: .semibold)).padding(.horizontal, 26).frame(height: 54)
                     .background(Color.primary, in: .capsule).foregroundStyle(Theme.ground)
             }
+            Button("Or link a folder, and its books stay where they are") { linking = true; picking = true }
+                .font(.system(size: 15, weight: .medium)).tint(.primary).padding(.top, 18)
             Text("You can also share a file to Gleeman from Files, or send one by AirDrop.").font(.system(size: 14)).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).padding(.top, 22)
             Spacer()
@@ -228,6 +244,7 @@ struct LibraryScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 CoverView(book: book, model: model).clipShape(.rect(cornerRadius: 10))
                     .overlay(alignment: .bottomTrailing) { ring(model.fraction(of: book)).padding(7) }
+                    .overlay(alignment: .topTrailing) { CloudMark(model: model, book: book).padding(7) }
                     .shadow(color: .black.opacity(0.22), radius: 10, y: 8)
                 Text(book.title).font(.system(size: 15, weight: .semibold)).lineLimit(1).padding(.top, 9)
                 Text([book.author, model.seriesLine(book, numberFirst: false)?.replacingOccurrences(of: " · Book", with: ", Book")].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
@@ -235,7 +252,7 @@ struct LibraryScreen: View {
         }
         .buttonStyle(.plain)
         .contextMenu { BookMenu(model: model, book: book, removing: $removing) }
-        .accessibilityLabel("\(book.title), \(book.author)")
+        .accessibilityLabel("\(book.title), \(book.author)\(model.fetching.contains(book.id) ? ", being fetched" : model.away.contains(book.id) ? ", not on this iPhone" : "")")
     }
 
     @ViewBuilder private func ring(_ fraction: Double) -> some View {
@@ -309,10 +326,35 @@ struct BookMenu: View {
     @Binding var removing: Book?
 
     var body: some View {
+        if book.link != nil {
+            // Ticked while the book has, or is to have, a copy on this phone.
+            Toggle(isOn: .init(get: { book.keep ?? !model.away.contains(book.id) }, set: { keep in Task { await model.setKeep(book, keep) } })) {
+                Text("Keep on this iPhone")
+                Text(model.keepNote(book))
+            }
+            Divider()
+        }
         Button("Mark as finished") { Task { await model.setFinished(book, true) } }
         Button("Mark as not started") { Task { await model.setFinished(book, false) } }
         Divider()
-        Button("Remove from this iPhone", role: .destructive) { removing = book }
+        Button(book.link == nil ? "Remove from this iPhone" : "Remove from the library", role: .destructive) { removing = book }
+    }
+}
+
+/// On the cover of a linked book that is not on this phone: a cloud, or a turning ring while it is fetched.
+struct CloudMark: View {
+    let model: Model
+    let book: Book
+    var size: CGFloat = 30
+
+    var body: some View {
+        if model.fetching.contains(book.id) {
+            ProgressView().controlSize(size < 28 ? .mini : .small).tint(.white).frame(width: size, height: size).background(.black.opacity(0.55), in: .circle)
+                .environment(\.colorScheme, .dark).accessibilityLabel("Being fetched")
+        } else if model.away.contains(book.id) {
+            Image(systemName: "icloud.fill").font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(.white).frame(width: size, height: size)
+                .background(.black.opacity(0.55), in: .circle).accessibilityLabel("Not on this iPhone")
+        }
     }
 }
 
@@ -357,10 +399,11 @@ struct SeriesList: View {
             HStack(spacing: 13) {
                 Text(book.seriesNumber.map(numberWords) ?? "").font(.system(size: 17, weight: .semibold)).foregroundStyle(.secondary).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.6).frame(width: 22)
-                CoverView(book: book, model: model).frame(width: 72, height: 72).clipShape(.rect(cornerRadius: 8)).shadow(color: .black.opacity(0.2), radius: 6, y: 4)
+                CoverView(book: book, model: model).frame(width: 72, height: 72).clipShape(.rect(cornerRadius: 8))
+                    .overlay(alignment: .topTrailing) { CloudMark(model: model, book: book, size: 22).padding(4) }.shadow(color: .black.opacity(0.2), radius: 6, y: 4)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(book.title).font(.system(size: 17, weight: .semibold)).lineLimit(2)
-                    Text(book.finished ? "Finished · \(Words.length(book.duration))" : begun ? "\(Words.length(book.duration - seconds)) left" : Words.length(book.duration))
+                    Text(book.isWaiting ? "Not fetched yet" : book.finished ? "Finished · \(Words.length(book.duration))" : begun ? "\(Words.length(book.duration - seconds)) left" : Words.length(book.duration))
                         .font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                     if begun { ProgressView(value: fraction).tint(.primary).frame(width: 120).padding(.top, 5) }
                 }
