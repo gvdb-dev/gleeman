@@ -41,10 +41,12 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     public var finished: Bool
     /// Nil means the speed set for all books.
     public var speed: Double?
+    /// Nil means the sound of its narrator, or of all books.
+    public var sound: Sound?
 
     public init(id: UUID = UUID(), title: String, author: String, narrator: String, series: String? = nil, seriesNumber: Double? = nil,
                 files: [BookFile], chapters: [Chapter], hasCover: Bool, added: Date = .now, lastPlayed: Date? = nil,
-                finished: Bool = false, speed: Double? = nil) {
+                finished: Bool = false, speed: Double? = nil, sound: Sound? = nil) {
         self.id = id
         self.title = title
         self.author = author
@@ -58,6 +60,7 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
         self.lastPlayed = lastPlayed
         self.finished = finished
         self.speed = speed
+        self.sound = sound
     }
 
     public var duration: Double { files.reduce(0) { $0 + $1.duration } }

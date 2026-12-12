@@ -22,6 +22,11 @@ import UIKit
     static var nextTrackMarks: Bool { saved.bool(forKey: "nextTrackMarks") }
     static var sleepDefault: Int { saved.integer(forKey: "sleepDefault") }
     static var evenVolume: Bool { saved.bool(forKey: "evenVolume") }
+    /// The sounds chosen for all books and for narrators.
+    static var sounds: SoundChoices {
+        get { saved.data(forKey: "sounds").flatMap { try? JSONDecoder().decode(SoundChoices.self, from: $0) } ?? SoundChoices() }
+        set { saved.set(try? JSONEncoder().encode(newValue), forKey: "sounds") }
+    }
 }
 
 /// Everything the screens share: the library, the player and the marks.

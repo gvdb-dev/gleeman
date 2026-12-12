@@ -33,6 +33,8 @@ public struct Leveller: Sendable {
 
     /// Whether the switch is on. Changing it takes effect smoothly, within a second.
     public var on = false { didSet { if on != oldValue { hurry = Self.switching } } }
+    /// Holds the ceiling even with the switch off, for when something before this has made the sound louder.
+    public var guards = false
     /// The change being made right now, in dB. Zero is the file as it is.
     public private(set) var gain = 0.0
 
@@ -90,7 +92,7 @@ public struct Leveller: Sendable {
             if chunkFill == chunk { endChunk() }
             now += step
             var out = now
-            if on || now != 1 || limit != 1 {
+            if on || guards || now != 1 || limit != 1 {
                 let peak = peaks[i] * now
                 let needed = peak > top ? top / peak : 1
                 limit = min(needed, limit + (1 - limit) * release)

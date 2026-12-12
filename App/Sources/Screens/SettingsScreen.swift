@@ -1,3 +1,4 @@
+import GleemanKit
 import SwiftUI
 
 /// One short page.
@@ -14,6 +15,7 @@ struct SettingsScreen: View {
     @AppStorage("markSound") private var markSound = true
     @AppStorage("nextTrackMarks") private var nextTrackMarks = false
     @AppStorage("appearance") private var appearance = "system"
+    @State private var allSound = Settings.sounds.all.preset
     @State private var query = ""
     @State private var advanced = false
     @State private var bytes: Int64?
@@ -42,7 +44,14 @@ struct SettingsScreen: View {
                     ("Skip forward", AnyView(choice($skipForward, lengths) { "\(Int($0)) s" }), "Hold either skip button to change chapter."),
                     ("Speed for new books", AnyView(choice($defaultSpeed, [0.8, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2]) { Words.speed($0) }), nil),
                     ("Sleep timer starts at", AnyView(choice($sleepDefault, [5, 15, 30, 45, 60]) { "\($0) min" }), nil),
-                    ("Even out the volume", AnyView(toggle($evenVolume).onChange(of: evenVolume) { model.player.evenVolumeChanged() }), "Quiet parts are turned up and loud ones down. The file is not changed."),
+                    ("Sound for all books", AnyView(choice($allSound, SoundPreset.allCases.filter { $0 != .custom || allSound == .custom }) { $0.name }.onChange(of: allSound) {
+                        guard allSound != Settings.sounds.all.preset else { return }
+                        var sounds = Settings.sounds
+                        sounds.all = Sound(allSound)
+                        Settings.sounds = sounds
+                        model.player.soundSettingsChanged()
+                    }), "A book can have its own, chosen on the player."),
+                    ("Even out the volume", AnyView(toggle($evenVolume).onChange(of: evenVolume) { model.player.soundSettingsChanged() }), "Quiet parts are turned up and loud ones down. The file is not changed."),
                     ("Go back a little after a pause", AnyView(toggle($restartEarlier)), "A few seconds after a break, more after a day."),
                 ])
                 group("Marks", [

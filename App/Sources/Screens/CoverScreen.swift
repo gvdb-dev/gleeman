@@ -17,7 +17,7 @@ struct CoverScreen: View {
     /// 1 on the widest phones; smaller where the row would not fit.
     @State private var fit = 1.0
 
-    enum Popup { case speed, sleep }
+    enum Popup { case speed, sleep, sound }
     enum Sheet: String, Identifiable {
         case chapters, marks
         var id: String { rawValue }
@@ -76,11 +76,13 @@ struct CoverScreen: View {
                     // Glass stays dark over the tone, even when a pale cover turns the clock dark.
                     .environment(\.colorScheme, .dark)
                     if let menu {
-                        Color.black.opacity(0.32).ignoresSafeArea().onTapGesture { self.menu = nil }
-                        Group { if menu == .speed { speedMenu } else { sleepMenu } }
-                            .padding(.horizontal, 20).padding(.bottom, 208)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: menu == .speed ? .bottomLeading : .bottomTrailing)
-                            .transition(.scale(scale: 0.9, anchor: menu == .speed ? .bottomLeading : .bottomTrailing).combined(with: .opacity))
+                        // The Sound panel leaves play, skip and Mark working beneath it; the other menus close on any touch outside.
+                        Color.black.opacity(0.32).ignoresSafeArea().allowsHitTesting(menu != .sound).onTapGesture { self.menu = nil }
+                        if menu == .sound { Color.clear.contentShape(.rect).padding(.bottom, 196).onTapGesture { self.menu = nil } }
+                        Group { if menu == .speed { speedMenu } else if menu == .sleep { sleepMenu } else { SoundPanel(model: model) } }
+                            .padding(.horizontal, 20).padding(.bottom, menu == .sound ? 196 : 208)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: menu == .speed ? .bottomLeading : menu == .sleep ? .bottomTrailing : .bottom)
+                            .transition(.scale(scale: 0.9, anchor: menu == .speed ? .bottomLeading : menu == .sleep ? .bottomTrailing : .bottom).combined(with: .opacity))
                     }
                 }
             }
@@ -144,6 +146,12 @@ struct CoverScreen: View {
                     Text(player.chapterTitle == book.title ? book.author : player.chapterTitle).font(.system(size: 17)).opacity(0.72).lineLimit(1)
                 }
                 Spacer(minLength: 0)
+                Button { menu = .sound } label: {
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
+                        .foregroundStyle(player.sound.isAsRecorded ? Color.white : Color.black)
+                        .background(player.sound.isAsRecorded ? Color.clear : Color.white, in: .circle)
+                }
+                .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel("Sound, \(player.sound.preset.name)")
                 Button { sheet = .chapters } label: { Image(systemName: "list.bullet").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44) }
                     .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel("Chapters")
                 Button { sheet = .marks } label: {

@@ -18,6 +18,9 @@ enum SleepLength: Equatable {
     /// When the sleep timer stops the book, if it is on.
     private(set) var sleepEnds: Date?
     private(set) var sleepLength: SleepLength?
+    /// The sound this book plays with, and whether that is its own, its narrator's or the one for all books.
+    private(set) var sound = Sound(.asRecorded)
+    private(set) var soundScope = SoundScope.all
     /// The place before the last big jump, while it is still on offer.
     private(set) var wayBack: WayBack?
 
@@ -90,7 +93,9 @@ enum SleepLength: Equatable {
         guard let url = fileURL else { return }
         let item = AVPlayerItem(url: url)
         item.audioTimePitchAlgorithm = .timeDomain
-        await EvenVolume.prepare(item, log: log)
+        sound = Settings.sounds.sound(for: book)
+        soundScope = Settings.sounds.scope(for: book)
+        await SoundTap.prepare(item, state: SoundState(sound: sound, evens: Settings.evenVolume), log: log)
         await onItem(item, book)
         player.replaceCurrentItem(with: item)
         await player.seek(to: CMTime(seconds: place, preferredTimescale: 600))
@@ -103,8 +108,34 @@ enum SleepLength: Equatable {
         MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
     }
 
-    /// The "Even out the volume" switch was changed.
-    func evenVolumeChanged() { EvenVolume.changed(player.currentItem, log: log) }
+    /// The "Even out the volume" switch or the sound for all books was changed in Settings.
+    func soundSettingsChanged() {
+        if let book {
+            sound = Settings.sounds.sound(for: book)
+            soundScope = Settings.sounds.scope(for: book)
+        }
+        SoundTap.changed(player.currentItem, state: SoundState(sound: sound, evens: Settings.evenVolume), log: log)
+    }
+
+    /// Chooses the sound for this book, its narrator or all books. It is heard at once. While a slider is
+    /// being dragged it is not yet kept.
+    func setSound(_ new: Sound, for scope: SoundScope, keep: Bool = true) {
+        guard var book else { return }
+        sound = new
+        SoundTap.changed(player.currentItem, state: SoundState(sound: new, evens: Settings.evenVolume), log: log)
+        guard keep else { return }
+        var choices = Settings.sounds
+        choices.choose(new, for: scope, book: &book)
+        Settings.sounds = choices
+        self.book = book
+        soundScope = choices.scope(for: book)
+        let own = book.sound
+        Task {
+            try? await library.update(book.id) { $0.sound = own }
+            await log.write("sound", ["preset": new.preset.rawValue, "for": scope.rawValue])
+            onChange()
+        }
+    }
 
     func play() {
         guard let book else { return }

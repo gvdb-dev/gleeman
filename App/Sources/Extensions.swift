@@ -24,6 +24,14 @@ struct SettingsSection {
     var onStart: [(Model) -> Void] = []
     /// Groups added to Settings, after the app's own Listening and Marks.
     var settings: [SettingsSection] = []
+    /// The sliders behind the Custom row of the Sound panel, given the model and what to call to go back.
+    /// Without it there is no Custom row.
+    var customSound: (@MainActor (Model, @escaping () -> Void) -> AnyView)?
     /// Called with each book's player item before it plays, for anything that works on the sound itself.
     var onItem: [(AVPlayerItem, Book) async -> Void] = []
+}
+
+extension Feature {
+    /// Choosing a sound for every book read by one narrator.
+    static let narratorSound = Feature("narrator sound")
 }
