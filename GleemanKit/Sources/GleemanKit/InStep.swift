@@ -191,6 +191,24 @@ public enum Shelf {
         return (token, said["userDefaultLibraryId"] as? String)
     }
 
+    private static func key(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).filter { $0.isLetter || $0.isNumber }
+    }
+    private static func names(_ author: String) -> Set<String> {
+        Set(author.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).split { !$0.isLetter }.map(String.init).filter { $0.count > 1 })
+    }
+
+    /// The server's copy of a book that is already on this phone: the same title, the same author whichever way round the name is written,
+    /// and the same length to within half a percent. Nil when none fits, or more than one does.
+    public static func twin(of book: Book, in listed: [ShelfBook]) -> ShelfBook? {
+        guard book.duration > 0 else { return nil }
+        let fits = listed.filter { other in
+            key(other.title) == key(book.title) && !key(book.title).isEmpty && names(other.author) == names(book.author)
+                && abs(other.duration - book.duration) <= max(5, book.duration * 0.005)
+        }
+        return fits.count == 1 ? fits[0] : nil
+    }
+
     /// Stands in for a fingerprint, which needs the file itself.
     public static func fingerprint(connection: UUID, item: String) -> String { "shelf:\(connection.uuidString)/\(item)" }
 
@@ -218,13 +236,11 @@ public struct RemoteMark: Codable, Equatable, Sendable {
     /// True when the words are the book's own, not what was heard.
     public var fromBook: Bool
     public var note: String
-    public var changed: Date
-    public init(id: UUID, text: String, fromBook: Bool, note: String, changed: Date) {
+    public init(id: UUID, text: String, fromBook: Bool, note: String) {
         self.id = id
         self.text = text
         self.fromBook = fromBook
         self.note = note
-        self.changed = changed
     }
 }
 
@@ -278,8 +294,9 @@ public enum Step {
     }
 
     /// My marks as they should now be, given what the Mac holds: only the ones that change.
-    /// The book's own words replace heard ones, never words the listener corrected. A note changed later on the Mac comes back.
-    public static func merge(_ mine: [Mark], with theirs: [RemoteMark], words: Bool = true) -> [Mark] {
+    /// The book's own words replace heard ones, never words the listener corrected.
+    /// A note changed on the Mac since it was last sent comes back, unless it was changed here too.
+    public static func merge(_ mine: [Mark], with theirs: [RemoteMark], sentNotes: [UUID: String], words: Bool = true, now: Date) -> [Mark] {
         mine.compactMap { mark in
             guard let other = theirs.first(where: { $0.id == mark.id }) else { return nil }
             var next = mark
@@ -287,12 +304,30 @@ public enum Step {
                 next.text = other.text
                 next.textFrom = .book
             }
-            if other.changed > mark.changed, other.note != mark.note {
-                next.note = other.note
-                next.changed = other.changed
-            }
-            return next == mark ? nil : next
+            // A note that was never sent has nothing on the Mac to lose to.
+            if let sent = sentNotes[mark.id], let note = settle(base: sent, mine: mark.note, theirs: other.note).value { next.note = note }
+            guard next != mark else { return nil }
+            next.changed = now
+            return next
         }
+    }
+
+    /// The marks in what the Mac answers.
+    public static func marks(inAnswer data: Data) throws -> [RemoteMark] {
+        guard let said = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let marks = said["marks"] as? [[String: Any]] else { throw ShelfError.notUnderstood }
+        return marks.compactMap { one in
+            guard let id = (one["id"] as? String).flatMap(UUID.init(uuidString:)) else { return nil }
+            return RemoteMark(id: id, text: one["text"] as? String ?? "", fromBook: one["fromBook"] as? Bool == true, note: one["note"] as? String ?? "")
+        }
+    }
+
+    /// A book's marks, said the way the Mac takes them: as in the file Gleeman makes of its marks.
+    public static func body(marks: [Mark]) throws -> Data {
+        let dates = ISO8601DateFormatter()
+        return try JSONSerialization.data(withJSONObject: ["marks": marks.map { mark in
+            ["id": mark.id.uuidString, "start": mark.start, "end": mark.end, "pressed": mark.pressed, "text": mark.text, "note": mark.note,
+             "made": dates.string(from: mark.made), "changed": dates.string(from: mark.changed)] as [String: Any]
+        }], options: [.sortedKeys])
     }
 
     /// What a mark is called as an Audiobookshelf bookmark, which has only a title: the note, else the words.

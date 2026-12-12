@@ -140,6 +140,7 @@ struct CoverScreen: View {
         let ticks = model.openMarks.filter { $0.pressed >= player.chapterStart && $0.pressed < player.chapterEnd }.map { ($0.pressed - player.chapterStart) / length }
         let shown = player.chapterStart + fraction * length
         return VStack(alignment: .leading, spacing: 0) {
+            if let card = model.extensions.playerCard?(model, book) { card.padding(.bottom, 16) }
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(book.title).font(.system(size: 26, weight: .bold)).tracking(-0.4).lineLimit(2)

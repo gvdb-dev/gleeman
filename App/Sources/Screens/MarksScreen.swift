@@ -271,6 +271,11 @@ private struct MarkRow: View {
                     Text(Words.clock(mark.pressed))
                     Text("·")
                     Text("\(Int((mark.end - mark.start).rounded())) s")
+                    // Words that are the book's own wording, not what was heard.
+                    if mark.textFrom == .book {
+                        Text("·")
+                        Text("From the book").lineLimit(1).fixedSize()
+                    }
                     Spacer(minLength: 0)
                 }
                 .font(.system(size: 13.5)).monospacedDigit().foregroundStyle(.secondary)

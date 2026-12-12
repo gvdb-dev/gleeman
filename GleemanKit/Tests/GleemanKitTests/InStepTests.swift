@@ -190,47 +190,97 @@ private func date(_ seconds: Double) -> Date { Date(timeIntervalSince1970: 1_800
 }
 
 @Suite struct MarksInStepTests {
-    private func mark(_ text: String, note: String = "", from: TextSource = .phone, changed: Double = 0) -> Mark {
-        Mark(id: UUID(), book: UUID(), start: 10, end: 40, pressed: 40, text: text, textFrom: from, note: note, made: date(0), changed: date(changed), reviewed: true, binned: nil)
+    private func mark(_ text: String, note: String = "", from: TextSource = .phone) -> Mark {
+        Mark(id: UUID(), book: UUID(), start: 10, end: 40, pressed: 40, text: text, textFrom: from, note: note, made: date(0), changed: date(0), reviewed: true, binned: nil)
     }
     @Test func theBooksOwnWordsReplaceHeardOnes() {
         let mine = mark("the mass of men lead lives of quite desperation")
-        let theirs = RemoteMark(id: mine.id, text: "The mass of men lead lives of quiet desperation.", fromBook: true, note: "", changed: date(0))
-        let merged = Step.merge([mine], with: [theirs])
+        let theirs = RemoteMark(id: mine.id, text: "The mass of men lead lives of quiet desperation.", fromBook: true, note: "")
+        let merged = Step.merge([mine], with: [theirs], sentNotes: [:], now: date(9))
         #expect(merged.count == 1)
         #expect(merged[0].text == "The mass of men lead lives of quiet desperation.")
         #expect(merged[0].textFrom == .book)
+        #expect(merged[0].changed == date(9))
     }
     @Test func wordsTheListenerCorrectedAreKept() {
         let mine = mark("My own correction.", from: .edited)
-        let theirs = RemoteMark(id: mine.id, text: "The book's.", fromBook: true, note: "", changed: date(0))
-        #expect(Step.merge([mine], with: [theirs]).isEmpty)
+        let theirs = RemoteMark(id: mine.id, text: "The book's.", fromBook: true, note: "")
+        #expect(Step.merge([mine], with: [theirs], sentNotes: [:], now: date(9)).isEmpty)
     }
     @Test func wordsAreNotTakenWhenTheSwitchIsOff() {
         let mine = mark("heard")
-        let theirs = RemoteMark(id: mine.id, text: "Book.", fromBook: true, note: "", changed: date(0))
-        #expect(Step.merge([mine], with: [theirs], words: false).isEmpty)
+        let theirs = RemoteMark(id: mine.id, text: "Book.", fromBook: true, note: "")
+        #expect(Step.merge([mine], with: [theirs], sentNotes: [:], words: false, now: date(9)).isEmpty)
     }
-    @Test func aNoteChangedLaterOnTheMacComesBack() {
-        let mine = mark("words", note: "old", changed: 10)
-        let theirs = RemoteMark(id: mine.id, text: "words", fromBook: false, note: "new", changed: date(20))
-        let merged = Step.merge([mine], with: [theirs])
+    @Test func aNoteChangedOnTheMacComesBack() {
+        let mine = mark("words", note: "old")
+        let theirs = RemoteMark(id: mine.id, text: "words", fromBook: false, note: "new")
+        let merged = Step.merge([mine], with: [theirs], sentNotes: [mine.id: "old"], now: date(9))
         #expect(merged.first?.note == "new")
-        #expect(merged.first?.changed == date(20))
+        #expect(merged.first?.changed == date(9))
         #expect(merged.first?.textFrom == .phone)
     }
-    @Test func aNoteChangedLaterOnThePhoneStays() {
-        let mine = mark("words", note: "newer", changed: 30)
-        let theirs = RemoteMark(id: mine.id, text: "words", fromBook: false, note: "older", changed: date(20))
-        #expect(Step.merge([mine], with: [theirs]).isEmpty)
+    @Test func aNoteChangedOnThePhoneStaysEvenIfTheMacChangedItToo() {
+        let mine = mark("words", note: "mine now")
+        let theirs = RemoteMark(id: mine.id, text: "words", fromBook: false, note: "theirs now")
+        #expect(Step.merge([mine], with: [theirs], sentNotes: [mine.id: "old"], now: date(9)).isEmpty)
+    }
+    @Test func aNoteNeverSentIsNotLostToAnEmptyOneOnTheMac() {
+        let mine = mark("words", note: "just written")
+        let theirs = RemoteMark(id: mine.id, text: "words", fromBook: false, note: "")
+        #expect(Step.merge([mine], with: [theirs], sentNotes: [:], now: date(9)).isEmpty)
     }
     @Test func aMarkTheMacDoesNotKnowIsLeftAlone() {
-        #expect(Step.merge([mark("words")], with: [RemoteMark(id: UUID(), text: "x", fromBook: true, note: "y", changed: date(99))]).isEmpty)
+        #expect(Step.merge([mark("words")], with: [RemoteMark(id: UUID(), text: "x", fromBook: true, note: "y")], sentNotes: [:], now: date(9)).isEmpty)
+    }
+    @Test func whatTheMacAnswersIsRead() throws {
+        let id = UUID()
+        let data = Data(#"{"marks":[{"id":"\#(id.uuidString)","text":"T","fromBook":true,"note":"N"},{"id":"not-an-id","text":"x","fromBook":false,"note":""}]}"#.utf8)
+        #expect(try Step.marks(inAnswer: data) == [RemoteMark(id: id, text: "T", fromBook: true, note: "N")])
+    }
+    @Test func marksAreSentInTheShapeOfTheFile() throws {
+        let one = mark("Simplify, simplify.", note: "For the talk.")
+        let said = try #require(try JSONSerialization.jsonObject(with: Step.body(marks: [one])) as? [String: Any])
+        let first = try #require((said["marks"] as? [[String: Any]])?.first)
+        #expect(first["id"] as? String == one.id.uuidString)
+        #expect(first["start"] as? Double == 10)
+        #expect(first["end"] as? Double == 40)
+        #expect(first["text"] as? String == "Simplify, simplify.")
+        #expect(first["note"] as? String == "For the talk.")
+        #expect(first["made"] as? String == "2027-01-15T08:00:00Z")
     }
     @Test func marksGoToAudiobookshelfAsBookmarks() {
         #expect(Step.bookmarkTitle(mark("Simplify, simplify.", note: "For the talk.")) == "For the talk.")
         #expect(Step.bookmarkTitle(mark("Simplify, simplify.")) == "Simplify, simplify.")
         #expect(Step.bookmarkTitle(mark(String(repeating: "word ", count: 80))).count <= 200)
         #expect(Step.bookmarkTitle(mark("")) == "Mark")
+    }
+}
+
+@Suite struct TwinTests {
+    private func book(_ title: String, _ author: String, _ duration: Double) -> Book {
+        Book(title: title, author: author, narrator: "", files: [BookFile(name: "a.m4b", duration: duration, fingerprint: UUID().uuidString)], chapters: [Chapter(title: title, start: 0)], hasCover: false)
+    }
+    private func listed(_ id: String, _ title: String, _ author: String, _ duration: Double) -> ShelfBook {
+        ShelfBook(id: id, title: title, author: author, narrator: "", series: nil, seriesNumber: nil, duration: duration, size: nil)
+    }
+    @Test func theSameRecordingOnTheServerIsFound() {
+        let all = [listed("1", "Middlemarch", "George Eliot", 100_000), listed("2", "Walden", "Henry David Thoreau", 36_050)]
+        #expect(Shelf.twin(of: book("walden ", "Thoreau, Henry David", 36_000), in: all)?.id == "2")
+        #expect(Shelf.twin(of: book("Walden", "Henry David Thoreau", 36_000), in: all)?.id == "2")
+    }
+    @Test func anotherRecordingOfTheSameBookIsNotATwin() {
+        #expect(Shelf.twin(of: book("Walden", "Henry David Thoreau", 30_000), in: [listed("2", "Walden", "Henry David Thoreau", 36_000)]) == nil)
+    }
+    @Test func anotherAuthorOrTitleIsNotATwin() {
+        #expect(Shelf.twin(of: book("Walden", "Someone Else", 36_000), in: [listed("2", "Walden", "Henry David Thoreau", 36_000)]) == nil)
+        #expect(Shelf.twin(of: book("Walden Two", "Henry David Thoreau", 36_000), in: [listed("2", "Walden", "Henry David Thoreau", 36_000)]) == nil)
+    }
+    @Test func aBookNotYetFetchedHasNoTwin() {
+        #expect(Shelf.twin(of: book("Walden", "Henry David Thoreau", 0), in: [listed("2", "Walden", "Henry David Thoreau", 36_000)]) == nil)
+    }
+    @Test func twoOnTheServerThatBothFitAreLeftAlone() {
+        let all = [listed("1", "Walden", "Henry David Thoreau", 36_000), listed("2", "Walden", "Henry David Thoreau", 36_010)]
+        #expect(Shelf.twin(of: book("Walden", "Henry David Thoreau", 36_000), in: all) == nil)
     }
 }

@@ -166,8 +166,14 @@ extension Model {
         let pairs = zip(paths, book.files).map { (path: $0, to: home.appending(path: $1.name)) }
         let folder = await library.folders().first { $0.id == link.folder }, online = await FolderAccess.online()
         do {
+            // A book that is in no linked folder may be one an addition knows how to fetch.
+            var elsewhere: (size: Int64, modified: Date?)?
+            if folder == nil {
+                for fetcher in extensions.fetchers where elsewhere == nil { elsewhere = try await fetcher(self, book, home) }
+            }
+            let copied: Result<(size: Int64, modified: Date?), Error>? = if let elsewhere { .success(elsewhere) } else { try await { () async throws -> Result<(size: Int64, modified: Date?), Error>? in
             guard let folder, pairs.count == book.files.count else { throw FetchError.noFolder }
-            let copied: Result<(size: Int64, modified: Date?), Error>? = await Task.detached {
+            return await Task.detached {
                 FolderAccess.with(folder) { root in
                     if !online, pairs.contains(where: { !FolderAccess.isHere(root.appending(path: $0.path)) }) { return .failure(FetchError.offline) }
                     return Result {
@@ -183,6 +189,7 @@ extension Model {
                     }
                 }
             }.value
+            }() }
             guard let copied else { throw FetchError.noFolder }
             let (size, modified) = try copied.get()
             let filled = try await Importer(library: library, reader: AVBookReader(precise: book.files.count > 1)).fill(book.id, size: size, modified: modified)
@@ -193,6 +200,7 @@ extension Model {
         } catch {
             let name = "\u{201C}\(book.title)\u{201D}", place = "\u{201C}\(folder?.name ?? "its folder")\u{201D}"
             let (why, title, message): (String, String, String) = switch error {
+            case let problem as FetchProblem: (problem.why, problem.title, problem.message)
             case FetchError.offline: ("offline", "This book is not on this iPhone", "\(name) is still in iCloud and there is no connection to fetch it. Your place and your marks are safe.")
             case FetchError.noFolder: ("no folder", "The folder could not be opened", "Gleeman can no longer reach \(place). Link the folder again in Settings.")
             case ImportError.protected: ("protected", "This file is protected", "\(name) has copy protection, so Gleeman cannot play it.")
