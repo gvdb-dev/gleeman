@@ -1,0 +1,53 @@
+import Foundation
+
+/// The speeds the car's one button steps through.
+public let carSpeeds: [Double] = [1, 1.2, 1.5, 2]
+
+/// The next speed up, or back to the first after the last.
+public func nextCarSpeed(after speed: Double) -> Double {
+    carSpeeds.first { $0 > speed + 0.001 } ?? carSpeeds[0]
+}
+
+/// Books started and not finished, most recently played first.
+public func inProgress(_ books: [Book]) -> [Book] {
+    books.filter { $0.lastPlayed != nil && !$0.finished }.sorted { $0.lastPlayed! > $1.lastPlayed! }
+}
+
+/// "Sounds · 2 min left in chapter". A book of one chapter says the time left alone.
+public func continueLine(_ book: Book, place: Double) -> String {
+    guard book.chapters.count > 1 else { return "\(lengthWords(book.duration - place)) left" }
+    let index = chapterIndex(at: place, in: book.chapters)
+    let end = index + 1 < book.chapters.count ? book.chapters[index + 1].start : book.duration
+    return "\(book.chapters[index].title) · \(lengthWords(end - place)) left in chapter"
+}
+
+/// One line of the car's chapter list.
+public struct ChapterRow: Equatable, Sendable {
+    public let title: String
+    public let start: Double
+    public let length: Double
+    public let marks: Int
+}
+
+public func chapterRows(_ book: Book, marksPressedAt pressed: [Double]) -> [ChapterRow] {
+    book.chapters.enumerated().map { index, chapter in
+        let end = index + 1 < book.chapters.count ? book.chapters[index + 1].start : book.duration
+        return ChapterRow(title: chapter.title, start: chapter.start, length: end - chapter.start, marks: pressed.filter { $0 >= chapter.start && $0 < end }.count)
+    }
+}
+
+/// The second line of a library row in the car.
+public func carLibraryLine(_ item: ShelfItem) -> String {
+    switch item {
+    case .book(let book): book.author
+    case .series(let series): "\(series.books.count) books · \(series.books[0].author)"
+    }
+}
+
+/// 43 min, or 2 h 41 min.
+public func lengthWords(_ seconds: Double) -> String {
+    let minutes = Int((max(0, seconds) / 60).rounded())
+    if minutes < 1 { return "\(Int(max(0, seconds))) s" }
+    if minutes < 60 { return "\(minutes) min" }
+    return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
+}

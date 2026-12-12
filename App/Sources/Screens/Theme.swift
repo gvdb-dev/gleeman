@@ -157,12 +157,7 @@ enum Words {
     }
 
     /// 43 min, or 2 h 41 min.
-    static func length(_ seconds: Double) -> String {
-        let minutes = Int((max(0, seconds) / 60).rounded())
-        if minutes < 1 { return "\(Int(max(0, seconds))) s" }
-        if minutes < 60 { return "\(minutes) min" }
-        return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
-    }
+    static func length(_ seconds: Double) -> String { lengthWords(seconds) }
 
     /// 1.2×, 1.25×, 1×.
     static func speed(_ speed: Double) -> String {

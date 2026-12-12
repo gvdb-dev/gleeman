@@ -166,7 +166,7 @@ struct LibraryScreen: View {
 
     /// Books begun and not finished, the last played first.
     private var begun: [Book] {
-        model.books.filter { $0.lastPlayed != nil && !$0.finished }.sorted { $0.lastPlayed! > $1.lastPlayed! }
+        inProgress(model.books)
     }
 
     @ViewBuilder private var shelf: some View {

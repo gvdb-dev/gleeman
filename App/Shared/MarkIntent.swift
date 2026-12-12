@@ -2,7 +2,7 @@ import AppIntents
 import Foundation
 
 enum MarkSource: String, Sendable {
-    case button, liveActivity, headphones
+    case button, liveActivity, headphones, car
     /// The Action Button or Siri: iOS does not say which.
     case shortcut
 }

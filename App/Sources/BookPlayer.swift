@@ -298,6 +298,7 @@ enum SleepLength: Equatable {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: book.title,
             MPMediaItemPropertyArtist: chapterTitle,
+            MPMediaItemPropertyAlbumTitle: book.author,
             MPMediaItemPropertyPlaybackDuration: chapterEnd - chapterStart,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: place - chapterStart,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? speed : 0.0,
