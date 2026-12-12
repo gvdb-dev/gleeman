@@ -336,6 +336,20 @@ struct BookMenu: View {
         }
         Button("Mark as finished") { Task { await model.setFinished(book, true) } }
         Button("Mark as not started") { Task { await model.setFinished(book, false) } }
+        // For when Gleeman's guess about which files are one book was wrong.
+        if book.files.count > 1 {
+            Divider()
+            Button { Task { await model.split(book) } } label: {
+                Text("Split into \(book.files.count) books")
+                Text("One for each file.")
+            }
+        } else if case let mates = Parts.mates(of: book, in: model.books), !mates.isEmpty {
+            Divider()
+            Button { Task { await model.join(book) } } label: {
+                Text("Join into one book")
+                Text("With the \(mates.count == 1 ? "other file" : "\(mates.count) other files") \(book.link == nil ? "that \(mates.count == 1 ? "goes" : "go") with it" : "in its folder").")
+            }
+        }
         Divider()
         Button(book.link == nil ? "Remove from this iPhone" : "Remove from the library", role: .destructive) { removing = book }
     }

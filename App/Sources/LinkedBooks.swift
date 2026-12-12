@@ -122,16 +122,19 @@ extension Model {
             let read = await Task.detached { FolderAccess.with(folder) { FolderAccess.list($0) } ?? nil }.value
             guard let found = read else { await log.write("folder not read"); continue }
             let books = await library.books(), hidden = await library.hidden()
-            for file in Linking.new(found, in: folder, books: books, hidden: hidden) {
-                let id = await library.id(forFingerprint: Linking.fingerprint(folder: folder.name, path: file.path))
-                if (try? await library.add(Linking.book(for: file, in: folder, id: id))) != nil { added += 1 }
+            // Numbered parts in one folder are one book.
+            for group in Linking.groups(Linking.new(found, in: folder, books: books, hidden: hidden)) {
+                guard let first = group.first else { continue }
+                let id = await library.id(forFingerprint: Linking.fingerprint(folder: folder.name, path: first.path))
+                if (try? await library.add(Linking.book(for: group, in: folder, id: id))) != nil { added += 1 }
             }
-            let listed = await library.books()
-            for file in found where file.size >= 0 {
-                guard let book = listed.first(where: { $0.link?.folder == folder.id && $0.link?.path == file.path }) else { continue }
-                sizes[book.id] = file.size
-                // The open book is left alone while it is open: its file is in use.
-                if Linking.changed(book, found: file), library.hasAudio(book), book.id != player.book?.id { stale.append(book) }
+            for book in await library.books() where book.link?.folder == folder.id {
+                let mine = Linking.paths(book).compactMap { path in found.first { $0.path == path } }
+                // A file listed under a stand-in name says nothing about its size.
+                guard mine.count == book.files.count, mine.allSatisfy({ $0.size >= 0 }) else { continue }
+                sizes[book.id] = mine.reduce(0) { $0 + $1.size }
+                // The open book is left alone while it is open: its files are in use.
+                if Linking.changed(book, found: found), library.hasAudio(book), book.id != player.book?.id { stale.append(book) }
             }
         }
         if added > 0 { await log.write("linked books listed", ["new": String(added)]) }
@@ -148,7 +151,7 @@ extension Model {
 
     /// Copies a linked book into Gleeman and reads what its file says. Nil if that failed; says why unless quiet.
     @discardableResult func fetch(_ book: Book, quiet: Bool = false) async -> Book? {
-        guard let link = book.link, let file = book.files.first else { return book }
+        guard let link = book.link, !book.files.isEmpty else { return book }
         if fetching.contains(book.id) {
             while fetching.contains(book.id) { try? await Task.sleep(for: .milliseconds(250)) }
             return await library.book(book.id).flatMap { library.hasAudio($0) ? $0 : nil }
@@ -159,23 +162,30 @@ extension Model {
             fetching.remove(book.id)
             UIApplication.shared.endBackgroundTask(task)
         }
-        let began = Date.now, home = library.folder(for: book.id), destination = home.appending(path: file.name)
+        let began = Date.now, home = library.folder(for: book.id), paths = Linking.paths(book)
+        let pairs = zip(paths, book.files).map { (path: $0, to: home.appending(path: $1.name)) }
         let folder = await library.folders().first { $0.id == link.folder }, online = await FolderAccess.online()
         do {
-            guard let folder else { throw FetchError.noFolder }
+            guard let folder, pairs.count == book.files.count else { throw FetchError.noFolder }
             let copied: Result<(size: Int64, modified: Date?), Error>? = await Task.detached {
                 FolderAccess.with(folder) { root in
-                    let source = root.appending(path: link.path)
-                    if !FolderAccess.isHere(source), !online { return .failure(FetchError.offline) }
+                    if !online, pairs.contains(where: { !FolderAccess.isHere(root.appending(path: $0.path)) }) { return .failure(FetchError.offline) }
                     return Result {
                         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-                        return try FolderAccess.copy(source, to: destination)
+                        // A book of several files is copied whole.
+                        var size: Int64 = 0, modified: Date?
+                        for pair in pairs {
+                            let one = try FolderAccess.copy(root.appending(path: pair.path), to: pair.to)
+                            size += one.size
+                            if let date = one.modified { modified = max(modified ?? date, date) }
+                        }
+                        return (size, modified)
                     }
                 }
             }.value
             guard let copied else { throw FetchError.noFolder }
             let (size, modified) = try copied.get()
-            let filled = try await Importer(library: library, reader: AVBookReader()).fill(book.id, size: size, modified: modified)
+            let filled = try await Importer(library: library, reader: AVBookReader(precise: book.files.count > 1)).fill(book.id, size: size, modified: modified)
             forgetCover(book.id)
             await log.write("book fetched", ["megabytes": String(size >> 20), "seconds": String(Int(Date.now.timeIntervalSince(began)))])
             await refresh()
@@ -192,6 +202,8 @@ extension Model {
             default: ("\(error)", "This book could not be fetched", "\(name): \(error.localizedDescription)")
             }
             await log.write("fetch failed", ["why": why])
+            // Part of a book is no use: what was copied of it is freed.
+            if !library.hasAudio(book) { library.free(book) }
             if !quiet { importProblem = (title, message) }
             await refresh()
             return nil
@@ -225,7 +237,7 @@ extension Model {
 
     /// "412 MB. Plays without a connection."
     func keepNote(_ book: Book) -> String {
-        let size = sizes[book.id] ?? book.link?.size
-        return [size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }, "Plays without a connection."].compactMap { $0 }.joined(separator: ". ")
+        let size = sizes[book.id] ?? book.link?.size, files = book.files.count > 1 ? "\(book.files.count) files, " : ""
+        return [size.map { files + ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }, "Plays without a connection."].compactMap { $0 }.joined(separator: ". ")
     }
 }

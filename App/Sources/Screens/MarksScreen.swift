@@ -234,7 +234,14 @@ private struct MarkRow: View {
                 if playing { ProgressView(value: replay.fraction).tint(.primary) }
             }
             .contentShape(.rect)
-            .onTapGesture { if let file = model.player.fileURL { replay.toggle(mark, file: file, book: model.player) } }
+            .onTapGesture {
+                // In a book of several files the mark is played from the file it was pressed in.
+                guard let file = model.player.file(at: max(0, mark.pressed - 0.001)) else { return }
+                var inFile = mark
+                inFile.start = max(0, mark.start - file.start)
+                inFile.end = max(0, mark.end - file.start)
+                replay.toggle(inFile, file: file.url, book: model.player)
+            }
             .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
             .accessibilityHint(playing ? "Stops this mark" : "Plays this mark")
             HStack(alignment: .top, spacing: 0) {

@@ -5,7 +5,7 @@ import Testing
 private let shelf = LinkedFolder(name: "Audiobooks", bookmark: Data([1]))
 
 private func linked(_ path: String = "A Book.m4b", keep: Bool? = nil, finished: Bool = false) -> Book {
-    var book = Linking.book(for: FoundFile(path: path, size: 100, modified: nil), in: shelf, id: UUID())
+    var book = Linking.book(for: [FoundFile(path: path, size: 100, modified: nil)], in: shelf, id: UUID())
     book.keep = keep
     book.finished = finished
     return book
@@ -67,10 +67,10 @@ struct LinkingTests {
     }
 
     @Test func aLinkedBookStartsWithItsFileNameAndNoLength() {
-        let id = UUID(), book = Linking.book(for: FoundFile(path: "Dumas/The Count.m4b", size: 100, modified: nil), in: shelf, id: id)
+        let id = UUID(), book = Linking.book(for: [FoundFile(path: "Dumas/The Count.m4b", size: 100, modified: nil)], in: shelf, id: id)
         #expect(book.id == id && book.title == "The Count" && book.author == "")
         #expect(book.chapters == [Chapter(title: "The Count", start: 0)])
-        #expect(book.files == [BookFile(name: "The Count.m4b", duration: 0, fingerprint: "link:Audiobooks/Dumas/The Count.m4b")])
+        #expect(book.files == [BookFile(name: "The Count.m4b", duration: 0, fingerprint: "link:Audiobooks/Dumas/The Count.m4b", path: "Dumas/The Count.m4b")])
         #expect(book.link == BookLink(folder: shelf.id, path: "Dumas/The Count.m4b"))
         #expect(book.isWaiting && !book.hasCover && book.keep == nil)
     }
@@ -90,14 +90,14 @@ struct LinkingTests {
     @Test func aChangedFileIsSeenByItsSizeOrDate() {
         let then = Date(timeIntervalSince1970: 1000)
         var book = linked()
-        #expect(!Linking.changed(book, found: FoundFile(path: "A Book.m4b", size: 999, modified: .now)), "never copied, so nothing to refresh")
+        #expect(!Linking.changed(book, found: [FoundFile(path: "A Book.m4b", size: 999, modified: .now)]), "never copied, so nothing to refresh")
         book.link?.size = 100
         book.link?.modified = then
-        #expect(!Linking.changed(book, found: FoundFile(path: "A Book.m4b", size: 100, modified: then)))
-        #expect(Linking.changed(book, found: FoundFile(path: "A Book.m4b", size: 101, modified: then)))
-        #expect(Linking.changed(book, found: FoundFile(path: "A Book.m4b", size: 100, modified: then.addingTimeInterval(60))))
-        #expect(!Linking.changed(book, found: FoundFile(path: "A Book.m4b", size: 100, modified: then.addingTimeInterval(-60))), "an older date is not a newer file")
-        #expect(!Linking.changed(book, found: FoundFile(path: "A Book.m4b", size: 100, modified: then.addingTimeInterval(0.4))), "dates can be rounded")
+        #expect(!Linking.changed(book, found: [FoundFile(path: "A Book.m4b", size: 100, modified: then)]))
+        #expect(Linking.changed(book, found: [FoundFile(path: "A Book.m4b", size: 101, modified: then)]))
+        #expect(Linking.changed(book, found: [FoundFile(path: "A Book.m4b", size: 100, modified: then.addingTimeInterval(60))]))
+        #expect(!Linking.changed(book, found: [FoundFile(path: "A Book.m4b", size: 100, modified: then.addingTimeInterval(-60))]), "an older date is not a newer file")
+        #expect(!Linking.changed(book, found: [FoundFile(path: "A Book.m4b", size: 100, modified: then.addingTimeInterval(0.4))]), "dates can be rounded")
     }
 }
 

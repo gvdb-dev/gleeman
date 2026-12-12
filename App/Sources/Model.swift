@@ -255,16 +255,16 @@ import UIKit
         openMarks = (try? await marks.marks(for: book.id)) ?? []
     }
 
-    /// Adds files to the library, each as its own book. Says plainly why one was refused.
+    /// Adds files to the library. Files that are parts of one book become one book. Says plainly why one was refused.
     func add(_ urls: [URL], move: Bool) async {
-        let importer = Importer(library: library, reader: AVBookReader())
-        for url in urls {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let name = url.lastPathComponent
+        let open = urls.filter { $0.startAccessingSecurityScopedResource() }
+        defer { for url in open { url.stopAccessingSecurityScopedResource() } }
+        for group in await books(in: urls) {
+            let name = group.count == 1 ? group[0].lastPathComponent : "\(group[0].lastPathComponent) and \(group.count - 1) more"
             do {
-                let book = try await importer.add(url, move: move)
-                await log.write("book added", ["chapters": String(book.chapters.count), "hours": String(format: "%.1f", book.duration / 3600)])
+                let book = group.count == 1 ? try await Importer(library: library, reader: AVBookReader()).add(group[0], move: move)
+                    : try await Importer(library: library, reader: AVBookReader(precise: true)).add(together: group, move: move)
+                await log.write("book added", ["chapters": String(book.chapters.count), "files": String(book.files.count), "hours": String(format: "%.1f", book.duration / 3600)])
             } catch ImportError.protected {
                 importProblem = ("This file is protected", "\u{201C}\(name)\u{201D} has copy protection, so Gleeman cannot play it. Gleeman plays files without it, such as M4B and MP3.")
                 await log.write("book refused", ["why": "protected"])
@@ -273,13 +273,29 @@ import UIKit
                 await log.write("book refused", ["why": "not audio"])
             } catch ImportError.alreadyHere {
                 await log.write("book refused", ["why": "already here"])
-                if move { try? FileManager.default.removeItem(at: url) }
+                if move { for url in group { try? FileManager.default.removeItem(at: url) } }
             } catch {
                 importProblem = ("This file could not be added", "\u{201C}\(name)\u{201D}: \(error.localizedDescription)")
                 await log.write("book refused", ["why": "\(error)"])
             }
         }
         await refresh()
+    }
+
+    /// Sorts files into books: files in one folder that are numbered parts of the same thing are one book, in order.
+    private func books(in urls: [URL]) async -> [[URL]] {
+        var all: [[URL]] = []
+        for same in Dictionary(grouping: urls, by: { $0.deletingLastPathComponent().path }).values {
+            guard same.count > 1 else { all.append(same); continue }
+            var parts: [Part] = []
+            for url in same {
+                let found = try? await AVBookReader().read(url)
+                // A file with only a title of its own does not name a book.
+                parts.append(Part(name: url.lastPathComponent, album: found?.title == found?.part ? nil : found?.title, track: found?.track))
+            }
+            for group in Parts.groups(parts) { all.append(group.compactMap { part in same.first { $0.lastPathComponent == part.name } }) }
+        }
+        return all.sorted { $0[0].lastPathComponent.compare($1[0].lastPathComponent, options: .numeric) == .orderedAscending }
     }
 
     /// Files dropped into the app's folder in Files are moved into the library.

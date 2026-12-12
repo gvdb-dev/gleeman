@@ -50,25 +50,76 @@ public struct Importer: Sendable {
         return book
     }
 
-    /// Reads a linked book's copy, newly fetched, and fills in what the file says. A file Gleeman cannot play is freed again.
-    public func fill(_ id: UUID, size: Int64, modified: Date?) async throws -> Book {
-        guard let book = await library.book(id), let file = book.files.first else { throw ImportError.notAudio }
-        let folder = library.folder(for: id)
-        do {
-            let found = try await reader.read(folder.appending(path: file.name))
+    /// Adds files, already in order, as one book: each file a chapter. All of them, or none.
+    public func add(together urls: [URL], move: Bool) async throws -> Book {
+        let prints = try urls.map(fingerprint(of:))
+        if let twin = await library.books().first(where: { $0.files.contains { prints.contains($0.fingerprint) } }) { throw ImportError.alreadyHere(twin.id) }
+        var founds: [Found] = []
+        for url in urls {
+            let found = try await reader.read(url)
             if found.isProtected { throw ImportError.protected }
             guard found.duration > 0 else { throw ImportError.notAudio }
-            if let cover = found.cover { try cover.write(to: folder.appending(path: "cover.jpg"), options: .atomic) }
-            let title = found.title ?? book.title
+            founds.append(found)
+        }
+        let id = await library.id(forFingerprint: prints[0]), folder = library.folder(for: id), files = FileManager.default
+        let names = urls.map(\.lastPathComponent), source = urls[0].deletingLastPathComponent()
+        let title = founds.compactMap(\.title).first ?? Parts.title(names: names, directory: source.lastPathComponent)
+        // The files' own picture, else one beside them.
+        let cover = founds.compactMap(\.cover).first ?? ["cover.jpg", "folder.jpg", "cover.png", "folder.png"].lazy.compactMap { try? Data(contentsOf: source.appending(path: $0)) }.first
+        let book = Book(id: id, title: title, author: founds.compactMap(\.author).first ?? "", narrator: founds.compactMap(\.narrator).first ?? "",
+                        series: founds.compactMap(\.series).first, seriesNumber: founds.compactMap(\.seriesNumber).first,
+                        files: zip(names, zip(founds, prints)).map { BookFile(name: $0, duration: $1.0.duration, fingerprint: $1.1) },
+                        chapters: Self.chapters(names: names, founds: founds, title: title), hasCover: cover != nil)
+        do {
+            try? files.removeItem(at: folder)
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            for url in urls { try files.copyItem(at: url, to: folder.appending(path: url.lastPathComponent)) }
+            try cover?.write(to: folder.appending(path: "cover.jpg"), options: .atomic)
+            try await library.add(book)
+        } catch LibraryError.alreadyHere(let twin) {
+            try? files.removeItem(at: folder)
+            throw ImportError.alreadyHere(twin)
+        } catch {
+            try? files.removeItem(at: folder)
+            throw error
+        }
+        if move { for url in urls { try? files.removeItem(at: url) } }
+        return book
+    }
+
+    private static func chapters(names: [String], founds: [Found], title: String) -> [Chapter] {
+        Parts.chapters(zip(names, founds).enumerated().map { index, pair in
+            (Parts.chapterTitle(fileName: pair.0, title: pair.1.part, album: title, number: index + 1), pair.1.duration, pair.1.chapters)
+        })
+    }
+
+    /// Reads a linked book's copy, newly fetched, and fills in what its files say. A book Gleeman cannot play is freed again.
+    public func fill(_ id: UUID, size: Int64, modified: Date?) async throws -> Book {
+        guard let book = await library.book(id), !book.files.isEmpty else { throw ImportError.notAudio }
+        let folder = library.folder(for: id)
+        do {
+            var founds: [Found] = []
+            for file in book.files {
+                let found = try await reader.read(folder.appending(path: file.name))
+                if found.isProtected { throw ImportError.protected }
+                guard found.duration > 0 else { throw ImportError.notAudio }
+                founds.append(found)
+            }
+            let cover = founds.compactMap(\.cover).first, first = founds[0]
+            if let cover { try cover.write(to: folder.appending(path: "cover.jpg"), options: .atomic) }
+            let title = founds.compactMap(\.title).first ?? book.title, lengths = founds.map(\.duration)
+            let chapters = founds.count == 1 ? tidy(first.chapters, duration: first.duration, bookTitle: title) : Self.chapters(names: book.files.map(\.name), founds: founds, title: title)
+            let author = founds.compactMap(\.author).first, narrator = founds.compactMap(\.narrator).first
+            let series = founds.compactMap(\.series).first, number = founds.compactMap(\.seriesNumber).first
             try await library.update(id) {
                 $0.title = title
-                $0.author = found.author ?? $0.author
-                $0.narrator = found.narrator ?? $0.narrator
-                $0.series = found.series ?? $0.series
-                $0.seriesNumber = found.seriesNumber ?? $0.seriesNumber
-                $0.files[0].duration = found.duration
-                $0.chapters = tidy(found.chapters, duration: found.duration, bookTitle: title)
-                $0.hasCover = found.cover != nil || $0.hasCover
+                $0.author = author ?? $0.author
+                $0.narrator = narrator ?? $0.narrator
+                $0.series = series ?? $0.series
+                $0.seriesNumber = number ?? $0.seriesNumber
+                for index in $0.files.indices where index < lengths.count { $0.files[index].duration = lengths[index] }
+                $0.chapters = chapters
+                $0.hasCover = cover != nil || $0.hasCover
                 $0.link?.size = size
                 $0.link?.modified = modified
             }

@@ -17,11 +17,14 @@ public struct BookFile: Codable, Equatable, Sendable {
     public var duration: Double
     /// Tells the same file apart from any other, wherever it is added from.
     public var fingerprint: String
+    /// For a file of a linked book: its path inside the linked folder.
+    public var path: String?
 
-    public init(name: String, duration: Double, fingerprint: String) {
+    public init(name: String, duration: Double, fingerprint: String, path: String? = nil) {
         self.name = name
         self.duration = duration
         self.fingerprint = fingerprint
+        self.path = path
     }
 }
 

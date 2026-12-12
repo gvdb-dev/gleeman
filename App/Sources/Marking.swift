@@ -58,21 +58,24 @@ struct Shortcuts: AppShortcutsProvider {
 
     private func findWords(for mark: Mark, in book: Book) {
         // A linked book whose copy has been freed waits until it is on this phone again.
-        guard let name = book.files.first?.name, model.library.hasAudio(book) else { return }
-        let url = model.library.folder(for: book.id).appending(path: name)
+        guard !book.files.isEmpty, model.library.hasAudio(book) else { return }
+        // In a book of several files the words are looked for in the file the mark was pressed in.
+        let index = book.locate(max(0, mark.pressed - 0.001)).file, offset = book.offset(ofFile: index)
+        let url = model.library.folder(for: book.id).appending(path: book.files[index].name)
+        let pressed = mark.pressed - offset, end = min(mark.end - offset, book.files[index].duration)
         finding[mark.id]?.cancel()
         finding[mark.id] = Task { [model, transcriber] in
             let began = Date.now
             do {
                 _ = try await transcriber.prepare()
                 let length = max(30, mark.end - mark.start)
-                let words = try await transcriber.words(in: url, from: max(0, mark.pressed - length - 15), to: mark.end)
+                let words = try await transcriber.words(in: url, from: max(0, pressed - length - 15), to: end)
                 guard !Task.isCancelled, !words.isEmpty else { return }
-                let start = markStart(pressed: mark.pressed, words: words, length: length)
-                let line = text(of: words, from: start, to: mark.end)
+                let start = markStart(pressed: pressed, words: words, length: length)
+                let line = text(of: words, from: start, to: end)
                 try await model.marks.update(mark.id, in: book.id) { kept in
                     guard kept.textFrom != .edited else { return }
-                    kept.start = start
+                    kept.start = start + offset
                     kept.text = line
                     kept.textFrom = .phone
                 }

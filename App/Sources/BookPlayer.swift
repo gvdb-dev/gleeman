@@ -58,7 +58,30 @@ enum SleepLength: Equatable {
         return chapter + 1 < book.chapters.count ? book.chapters[chapter + 1].start : book.duration
     }
     var chapterTitle: String { book?.chapters[chapter].title ?? "" }
-    var fileURL: URL? { book.flatMap { book in book.files.first.map { library.folder(for: book.id).appending(path: $0.name) } } }
+    /// The file a place in the open book is in, and where that file starts in the book.
+    func file(at seconds: Double) -> (url: URL, start: Double)? {
+        guard let book, !book.files.isEmpty else { return nil }
+        let index = book.locate(seconds).file
+        return (library.folder(for: book.id).appending(path: book.files[index].name), book.offset(ofFile: index))
+    }
+
+    /// One thing to play for the whole book. Several files are laid end to end, so there is one timeline and no gap between them.
+    private func item(for book: Book) async -> AVPlayerItem? {
+        let folder = library.folder(for: book.id)
+        guard let first = book.files.first else { return nil }
+        if book.files.count == 1 { return AVPlayerItem(url: folder.appending(path: first.name)) }
+        let whole = AVMutableComposition()
+        guard let track = whole.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
+        var at = CMTime.zero, missing = 0
+        for file in book.files {
+            let asset = AVURLAsset(url: folder.appending(path: file.name), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            guard let source = try? await asset.loadTracks(withMediaType: .audio).first, let range = try? await source.load(.timeRange),
+                  (try? track.insertTimeRange(range, of: source, at: at)) != nil else { missing += 1; continue }
+            at = at + range.duration
+        }
+        await log.write("files joined", ["files": String(book.files.count), "missing": String(missing), "seconds": String(Int(at.seconds)), "expected": String(Int(book.duration))])
+        return AVPlayerItem(asset: whole)
+    }
 
     init(library: Library, places: PlaceStore, log: EventLog) {
         self.library = library
@@ -90,8 +113,7 @@ enum SleepLength: Equatable {
         speed = book.speed ?? Settings.defaultSpeed
         sleep(nil)
         artwork = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path).map(Self.artwork)
-        guard let url = fileURL else { return }
-        let item = AVPlayerItem(url: url)
+        guard let item = await item(for: book) else { return }
         item.audioTimePitchAlgorithm = .timeDomain
         sound = Settings.sounds.sound(for: book)
         soundScope = Settings.sounds.scope(for: book)

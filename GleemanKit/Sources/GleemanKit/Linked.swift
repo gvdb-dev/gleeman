@@ -64,25 +64,45 @@ public enum Linking {
 
     /// The files that no book of this folder has yet, leaving out books the listener removed.
     public static func new(_ found: [FoundFile], in folder: LinkedFolder, books: [Book], hidden: Set<String>) -> [FoundFile] {
-        let known = Set(books.compactMap { $0.link?.folder == folder.id ? $0.link?.path : nil })
+        let known = Set(books.filter { $0.link?.folder == folder.id }.flatMap(paths))
         return found.filter { !known.contains($0.path) && !hidden.contains(fingerprint(folder: folder.name, path: $0.path)) }
     }
 
-    /// A book for a file that has not been read yet: named after the file, with no length.
-    public static func book(for file: FoundFile, in folder: LinkedFolder, id: UUID) -> Book {
-        let name = (file.path as NSString).lastPathComponent, title = (name as NSString).deletingPathExtension
+    /// Sorts files into books: numbered parts in the same folder are one book.
+    public static func groups(_ found: [FoundFile]) -> [[FoundFile]] {
+        var books: [[FoundFile]] = []
+        for (directory, files) in Dictionary(grouping: found, by: { ($0.path as NSString).deletingLastPathComponent }) {
+            for group in Parts.groups(files.map { Part(name: ($0.path as NSString).lastPathComponent) }) {
+                books.append(group.compactMap { part in files.first { $0.path == (directory as NSString).appendingPathComponent(part.name) } })
+            }
+        }
+        return books.filter { !$0.isEmpty }.sorted { $0[0].path < $1[0].path }
+    }
+
+    /// A book for files that have not been read yet: named after the file or its folder, with no length.
+    public static func book(for files: [FoundFile], in folder: LinkedFolder, id: UUID) -> Book {
+        let names = files.map { ($0.path as NSString).lastPathComponent }, directory = ((files.first?.path ?? "") as NSString).deletingLastPathComponent
+        let title = files.count == 1 ? (names[0] as NSString).deletingPathExtension : Parts.title(names: names, directory: (directory as NSString).lastPathComponent)
         var book = Book(id: id, title: title, author: "", narrator: "",
-                        files: [BookFile(name: name, duration: 0, fingerprint: fingerprint(folder: folder.name, path: file.path))],
+                        files: zip(files, names).map { BookFile(name: $1, duration: 0, fingerprint: fingerprint(folder: folder.name, path: $0.path), path: $0.path) },
                         chapters: [Chapter(title: title, start: 0)], hasCover: false)
-        book.link = BookLink(folder: folder.id, path: file.path)
+        book.link = BookLink(folder: folder.id, path: files.first?.path ?? "")
         return book
     }
 
-    /// Whether the file is no longer the one Gleeman copied: another size, or a later date.
-    public static func changed(_ book: Book, found: FoundFile) -> Bool {
+    /// The paths of a linked book's files inside its folder.
+    public static func paths(_ book: Book) -> [String] {
+        guard let link = book.link else { return [] }
+        return book.files.count == 1 ? [book.files[0].path ?? link.path] : book.files.compactMap(\.path)
+    }
+
+    /// Whether the book's files are no longer the ones Gleeman copied: another size, or a later date. `found` is what its folder lists now.
+    public static func changed(_ book: Book, found: [FoundFile]) -> Bool {
         guard let link = book.link, let size = link.size else { return false }
-        if size != found.size { return true }
-        guard let then = link.modified, let now = found.modified else { return false }
+        let mine = paths(book).compactMap { path in found.first { $0.path == path } }
+        guard mine.count == book.files.count, !mine.isEmpty else { return false }
+        if size != mine.reduce(0, { $0 + $1.size }) { return true }
+        guard let then = link.modified, let now = mine.compactMap(\.modified).max() else { return false }
         return now.timeIntervalSince(then) > 1
     }
 }

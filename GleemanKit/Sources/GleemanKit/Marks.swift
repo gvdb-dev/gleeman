@@ -102,6 +102,22 @@ public actor MarkStore {
         }
     }
 
+    /// Moves a book's marks, binned ones too, to wherever `place` puts each: for a book that is joined to others or split.
+    public func transfer(from book: UUID, _ place: @Sendable (Mark) -> Mark) throws {
+        let kept = try load(book)
+        var stay = Kept(marks: [], deleted: kept.deleted), gone: [UUID: [Mark]] = [:]
+        for mark in kept.marks {
+            let moved = place(mark)
+            if moved.book == book { stay.marks.append(moved) } else { gone[moved.book, default: []].append(moved) }
+        }
+        for (other, marks) in gone {
+            var there = try load(other)
+            there.marks += marks
+            try save(there, other)
+        }
+        try save(stay, book)
+    }
+
     /// Marks made since `since` that have no words, in every book. A file that cannot be read is passed over.
     public func wordless(since: Date) -> [Mark] {
         var found: [Mark] = []

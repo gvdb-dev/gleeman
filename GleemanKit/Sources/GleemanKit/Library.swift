@@ -106,15 +106,24 @@ public actor Library {
         for book in gone { try? FileManager.default.removeItem(at: folder(for: book.id)) }
     }
 
-    /// Whether the book's audio is on this phone, inside Gleeman.
+    /// Whether the book's audio is on this phone, inside Gleeman: every file of it.
     public nonisolated func hasAudio(_ book: Book) -> Bool {
-        book.files.first.map { FileManager.default.fileExists(atPath: folder(for: book.id).appending(path: $0.name).path) } ?? false
+        !book.files.isEmpty && book.files.allSatisfy { FileManager.default.fileExists(atPath: folder(for: book.id).appending(path: $0.name).path) }
     }
 
     /// Deletes Gleeman's copy of a linked book's audio. The cover and everything known about the book stay.
     public nonisolated func free(_ book: Book) {
         guard book.link != nil else { return }
         for file in book.files { try? FileManager.default.removeItem(at: folder(for: book.id).appending(path: file.name)) }
+    }
+
+    /// Puts these books in the place of those, in one step: for joining and splitting. No file is touched, and nothing is hidden.
+    public func replace(_ old: [UUID], with new: [Book]) throws {
+        var next = kept
+        for book in kept.books where old.contains(book.id) { for file in book.files { next.removed[file.fingerprint] = book.id } }
+        next.books.removeAll { old.contains($0.id) || new.map(\.id).contains($0.id) }
+        next.books += new
+        try save(next)
     }
 
     /// Where a book's audio and cover are kept.
