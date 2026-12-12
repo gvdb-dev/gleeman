@@ -23,6 +23,7 @@ struct SettingsScreen: View {
     @State private var query = ""
     @State private var advanced = false
     @State private var bytes: Int64?
+    @State private var all: (file: URL?, marks: Int, books: Int) = (nil, 0, 0)
 
     private let lengths = [10.0, 15, 20, 30, 45, 60]
 
@@ -63,6 +64,10 @@ struct SettingsScreen: View {
                     ("Sound when a mark is made", AnyView(toggle($markSound)), nil),
                     ("Next track on headphones makes a mark", AnyView(toggle($nextTrackMarks)), "Instead of going to the next chapter."),
                 ])
+                group("Marks go to", [("VoxCarrel", AnyView(share("chevron.right")), "By AirDrop or a file. Marks join each book\u{2019}s other highlights on your Mac.")]
+                      + model.extensions.marksGoTo.flatMap { $0(model) }.map { ($0.name, $0.control, $0.note) })
+                group("Or by hand", model.extensions.marksByHand.flatMap { $0(model) }.map { ($0.name, $0.control, $0.note) }
+                      + [("Save all marks as a file", AnyView(share("square.and.arrow.up")), all.marks == 0 ? "No kept marks yet." : "\(all.marks) \(all.marks == 1 ? "mark" : "marks") in \(all.books) \(all.books == 1 ? "book" : "books"). For VoxCarrel, or to keep a copy.")])
                 ForEach(Array(model.extensions.settings.enumerated()), id: \.offset) { _, section in
                     group(section.name, section.rows(model).map { ($0.name, $0.control, $0.note) })
                 }
@@ -116,7 +121,10 @@ struct SettingsScreen: View {
         }
         .background(Theme.ground)
         .scrollDismissesKeyboard(.immediately)
-        .task { bytes = await model.storage() }
+        .alert(model.sendNotice?.title ?? "", isPresented: .init(get: { model.sendNotice != nil }, set: { if !$0 { model.sendNotice = nil } })) {
+            Button("OK") { model.sendNotice = nil }
+        } message: { Text(model.sendNotice?.message ?? "") }
+        .task { bytes = await model.storage(); all = await model.readyAll() }
         .fileImporter(isPresented: $linking, allowedContentTypes: [.folder]) { result in
             if case .success(let folder) = result { Task { await model.link(folder); bytes = await model.storage() } }
         }
@@ -185,6 +193,14 @@ struct SettingsScreen: View {
         Task {
             await model.tidyCopies()
             bytes = await model.storage()
+        }
+    }
+
+    /// Shares every book's kept marks as one file. Nothing to press until there is a mark to send.
+    @ViewBuilder private func share(_ symbol: String) -> some View {
+        if let file = all.file {
+            ShareLink(item: file) { Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect) }
+                .foregroundStyle(.secondary).accessibilityLabel("Share the marks")
         }
     }
 

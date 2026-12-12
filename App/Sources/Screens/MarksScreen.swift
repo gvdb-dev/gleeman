@@ -63,6 +63,9 @@ struct MarksScreen: View {
     @State private var binned: [Mark] = []
     @State private var undo: Mark?
     @State private var showBinned = false
+    @State private var ready = ReadyToSend()
+    @State private var notes: [Int: String] = [:]
+    @State private var copied = false
 
     var body: some View {
         if let book = model.player.book {
@@ -80,6 +83,7 @@ struct MarksScreen: View {
                         .font(.system(size: 14)).foregroundStyle(.secondary)
                     }
                     Spacer()
+                    if ready.count > 0 { send(book) }
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.down").font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44).background(Theme.field, in: .circle).foregroundStyle(Color.primary)
                     }
@@ -127,6 +131,9 @@ struct MarksScreen: View {
             .animation(.snappy, value: undo?.id)
             .presentationDragIndicator(.visible)
             .task { await load(book) }
+            .alert(model.sendNotice?.title ?? "", isPresented: .init(get: { model.sendNotice != nil }, set: { if !$0 { model.sendNotice = nil } })) {
+                Button("OK") { model.sendNotice = nil }
+            } message: { Text(model.sendNotice?.message ?? "") }
             .onDisappear { replay.stop() }
         }
     }
@@ -180,11 +187,47 @@ struct MarksScreen: View {
     private func load(_ book: Book) async {
         await model.refreshMarks()
         binned = (try? await model.marks.binned(for: book.id)) ?? []
+        ready = await model.ready(book)
+        for (index, action) in model.extensions.markActions.enumerated() { notes[index] = await action.note(model, book) }
+    }
+
+    /// Where this book's kept marks can go. VoxCarrel first.
+    private func send(_ book: Book) -> some View {
+        Menu {
+            if let file = ready.file {
+                ShareLink(item: file) {
+                    Text("Send to VoxCarrel")
+                    Text("With your other highlights of this book.")
+                }
+            }
+            ForEach(Array(model.extensions.markActions.enumerated()), id: \.offset) { index, action in
+                Button { Task { await action.run(model, book); notes[index] = await action.note(model, book) } } label: {
+                    Text(action.name)
+                    if let note = notes[index] { Text(note) }
+                }
+            }
+            if let note = ready.note {
+                ShareLink(item: note) {
+                    Text("Markdown note")
+                    Text("For Obsidian or any notes app.")
+                }
+            }
+            Divider()
+            Button(copied ? "Copied" : "Copy as text") {
+                UIPasteboard.general.string = ready.text
+                copied = true
+            }
+        } label: {
+            Image(systemName: "square.and.arrow.up").font(.system(size: 16, weight: .semibold)).offset(y: -1).frame(width: 44, height: 44).background(Theme.field, in: .circle).foregroundStyle(Color.primary)
+        }
+        .menuOrder(.fixed)
+        .accessibilityLabel("Send marks")
     }
 
     private func keepAll(_ marks: [Mark], in book: Book) async {
         for mark in marks { try? await model.marks.update(mark.id, in: book.id) { $0.reviewed = true } }
         await load(book)
+        await model.kept(in: book)
     }
 
     private func bin(_ mark: Mark, in book: Book) async {

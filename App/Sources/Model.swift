@@ -68,6 +68,8 @@ import UIKit
     var marked: Bool { justMarked != nil }
     /// A message for the listener about a file that could not be added.
     var importProblem: (title: String, message: String)?
+    /// Something to tell the listener about marks that were sent, or could not be.
+    var sendNotice: (title: String, message: String)?
     /// The book that has just played to its end, while the cover screen says so.
     var justFinished: UUID?
     /// Whether the cover screen is up.

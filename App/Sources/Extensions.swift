@@ -27,6 +27,13 @@ struct SettingsSection {
     /// The sliders behind the Custom row of the Sound panel, given the model and what to call to go back.
     /// Without it there is no Custom row.
     var customSound: (@MainActor (Model, @escaping () -> Void) -> AnyView)?
+    /// More places a book's marks can go, shown in the menu on the marks screen after VoxCarrel.
+    var markActions: [MarkAction] = []
+    /// Rows added to "Marks go to" in Settings, and rows added before the app's own under "Or by hand".
+    var marksGoTo: [@MainActor (Model) -> [SettingsRow]] = []
+    var marksByHand: [@MainActor (Model) -> [SettingsRow]] = []
+    /// Called when marks of a book have been kept, for anything that sends them on by itself.
+    var onKept: [(Model, Book) async -> Void] = []
     /// Called with each book's player item before it plays, for anything that works on the sound itself.
     var onItem: [(AVPlayerItem, Book) async -> Void] = []
 }

@@ -1,0 +1,177 @@
+import Foundation
+import Testing
+@testable import GleemanKit
+
+private let day = Date(timeIntervalSince1970: 1_796_000_000)
+private let utc = TimeZone(identifier: "UTC")!
+
+private func walden() -> Book {
+    Book(title: "Walden", author: "Henry David Thoreau", narrator: "", files: [BookFile(name: "Walden.m4b", duration: 40_000, fingerprint: "abc")],
+         chapters: [Chapter(title: "Economy", start: 0), Chapter(title: "Where I Lived, and What I Lived For", start: 7_000)], hasCover: false, added: day)
+}
+
+private func mark(_ book: Book, at pressed: Double, _ text: String, note: String = "", kept: Bool = true, binned: Bool = false) -> Mark {
+    Mark(id: UUID(), book: book.id, start: pressed - 30, end: pressed, pressed: pressed, text: text, textFrom: text.isEmpty ? .none : .phone, note: note,
+         made: day, changed: day, reviewed: kept, binned: binned ? day : nil)
+}
+
+struct WhatGoesOutTests {
+    @Test func onlyKeptMarksGoOutInBookOrder() {
+        let book = walden()
+        let late = mark(book, at: 8_000, "Simplify, simplify."), early = mark(book, at: 768, "Quiet desperation.")
+        let out = Sending.marks([late, mark(book, at: 900, "New, not looked at.", kept: false), mark(book, at: 950, "Binned.", binned: true), early])
+        #expect(out.map(\.id) == [early.id, late.id])
+    }
+
+    @Test func aKeptMarkWithNoWordsAndNoNoteStaysBehind() {
+        let book = walden()
+        let noted = mark(book, at: 500, "", note: "Come back to this.")
+        #expect(Sending.marks([mark(book, at: 400, ""), noted]).map(\.id) == [noted.id])
+    }
+}
+
+struct MarksFileTests {
+    @Test func theFileSaysTheBookAndEachMarkWithItsChapter() throws {
+        let book = walden(), one = mark(book, at: 7_100, "I went to the woods.", note: "For the talk.")
+        let file = Sending.file([(book, [one])], now: day)
+        #expect(file.format == "gleeman-marks" && file.version == 1)
+        #expect(file.books.count == 1)
+        let said = try #require(file.books.first)
+        #expect(said.title == "Walden" && said.authors == ["Henry David Thoreau"] && said.duration == 40_000)
+        let kept = try #require(said.marks.first)
+        #expect(kept.id == one.id && kept.text == "I went to the woods." && kept.note == "For the talk.")
+        #expect(kept.chapter == "Where I Lived, and What I Lived For" && kept.start == 7_070 && kept.end == 7_100 && kept.pressed == 7_100)
+    }
+
+    @Test func aBookWithNothingToSendIsLeftOut() {
+        let book = walden()
+        #expect(Sending.file([(book, [mark(book, at: 100, "New.", kept: false)])], now: day).books.isEmpty)
+    }
+
+    @Test func theFileIsReadBackAsItWasWritten() throws {
+        let book = walden(), file = Sending.file([(book, [mark(book, at: 768, "Quiet desperation.")])], now: day)
+        let data = try Sending.data(file)
+        #expect(try Sending.read(data) == file)
+        #expect(String(decoding: data, as: UTF8.self).contains("\"format\" : \"gleeman-marks\""))
+    }
+
+    @Test func severalAuthorsAreToldApart() {
+        #expect(Sending.authors("Jane Roe, John Doe & Ann Poe") == ["Jane Roe", "John Doe", "Ann Poe"])
+        #expect(Sending.authors("  ") == [])
+    }
+
+    @Test func theFileIsNamedAfterItsBookOrSaysHowMany() {
+        #expect(Sending.fileName(titles: ["Walden"]) == "Walden marks.gleeman.json")
+        #expect(Sending.fileName(titles: ["Walden", "Middlemarch"]) == "Gleeman marks, 2 books.gleeman.json")
+        #expect(Sending.fileName(titles: ["A/B: C?"]) == "A B C marks.gleeman.json")
+    }
+}
+
+struct MarkdownNoteTests {
+    @Test func theNoteIsLaidOutAsVoxCarrelLaysOutItsOwn() {
+        let book = walden()
+        let note = Sending.markdown(book, [mark(book, at: 768, "The mass of men lead lives of quiet desperation.", note: "The line everyone quotes."),
+                                           mark(book, at: 8_071, "Simplify, simplify.")], zone: utc)
+        #expect(note == """
+        ---
+        title: "Walden"
+        author: ["Henry David Thoreau"]
+        highlights: 2
+        ---
+
+        # Walden
+
+        Henry David Thoreau
+
+        ## Highlights
+
+        ### Economy
+
+        > The mass of men lead lives of quiet desperation.
+
+        **Note:** The line everyone quotes.
+
+        Economy, 12:48 · Gleeman · 30 Nov 2026
+
+        ### Where I Lived, and What I Lived For
+
+        > Simplify, simplify.
+
+        Where I Lived, and What I Lived For, 2:14:31 · Gleeman · 30 Nov 2026
+
+        """)
+    }
+
+    @Test func aPassageOfSeveralLinesIsQuotedOnEveryLineAndANoteAloneStands() {
+        let book = walden()
+        let note = Sending.markdown(book, [mark(book, at: 100, "One.\nTwo."), mark(book, at: 200, "", note: "Only a thought.")], zone: utc)
+        #expect(note.contains("> One.\n> Two.\n"))
+        #expect(note.contains("\n\n**Note:** Only a thought.\n\nEconomy, 3:20"))
+    }
+
+    @Test func aTitleWithAColonOrQuoteIsSafeInTheProperties() {
+        var book = walden(); book.title = "Walden: \"Life\" in the Woods"
+        #expect(Sending.markdown(book, [], zone: utc).contains("title: \"Walden: \\\"Life\\\" in the Woods\"\n"))
+    }
+
+    @Test func theNoteIsNamedAfterTheBook() {
+        #expect(Sending.noteName("Walden: Life/Woods") == "Walden Life Woods highlights.md")
+    }
+
+    @Test func whatTheListenerWroteBelowTheLineIsKeptWhenTheNoteIsWrittenAgain() {
+        let old = "old marks\n\(Sending.line)\nMy own thoughts.\n"
+        #expect(Sending.kept("new marks\n", over: old) == "new marks\n\(Sending.line)\nMy own thoughts.\n")
+        #expect(Sending.kept("new marks\n", over: nil) == "new marks\n\(Sending.line)\n")
+        #expect(Sending.kept("new marks\n", over: "a note with no line") == "new marks\n\(Sending.line)\n")
+    }
+
+    @Test func plainTextForCopying() {
+        let book = walden()
+        let text = Sending.text(book, [mark(book, at: 768, "Quiet desperation.", note: "Yes.")])
+        #expect(text == "Walden, Henry David Thoreau\n\n\u{201C}Quiet desperation.\u{201D}\nYes.\nEconomy, 12:48\n")
+    }
+}
+
+struct ReadwiseTests {
+    @Test func aMarkIsSaidAsReadwiseTakesAHighlight() throws {
+        let book = walden(), one = mark(book, at: 768, "Quiet desperation.", note: "Yes.")
+        let said = try #require(Readwise.highlights(book, [one]).first)
+        #expect(said.text == "Quiet desperation." && said.title == "Walden" && said.author == "Henry David Thoreau")
+        #expect(said.note == "Yes." && said.location == 738 && said.location_type == "time_offset")
+        #expect(said.source_type == "gleeman" && said.category == "books")
+        #expect(said.highlighted_at == "2026-11-30T00:53:20Z")
+    }
+
+    @Test func marksWithNoWordsWaitAndMarksAlreadySentAreNotSentAgain() {
+        let book = walden(), sent = mark(book, at: 100, "Sent."), fresh = mark(book, at: 200, "Fresh.")
+        let waiting = Readwise.waiting([sent, fresh, mark(book, at: 300, "", note: "No words yet."), mark(book, at: 400, "New.", kept: false)], sent: [sent.id])
+        #expect(waiting.map(\.id) == [fresh.id])
+    }
+
+    @Test func theRequestCarriesTheTokenAndTheHighlights() throws {
+        let book = walden(), request = try Readwise.request(token: "abc", Readwise.highlights(book, [mark(book, at: 768, "Quiet desperation.")]))
+        #expect(request.url?.absoluteString == "https://readwise.io/api/v2/highlights/" && request.httpMethod == "POST")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Token abc")
+        #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+        let body = try #require(request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        #expect((body["highlights"] as? [[String: Any]])?.first?["text"] as? String == "Quiet desperation.")
+    }
+
+    @Test func aLongPassageIsCutToWhatReadwiseTakes() {
+        let book = walden()
+        #expect(Readwise.highlights(book, [mark(book, at: 768, String(repeating: "a", count: 9_000))]).first?.text.count == 8_191)
+    }
+}
+
+struct SentTests {
+    @Test func whatWasSentIsRememberedAcrossLaunches() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let one = UUID(), two = UUID()
+        try await SentStore(folder: folder).remember([one], to: "readwise")
+        let again = SentStore(folder: folder)
+        #expect(await again.sent(to: "readwise") == [one])
+        try await again.remember([two, one], to: "readwise")
+        #expect(await again.sent(to: "readwise") == [one, two])
+        #expect(await again.sent(to: "notes").isEmpty)
+    }
+}
