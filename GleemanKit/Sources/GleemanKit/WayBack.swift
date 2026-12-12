@@ -12,7 +12,7 @@ public struct WayBack: Hashable, Sendable {
     }
 }
 
-/// Remembers the place before the last big jump, for a short while.
+/// Remembers the place before a big jump, or a run of them, for a short while.
 public struct Jumps: Sendable {
     /// A move of more than this many seconds is a jump worth a way back.
     public static let big = 60.0
@@ -24,8 +24,12 @@ public struct Jumps: Sendable {
     public init() {}
 
     /// Called for every move the listener makes. Small ones change nothing.
+    /// A big one made while the way back still shows keeps the place the run started from, for ten more seconds.
     public mutating func moved(from: Double, to: Double, at now: Date) {
-        if abs(to - from) > Self.big { kept = (WayBack(place: from, forward: false), now) }
+        guard abs(to - from) > Self.big else { return }
+        var origin = from
+        if let showing = offer(at: now), !showing.forward { origin = showing.place }
+        kept = abs(to - origin) > Self.big ? (WayBack(place: origin, forward: false), now) : nil
     }
 
     /// The way back on offer, if there still is one.

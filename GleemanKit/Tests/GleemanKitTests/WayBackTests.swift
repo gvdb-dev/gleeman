@@ -37,11 +37,41 @@ private let noon = Date(timeIntervalSinceReferenceDate: 800_000_000)
         #expect(jumps.offer(at: noon + 10) == nil)
     }
 
-    @Test func aNewBigJumpReplacesTheOffer() {
+    @Test func aSecondBigJumpWhileTheOfferShowsKeepsThePlaceYouStartedFrom() {
         var jumps = Jumps()
         jumps.moved(from: 760, to: 1800, at: noon)
         jumps.moved(from: 1805, to: 3600, at: noon + 5)
-        #expect(jumps.offer(at: noon + 6) == WayBack(place: 1805, forward: false))
+        #expect(jumps.offer(at: noon + 6) == WayBack(place: 760, forward: false))
+    }
+
+    @Test func eachJumpInARunGivesTenMoreSeconds() {
+        var jumps = Jumps()
+        jumps.moved(from: 760, to: 1800, at: noon)
+        jumps.moved(from: 1805, to: 3600, at: noon + 5)
+        #expect(jumps.offer(at: noon + 14) == WayBack(place: 760, forward: false))
+        #expect(jumps.offer(at: noon + 15) == nil)
+    }
+
+    @Test func aBigJumpAfterTheOfferHasGoneStartsAfresh() {
+        var jumps = Jumps()
+        jumps.moved(from: 760, to: 1800, at: noon)
+        jumps.moved(from: 1815, to: 3600, at: noon + 15)
+        #expect(jumps.offer(at: noon + 16) == WayBack(place: 1815, forward: false))
+    }
+
+    @Test func aRunThatEndsWhereItStartedOffersNothing() {
+        var jumps = Jumps()
+        jumps.moved(from: 760, to: 1800, at: noon)
+        jumps.moved(from: 1800, to: 750, at: noon + 3)
+        #expect(jumps.offer(at: noon + 4) == nil)
+    }
+
+    @Test func aBigJumpWhileTheWayForwardShowsStartsAfresh() {
+        var jumps = Jumps()
+        jumps.moved(from: 760, to: 1800, at: noon)
+        _ = jumps.take(from: 1803, at: noon + 3)
+        jumps.moved(from: 765, to: 200, at: noon + 5)
+        #expect(jumps.offer(at: noon + 6) == WayBack(place: 765, forward: false))
     }
 
     @Test func goingBackOffersTheWayForwardOnce() {
