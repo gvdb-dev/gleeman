@@ -5,6 +5,8 @@ public enum TextSource: String, Codable, Sendable {
     case none
     /// Transcribed on this phone.
     case phone
+    /// The wording of the book itself, from the listener's own copy of it.
+    case book
     /// Corrected by the listener.
     case edited
 }

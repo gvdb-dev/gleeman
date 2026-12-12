@@ -1,0 +1,348 @@
+import Foundation
+
+/// A Mac running VoxCarrel, or an Audiobookshelf server, that Gleeman keeps in step with.
+public struct Connection: Codable, Equatable, Identifiable, Sendable {
+    public enum Kind: String, Codable, Sendable { case voxcarrel, audiobookshelf }
+    public var id: UUID
+    public var kind: Kind
+    /// What the listener sees: "MacBook Pro", or the server's address.
+    public var name: String
+    /// Where to reach it, tried in order: at home first, then away.
+    public var addresses: [URL]
+    /// The name Gleeman signs in with.
+    public var user: String
+    /// The library whose books are listed.
+    public var library: String?
+    public var books = true
+    public var place = true
+    public var marks = true
+    public var words = true
+    public var details = true
+    public var inStep: Date?
+    public var count: Int?
+
+    public init(id: UUID = UUID(), kind: Kind, name: String, addresses: [URL], user: String) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.addresses = addresses
+        self.user = user
+    }
+}
+
+/// What the code VoxCarrel shows says.
+public struct Invitation: Equatable, Sendable {
+    public var name: String
+    public var addresses: [URL]
+    public var device: String
+    public var token: String
+}
+
+public enum Connecting {
+    /// What the listener typed, as an address. A bare name gets http and the usual port.
+    public static func address(_ typed: String, port: Int) -> URL? {
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !text.contains(" ") else { return nil }
+        let bare = !text.contains("://")
+        guard var parts = URLComponents(string: bare ? "http://" + text : text), ["http", "https"].contains(parts.scheme ?? ""),
+              let host = parts.host, !host.isEmpty else { return nil }
+        if bare, parts.port == nil { parts.port = port }
+        while parts.path.hasSuffix("/") { parts.path.removeLast() }
+        parts.query = nil
+        parts.fragment = nil
+        return parts.url
+    }
+
+    /// The link inside the code VoxCarrel shows for a new device. Nil for any other code.
+    public static func invitation(_ text: String) -> Invitation? {
+        guard let parts = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), parts.scheme == "voxcarrel", parts.host == "connect" else { return nil }
+        let items = parts.queryItems ?? []
+        func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
+        let addresses = items.filter { $0.name == "address" }.compactMap { $0.value.flatMap { address($0, port: 0) } }
+        guard !addresses.isEmpty, let token = value("token"), !token.isEmpty else { return nil }
+        return Invitation(name: value("name") ?? "VoxCarrel", addresses: addresses, device: value("device") ?? "", token: token)
+    }
+}
+
+/// Where the listener is in a book, as another device left it.
+public struct RemotePlace: Equatable, Sendable {
+    public var seconds: Double
+    public var at: Date
+    public var finished: Bool
+    /// "ebook" when the place came from reading, not listening.
+    public var from: String?
+    public var device: String?
+    public init(seconds: Double, at: Date, finished: Bool, from: String? = nil, device: String? = nil) {
+        self.seconds = seconds
+        self.at = at
+        self.finished = finished
+        self.from = from
+        self.device = device
+    }
+}
+
+/// One audio file of a book on a server.
+public struct ShelfFile: Equatable, Sendable {
+    public var name: String
+    /// What to ask the server for.
+    public var path: String
+    public var duration: Double
+}
+
+/// A book as a server lists it.
+public struct ShelfBook: Equatable, Sendable {
+    public var id: String
+    public var title: String
+    public var author: String
+    public var narrator: String
+    public var series: String?
+    public var seriesNumber: Double?
+    public var duration: Double
+    public var size: Int64?
+    public var files: [ShelfFile] = []
+    public var chapters: [Chapter] = []
+    public var place: RemotePlace?
+}
+
+public enum ShelfError: Error, Equatable { case notUnderstood }
+
+/// Reading what an Audiobookshelf server says. VoxCarrel answers the same way.
+public enum Shelf {
+    private static func object(_ data: Data) throws -> [String: Any] {
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw ShelfError.notUnderstood }
+        return object
+    }
+    private static func number(_ value: Any?) -> Double? {
+        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { return number.doubleValue }
+        return (value as? String).flatMap(Double.init)
+    }
+    private static func text(_ value: Any?) -> String { (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+    private static func date(_ value: Any?) -> Date? { number(value).map { Date(timeIntervalSince1970: $0 / 1_000) } }
+
+    /// "Epic Cycle #2" as a name and a number.
+    static func series(_ said: String) -> (String?, Double?) {
+        let first = said.components(separatedBy: ", ").first ?? said
+        guard !first.isEmpty else { return (nil, nil) }
+        if let hash = first.range(of: " #", options: .backwards), let number = Double(first[hash.upperBound...]) { return (String(first[..<hash.lowerBound]), number) }
+        return (first, nil)
+    }
+
+    private static func book(_ item: [String: Any]) -> ShelfBook? {
+        guard let id = item["id"] as? String, let media = item["media"] as? [String: Any] else { return nil }
+        let metadata = media["metadata"] as? [String: Any] ?? [:]
+        var author = text(metadata["authorName"]), narrator = text(metadata["narratorName"])
+        if let authors = metadata["authors"] as? [[String: Any]] { author = authors.map { text($0["name"]) }.filter { !$0.isEmpty }.joined(separator: ", ") }
+        if let narrators = metadata["narrators"] as? [String] { narrator = narrators.joined(separator: ", ") }
+        var (series, number) = Shelf.series(text(metadata["seriesName"]))
+        if let all = metadata["series"] as? [[String: Any]], let first = all.first, !text(first["name"]).isEmpty { (series, number) = (text(first["name"]), Shelf.number(first["sequence"])) }
+        return ShelfBook(id: id, title: text(metadata["title"]), author: author, narrator: narrator, series: series, seriesNumber: number,
+                         duration: Shelf.number(media["duration"]) ?? 0, size: Shelf.number(media["size"]).map { Int64($0) })
+    }
+
+    /// The audiobooks in a library's list. Books with no audio are left out.
+    public static func books(inList data: Data) throws -> [ShelfBook] {
+        guard let results = try object(data)["results"] as? [[String: Any]] else { throw ShelfError.notUnderstood }
+        return results.compactMap { item in
+            guard let media = item["media"] as? [String: Any], (number(media["numTracks"]) ?? number(media["numAudioFiles"]) ?? 0) > 0 || (number(media["duration"]) ?? 0) > 0 else { return nil }
+            return book(item)
+        }
+    }
+
+    /// One book in full: its files in order, its chapters, and where the listener is if the server says.
+    public static func book(inItem data: Data) throws -> ShelfBook {
+        let item = try object(data)
+        guard var book = book(item), let media = item["media"] as? [String: Any] else { throw ShelfError.notUnderstood }
+        let tracks = (media["tracks"] as? [[String: Any]] ?? []).sorted { (number($0["index"]) ?? 0) < (number($1["index"]) ?? 0) }
+        var used: Set<String> = []
+        for (index, track) in tracks.enumerated() {
+            guard let path = track["contentUrl"] as? String else { continue }
+            // Only the last part of a name is used, so a file can never land outside the book's own folder.
+            var name = ((text((track["metadata"] as? [String: Any])?["filename"]) as NSString).lastPathComponent)
+            if name.isEmpty || name == "." || name == ".." { name = "\(index + 1).m4a" }
+            if used.contains(name.lowercased()) { name = "\(index + 1) \(name)" }
+            used.insert(name.lowercased())
+            book.files.append(ShelfFile(name: name, path: path, duration: number(track["duration"]) ?? 0))
+        }
+        book.chapters = (media["chapters"] as? [[String: Any]] ?? []).compactMap { chapter in number(chapter["start"]).map { Chapter(title: text(chapter["title"]), start: $0) } }
+        book.place = (item["userMediaProgress"] as? [String: Any]).flatMap(place)
+        return book
+    }
+
+    private static func place(_ said: [String: Any]) -> RemotePlace? {
+        guard let seconds = number(said["currentTime"]) else { return nil }
+        let from = said["voxcarrelSource"] as? String, device = said["voxcarrelDevice"] as? String
+        return RemotePlace(seconds: seconds, at: date(said["lastUpdate"]) ?? .distantPast, finished: said["isFinished"] as? Bool == true, from: from, device: device)
+    }
+
+    /// Every place the server keeps, by the book's id there. Read from a sign-in's answer or from "me".
+    public static func places(inSignIn data: Data) throws -> [String: RemotePlace] {
+        let said = try object(data), user = said["user"] as? [String: Any] ?? said
+        var places: [String: RemotePlace] = [:]
+        for one in user["mediaProgress"] as? [[String: Any]] ?? [] {
+            if let id = one["libraryItemId"] as? String, let place = place(one) { places[id] = place }
+        }
+        return places
+    }
+
+    /// The token a sign-in's answer gives, and the library to list.
+    public static func signIn(_ data: Data) throws -> (token: String, library: String?) {
+        let said = try object(data), user = said["user"] as? [String: Any] ?? [:]
+        guard let token = (user["accessToken"] as? String) ?? (user["token"] as? String), !token.isEmpty else { throw ShelfError.notUnderstood }
+        return (token, said["userDefaultLibraryId"] as? String)
+    }
+
+    /// Stands in for a fingerprint, which needs the file itself.
+    public static func fingerprint(connection: UUID, item: String) -> String { "shelf:\(connection.uuidString)/\(item)" }
+
+    /// A book for one the server lists, before its files are here.
+    public static func book(for listed: ShelfBook, connection: UUID, id: UUID) -> Book {
+        let title = listed.title.isEmpty ? "Untitled" : listed.title
+        var book = Book(id: id, title: title, author: listed.author, narrator: listed.narrator, series: listed.series, seriesNumber: listed.seriesNumber,
+                        files: [BookFile(name: "", duration: 0, fingerprint: fingerprint(connection: connection, item: listed.id))],
+                        chapters: [Chapter(title: title, start: 0)], hasCover: false)
+        book.link = BookLink(folder: connection, path: listed.id)
+        return book
+    }
+
+    /// The listed books that the library does not have yet, leaving out ones the listener removed.
+    public static func new(_ listed: [ShelfBook], connection: UUID, books: [Book], hidden: Set<String>) -> [ShelfBook] {
+        let known = Set(books.filter { $0.link?.folder == connection }.compactMap { $0.link?.path })
+        return listed.filter { !known.contains($0.id) && !hidden.contains(fingerprint(connection: connection, item: $0.id)) }
+    }
+}
+
+/// A mark as the Mac holds it.
+public struct RemoteMark: Codable, Equatable, Sendable {
+    public var id: UUID
+    public var text: String
+    /// True when the words are the book's own, not what was heard.
+    public var fromBook: Bool
+    public var note: String
+    public var changed: Date
+    public init(id: UUID, text: String, fromBook: Bool, note: String, changed: Date) {
+        self.id = id
+        self.text = text
+        self.fromBook = fromBook
+        self.note = note
+        self.changed = changed
+    }
+}
+
+public struct Settled<Value: Equatable & Sendable>: Equatable, Sendable {
+    public var value: Value?
+    public var send: Bool
+    public init(value: Value?, send: Bool) {
+        self.value = value
+        self.send = send
+    }
+}
+
+/// The rules for keeping in step: what to offer, what to take, what to send.
+public enum Step {
+    /// The other place, when it is worth asking about: later than mine, and more than half a minute further on.
+    /// Behind is never offered, nor my own place coming back, nor one already turned down.
+    public static func offer(mine: Double, saved: Date, theirs: RemotePlace, lastSent: Double? = nil, declined: Date? = nil) -> RemotePlace? {
+        guard theirs.at > saved, theirs.seconds > mine + 30 else { return nil }
+        if let lastSent, abs(lastSent - theirs.seconds) < 2 { return nil }
+        if let declined, theirs.at <= declined { return nil }
+        return theirs
+    }
+
+    public static func title(_ place: RemotePlace) -> String {
+        place.from == "ebook" ? "You are further on in the ebook" : "You are further on elsewhere"
+    }
+
+    /// "The Ponds, 6 min in · KOReader, an hour ago"
+    public static func detail(_ place: RemotePlace, chapters: [Chapter], now: Date) -> String {
+        let chapter = chapters.last { $0.start <= place.seconds } ?? chapters.first
+        let into = Int(place.seconds - (chapter?.start ?? 0))
+        let length = into < 60 ? "\(into) s in" : into < 3600 ? "\(into / 60) min in" : "\(into / 3600) h \(into % 3600 / 60) min in"
+        let ago = Int(now.timeIntervalSince(place.at))
+        let when = ago < 60 ? "just now" : ago < 3600 ? "\(ago / 60) min ago" : ago < 7200 ? "an hour ago" : ago < 86400 ? "\(ago / 3600) hours ago" : ago < 172_800 ? "yesterday" : "\(ago / 86400) days ago"
+        let where_ = [chapter?.title, length].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+        return where_ + " \u{00B7} " + [place.device, when].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// A place, said the way Audiobookshelf takes one.
+    public static func body(seconds: Double, duration: Double, finished: Bool, at: Date) throws -> Data {
+        try JSONSerialization.data(withJSONObject: [
+            "currentTime": seconds, "duration": duration, "progress": duration > 0 ? min(1, max(0, seconds / duration)) : 0,
+            "isFinished": finished, "lastUpdate": Int((at.timeIntervalSince1970 * 1_000).rounded()),
+        ] as [String: Any])
+    }
+
+    /// One value kept on both sides. `base` is what both had when last in step.
+    /// What I changed wins and is sent; what only they changed is taken.
+    public static func settle<Value: Equatable & Sendable>(base: Value?, mine: Value?, theirs: Value?) -> Settled<Value> {
+        mine != base ? Settled(value: mine, send: mine != theirs) : Settled(value: theirs, send: false)
+    }
+
+    /// My marks as they should now be, given what the Mac holds: only the ones that change.
+    /// The book's own words replace heard ones, never words the listener corrected. A note changed later on the Mac comes back.
+    public static func merge(_ mine: [Mark], with theirs: [RemoteMark], words: Bool = true) -> [Mark] {
+        mine.compactMap { mark in
+            guard let other = theirs.first(where: { $0.id == mark.id }) else { return nil }
+            var next = mark
+            if words, other.fromBook, mark.textFrom != .edited, !other.text.isEmpty, other.text != mark.text {
+                next.text = other.text
+                next.textFrom = .book
+            }
+            if other.changed > mark.changed, other.note != mark.note {
+                next.note = other.note
+                next.changed = other.changed
+            }
+            return next == mark ? nil : next
+        }
+    }
+
+    /// What a mark is called as an Audiobookshelf bookmark, which has only a title: the note, else the words.
+    public static func bookmarkTitle(_ mark: Mark) -> String {
+        let note = mark.note.trimmingCharacters(in: .whitespacesAndNewlines), text = mark.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = note.isEmpty ? text : note
+        return title.isEmpty ? "Mark" : String(title.prefix(200))
+    }
+}
+
+/// A place that has not reached the other side yet.
+public struct WaitingPlace: Codable, Equatable, Sendable {
+    public var book: UUID
+    public var seconds: Double
+    public var finished: Bool
+    public var at: Date
+    public init(book: UUID, seconds: Double, finished: Bool, at: Date) {
+        self.book = book
+        self.seconds = seconds
+        self.finished = finished
+        self.at = at
+    }
+}
+
+/// Places waiting for the Mac or the server to be reachable: the latest of each book, kept on disk.
+public actor WaitingStore {
+    private let file: URL
+    private var waiting: [UUID: WaitingPlace]
+
+    public init(folder: URL) {
+        file = folder.appending(path: "waiting.json")
+        waiting = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([UUID: WaitingPlace].self, from: $0) } ?? [:]
+    }
+    public func places() -> [WaitingPlace] { waiting.values.sorted { $0.at < $1.at } }
+    public func wait(_ place: WaitingPlace) throws {
+        waiting[place.book] = place
+        try save()
+    }
+    /// Notes that the place said at this moment has arrived. A later one still waits.
+    public func sent(_ book: UUID, at: Date) throws {
+        guard let kept = waiting[book], kept.at <= at else { return }
+        waiting[book] = nil
+        try save()
+    }
+    public func forget(_ book: UUID) throws {
+        waiting[book] = nil
+        try save()
+    }
+    private func save() throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(waiting).write(to: file, options: .atomic)
+    }
+}
