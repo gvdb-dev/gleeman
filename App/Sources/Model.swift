@@ -7,7 +7,7 @@ import UIKit
     private static let saved = UserDefaults.standard
 
     static func register() {
-        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "sleepDefault": 30])
+        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "sleepDefault": 30, "evenVolume": false])
     }
 
     static var skipBack: Double { saved.double(forKey: "skipBack") }
@@ -21,6 +21,7 @@ import UIKit
     static var markSound: Bool { saved.bool(forKey: "markSound") }
     static var nextTrackMarks: Bool { saved.bool(forKey: "nextTrackMarks") }
     static var sleepDefault: Int { saved.integer(forKey: "sleepDefault") }
+    static var evenVolume: Bool { saved.bool(forKey: "evenVolume") }
 }
 
 /// Everything the screens share: the library, the player and the marks.

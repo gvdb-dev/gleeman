@@ -9,6 +9,7 @@ struct SettingsScreen: View {
     @AppStorage("defaultSpeed") private var defaultSpeed = 1.0
     @AppStorage("sleepDefault") private var sleepDefault = 30
     @AppStorage("restartEarlier") private var restartEarlier = true
+    @AppStorage("evenVolume") private var evenVolume = false
     @AppStorage("markLength") private var markLength = 30.0
     @AppStorage("markSound") private var markSound = true
     @AppStorage("nextTrackMarks") private var nextTrackMarks = false
@@ -41,6 +42,7 @@ struct SettingsScreen: View {
                     ("Skip forward", AnyView(choice($skipForward, lengths) { "\(Int($0)) s" }), "Hold either skip button to change chapter."),
                     ("Speed for new books", AnyView(choice($defaultSpeed, [0.8, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2]) { Words.speed($0) }), nil),
                     ("Sleep timer starts at", AnyView(choice($sleepDefault, [5, 15, 30, 45, 60]) { "\($0) min" }), nil),
+                    ("Even out the volume", AnyView(toggle($evenVolume).onChange(of: evenVolume) { model.player.evenVolumeChanged() }), "Quiet parts are turned up and loud ones down. The file is not changed."),
                     ("Go back a little after a pause", AnyView(toggle($restartEarlier)), "A few seconds after a break, more after a day."),
                 ])
                 group("Marks", [

@@ -90,6 +90,7 @@ enum SleepLength: Equatable {
         guard let url = fileURL else { return }
         let item = AVPlayerItem(url: url)
         item.audioTimePitchAlgorithm = .timeDomain
+        await EvenVolume.prepare(item, log: log)
         await onItem(item, book)
         player.replaceCurrentItem(with: item)
         await player.seek(to: CMTime(seconds: place, preferredTimescale: 600))
@@ -101,6 +102,9 @@ enum SleepLength: Equatable {
     private nonisolated static func artwork(_ image: UIImage) -> MPMediaItemArtwork {
         MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
     }
+
+    /// The "Even out the volume" switch was changed.
+    func evenVolumeChanged() { EvenVolume.changed(player.currentItem, log: log) }
 
     func play() {
         guard let book else { return }
