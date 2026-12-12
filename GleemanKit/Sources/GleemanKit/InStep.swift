@@ -48,6 +48,12 @@ public enum Connecting {
               let host = parts.host, !host.isEmpty else { return nil }
         if bare, parts.port == nil { parts.port = port }
         while parts.path.hasSuffix("/") { parts.path.removeLast() }
+        // VoxCarrel shows its catalogue's address, which ends in /opds: the Mac's own address is meant.
+        for ending in ["/opds2", "/opds"] where parts.path.hasSuffix(ending) {
+            parts.path.removeLast(ending.count)
+            while parts.path.hasSuffix("/") { parts.path.removeLast() }
+            break
+        }
         parts.query = nil
         parts.fragment = nil
         return parts.url
@@ -254,6 +260,13 @@ public struct Settled<Value: Equatable & Sendable>: Equatable, Sendable {
 }
 
 /// The rules for keeping in step: what to offer, what to take, what to send.
+/// What to do about "finished" at a round: take it from the server, or say it there.
+public struct Finishing: Equatable, Sendable {
+    public var take: Bool
+    public var send: Bool
+    public init(take: Bool, send: Bool) { self.take = take; self.send = send }
+}
+
 public enum Step {
     /// The other place, when it is worth asking about: later than mine, and more than half a minute further on.
     /// Behind is never offered, nor my own place coming back, nor one already turned down.
@@ -291,6 +304,13 @@ public enum Step {
     /// What I changed wins and is sent; what only they changed is taken.
     public static func settle<Value: Equatable & Sendable>(base: Value?, mine: Value?, theirs: Value?) -> Settled<Value> {
         mine != base ? Settled(value: mine, send: mine != theirs) : Settled(value: theirs, send: false)
+    }
+
+    /// "Finished" only ever travels as yes. `base` is what this book was here at the last round, `heard` what the
+    /// server said then. Finishing here is said once, though a server that goes by the place may go on saying no.
+    /// Finishing elsewhere is taken when it is news, so a book unmarked here is not marked again by old news.
+    public static func finished(mine: Bool, base: Bool?, theirs: Bool?, heard: Bool?) -> Finishing {
+        Finishing(take: !mine && theirs == true && base != true && heard != true, send: mine && base != true)
     }
 
     /// My marks as they should now be, given what the Mac holds: only the ones that change.

@@ -284,3 +284,36 @@ private func date(_ seconds: Double) -> Date { Date(timeIntervalSince1970: 1_800
         #expect(Shelf.twin(of: book("Walden", "Henry David Thoreau", 36_000), in: all) == nil)
     }
 }
+
+@Suite struct InStepFixTests {
+    @Test func aCatalogueAddressIsTakenAsTheMacsAddress() {
+        #expect(Connecting.address("http://macbook.local:8085/opds", port: 8085)?.absoluteString == "http://macbook.local:8085")
+        #expect(Connecting.address("192.168.1.20:8085/opds/", port: 8085)?.absoluteString == "http://192.168.1.20:8085")
+        #expect(Connecting.address("http://macbook.local:8085/opds2", port: 8085)?.absoluteString == "http://macbook.local:8085")
+        #expect(Connecting.address("https://books.example.org/abs/opds", port: 8085)?.absoluteString == "https://books.example.org/abs")
+        #expect(Connecting.address("https://books.example.org/myopds", port: 8085)?.absoluteString == "https://books.example.org/myopds")
+    }
+
+    @Test func finishingHereIsSaidOnce() {
+        #expect(Step.finished(mine: true, base: nil, theirs: false, heard: nil) == Finishing(take: false, send: true))
+        #expect(Step.finished(mine: true, base: false, theirs: false, heard: false) == Finishing(take: false, send: true))
+        // Said already: the server still says no (it goes by the place), and it is not said again.
+        #expect(Step.finished(mine: true, base: true, theirs: false, heard: false) == Finishing(take: false, send: false))
+        #expect(Step.finished(mine: true, base: true, theirs: nil, heard: nil) == Finishing(take: false, send: false))
+    }
+
+    @Test func finishingElsewhereIsTakenWhenItIsNews() {
+        #expect(Step.finished(mine: false, base: false, theirs: true, heard: false) == Finishing(take: true, send: false))
+        #expect(Step.finished(mine: false, base: nil, theirs: true, heard: nil) == Finishing(take: true, send: false))
+        #expect(Step.finished(mine: false, base: false, theirs: false, heard: false) == Finishing(take: false, send: false))
+        #expect(Step.finished(mine: false, base: nil, theirs: nil, heard: nil) == Finishing(take: false, send: false))
+    }
+
+    @Test func aBookUnfinishedHereStaysUnfinished() {
+        // Just unmarked here, the server still saying finished.
+        #expect(Step.finished(mine: false, base: true, theirs: true, heard: true) == Finishing(take: false, send: false))
+        #expect(Step.finished(mine: false, base: true, theirs: true, heard: nil) == Finishing(take: false, send: false))
+        // The round after: still not taken back, the server's "finished" is old news.
+        #expect(Step.finished(mine: false, base: false, theirs: true, heard: true) == Finishing(take: false, send: false))
+    }
+}
