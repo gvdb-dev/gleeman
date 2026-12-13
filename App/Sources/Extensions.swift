@@ -39,6 +39,10 @@ struct SettingsSection {
     var fetchers: [(Model, Book, URL) async throws -> (size: Int64, modified: Date?)?] = []
     /// A card shown on the player above the book's title, when there is something to ask.
     var playerCard: (@MainActor (Model, Book) -> AnyView?)?
+    /// Links that are not files, such as the one in a code scanned with the Camera. Each answers whether the link was its own.
+    var onLink: [@MainActor (Model, URL) -> Bool] = []
+    /// Something that sits behind the whole app, to ask about what arrived from outside.
+    var behind: (@MainActor (Model) -> AnyView)?
     /// Called with each book's player item before it plays, for anything that works on the sound itself.
     var onItem: [(AVPlayerItem, Book) async -> Void] = []
 }

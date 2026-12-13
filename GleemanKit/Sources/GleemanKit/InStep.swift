@@ -30,6 +30,51 @@ public struct Connection: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// The speed and sound a book is played with, as the Mac keeps them for the listener's other devices.
+public struct Listening: Codable, Equatable, Sendable {
+    public var speed: Double?
+    public var sound: Sound?
+    public init(speed: Double? = nil, sound: Sound? = nil) {
+        self.speed = speed
+        self.sound = sound
+    }
+    public var isNothing: Bool { speed == nil && sound == nil }
+}
+
+/// "Finished" as a thing of its own, apart from the place: what it is, and when and where it was set.
+public struct FinishedFlag: Equatable, Sendable {
+    public var value: Bool
+    public var setAt: Date
+    public var device: String?
+    public init(value: Bool, setAt: Date, device: String? = nil) {
+        self.value = value
+        self.setAt = setAt
+        self.device = device
+    }
+}
+
+/// What to do about the finished flag at a round: take theirs, or say mine.
+public struct FlagStep: Equatable, Sendable {
+    public var take: FinishedFlag?
+    public var send: Bool
+    public init(take: FinishedFlag?, send: Bool) { self.take = take; self.send = send }
+}
+
+/// Why a round with a Mac or a server did not finish.
+public enum StepTrouble: Error, Equatable, Sendable {
+    case unreachable, refused, notServing, noLibrary
+
+    /// What an answer that was not "here you are" means. VoxCarrel says 404 when it is not serving players, 503 when no library is open.
+    public init(status: Int) {
+        switch status {
+        case 401, 403: self = .refused
+        case 404: self = .notServing
+        case 503: self = .noLibrary
+        default: self = .unreachable
+        }
+    }
+}
+
 /// What the code VoxCarrel shows says.
 public struct Invitation: Equatable, Sendable {
     public var name: String
@@ -59,6 +104,14 @@ public enum Connecting {
         return parts.url
     }
 
+    /// Where to reach a Mac found on this network: the number it answered at, then its own name, which still finds it when the number changes.
+    public static func addresses(ip: URL?, host: String?, port: Int) -> [URL] {
+        var name = (host ?? "").trimmingCharacters(in: .whitespaces)
+        while name.hasSuffix(".") { name.removeLast() }
+        let named = name.isEmpty ? nil : URL(string: "http://\(name):\(port)")
+        return [ip, named].compactMap { $0 }.reduce(into: [URL]()) { if !$0.contains($1) { $0.append($1) } }
+    }
+
     /// The link inside the code VoxCarrel shows for a new device. Nil for any other code.
     public static func invitation(_ text: String) -> Invitation? {
         guard let parts = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), parts.scheme == "voxcarrel", parts.host == "connect" else { return nil }
@@ -78,6 +131,8 @@ public struct RemotePlace: Equatable, Sendable {
     /// "ebook" when the place came from reading, not listening.
     public var from: String?
     public var device: String?
+    /// The finished flag, from a Mac that keeps one.
+    public var flag: FinishedFlag?
     public init(seconds: Double, at: Date, finished: Bool, from: String? = nil, device: String? = nil) {
         self.seconds = seconds
         self.at = at
@@ -177,7 +232,16 @@ public enum Shelf {
     private static func place(_ said: [String: Any]) -> RemotePlace? {
         guard let seconds = number(said["currentTime"]) else { return nil }
         let from = said["voxcarrelSource"] as? String, device = said["voxcarrelDevice"] as? String
-        return RemotePlace(seconds: seconds, at: date(said["lastUpdate"]) ?? .distantPast, finished: said["isFinished"] as? Bool == true, from: from, device: device)
+        var place = RemotePlace(seconds: seconds, at: date(said["lastUpdate"]) ?? .distantPast, finished: said["isFinished"] as? Bool == true, from: from, device: device)
+        if let flag = said["voxcarrelFinished"] as? [String: Any], let value = flag["value"] as? Bool, let setAt = date(flag["setAt"]) {
+            place.flag = FinishedFlag(value: value, setAt: setAt, device: flag["device"] as? String)
+        }
+        return place
+    }
+
+    /// What a Mac says it offers, in its answer about itself. Empty for one that says nothing.
+    public static func capabilities(inAbout data: Data) -> Set<String> {
+        Set(((try? object(data))?["capabilities"] as? [String]) ?? [])
     }
 
     /// Every place the server keeps, by the book's id there. Read from a sign-in's answer or from "me".
@@ -293,11 +357,45 @@ public enum Step {
     }
 
     /// A place, said the way Audiobookshelf takes one.
-    public static func body(seconds: Double, duration: Double, finished: Bool, at: Date) throws -> Data {
-        try JSONSerialization.data(withJSONObject: [
+    /// With a flag, "finished" is also said as a thing of its own, which only a Mac that keeps one reads.
+    public static func body(seconds: Double, duration: Double, finished: Bool, at: Date, flag: FinishedFlag? = nil) throws -> Data {
+        func ms(_ date: Date) -> Int { Int((date.timeIntervalSince1970 * 1_000).rounded()) }
+        var said: [String: Any] = [
             "currentTime": seconds, "duration": duration, "progress": duration > 0 ? min(1, max(0, seconds / duration)) : 0,
-            "isFinished": finished, "lastUpdate": Int((at.timeIntervalSince1970 * 1_000).rounded()),
-        ] as [String: Any])
+            "isFinished": finished, "lastUpdate": ms(at),
+        ]
+        if let flag {
+            var inner: [String: Any] = ["value": flag.value, "setAt": ms(flag.setAt)]
+            if let device = flag.device { inner["device"] = device }
+            said["voxcarrelFinished"] = inner
+        }
+        return try JSONSerialization.data(withJSONObject: said)
+    }
+
+    /// The finished flag, with a Mac that keeps one: the side that set it last wins, and at the same moment the Mac does.
+    /// `sent` is the time of the flag last said, so one the Mac has not answered with yet is not said again.
+    public static func finished(mine: Bool, mineAt: Date?, theirs: FinishedFlag?, sent: Date?) -> FlagStep {
+        guard let theirs else { return FlagStep(take: nil, send: mineAt != nil && mineAt != sent) }
+        guard theirs.value != mine else { return FlagStep(take: nil, send: false) }
+        if let mineAt, mineAt > theirs.setAt { return FlagStep(take: nil, send: true) }
+        return FlagStep(take: theirs, send: false)
+    }
+
+    /// Speed and sound are settled apart, so a change to one here does not lose a change to the other elsewhere.
+    public static func settle(base: Listening, mine: Listening, theirs: Listening) -> (value: Listening, send: Bool) {
+        let speed = settle(base: base.speed, mine: mine.speed, theirs: theirs.speed), sound = settle(base: base.sound, mine: mine.sound, theirs: theirs.sound)
+        return (Listening(speed: speed.value, sound: sound.value), speed.send || sound.send)
+    }
+
+    /// Why a round did not finish, in words for the listener.
+    public static func trouble(mac: Bool, problem: StepTrouble) -> String {
+        guard mac else { return problem == .refused ? "The server did not accept the sign-in. Disconnect, then add it again." : "The server cannot be reached just now." }
+        switch problem {
+        case .refused: return "VoxCarrel no longer knows this iPhone. Disconnect, then connect again."
+        case .notServing: return "VoxCarrel on your Mac is not serving players just now."
+        case .noLibrary: return "No library is open in VoxCarrel on your Mac."
+        case .unreachable: return "Your Mac cannot be reached just now."
+        }
     }
 
     /// One value kept on both sides. `base` is what both had when last in step.

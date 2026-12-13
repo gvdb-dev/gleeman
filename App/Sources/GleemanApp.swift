@@ -11,7 +11,11 @@ import UniformTypeIdentifiers
         WindowGroup {
             if let model = Model.shared {
                 Root(model: model)
-                    .onOpenURL { url in Task { await model.add([url], move: false) } }
+                    .onOpenURL { url in
+                        if model.extensions.onLink.contains(where: { $0(model, url) }) { return }
+                        Task { await model.add([url], move: false) }
+                    }
+                    .background { model.extensions.behind?(model) }
             } else {
                 ContentUnavailableView("The library could not be read", systemImage: "exclamationmark.triangle",
                                        description: Text("Nothing has been changed or deleted. The file is library.json in Gleeman's folder."))

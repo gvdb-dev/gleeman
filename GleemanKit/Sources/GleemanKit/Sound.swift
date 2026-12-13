@@ -110,6 +110,15 @@ public enum SoundScope: String, CaseIterable, Sendable {
     }
 }
 
+public enum Narrators {
+    /// The people a book says read it: "A, B", "A & B" and "A and B" are two.
+    public static func names(_ said: String) -> [String] {
+        var text = said
+        for join in [";", "&", "/", " and ", " AND ", " And "] { text = text.replacingOccurrences(of: join, with: ",") }
+        return text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+}
+
 /// The sounds chosen for all books and for narrators. A book's own is kept with the book.
 public struct SoundChoices: Codable, Equatable, Sendable {
     public var all = Sound(.asRecorded)
@@ -119,14 +128,16 @@ public struct SoundChoices: Codable, Equatable, Sendable {
 
     private func key(_ book: Book) -> String { book.narrator.trimmingCharacters(in: .whitespaces).lowercased() }
 
-    public func hasNarrator(_ book: Book) -> Bool { !key(book).isEmpty }
+    /// A book read by one person. One read by two or more has no narrator sound: its own, or the one for all books.
+    public func hasNarrator(_ book: Book) -> Bool { Narrators.names(book.narrator).count == 1 }
+    private func narrator(_ book: Book) -> Sound? { hasNarrator(book) ? narrators[key(book)] : nil }
 
     /// The most specific wins: the book's own, then its narrator's, then the one for all books.
-    public func sound(for book: Book) -> Sound { book.sound ?? narrators[key(book)] ?? all }
+    public func sound(for book: Book) -> Sound { book.sound ?? narrator(book) ?? all }
 
     /// Where the sound a book plays with comes from.
     public func scope(for book: Book) -> SoundScope {
-        book.sound != nil ? .book : narrators[key(book)] != nil ? .narrator : .all
+        book.sound != nil ? .book : narrator(book) != nil ? .narrator : .all
     }
 
     /// Chooses a sound for the book, its narrator or all books. Choosing for a wider group clears the narrower

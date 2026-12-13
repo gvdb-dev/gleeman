@@ -42,6 +42,8 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     public var added: Date
     public var lastPlayed: Date?
     public var finished: Bool
+    /// When "finished" was last set or cleared, here or on another device. Nil for a book it was never set on.
+    public var finishedAt: Date?
     /// Nil means the speed set for all books.
     public var speed: Double?
     /// Nil means the sound of its narrator, or of all books.
@@ -50,6 +52,8 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     public var link: BookLink?
     /// The listener's own choice to keep a linked book on this phone, or not. Nil means Gleeman decides.
     public var keep: Bool?
+    /// "Even out the volume" for this book alone. Nil means the switch for all books.
+    public var evenVolume: Bool?
 
     public init(id: UUID = UUID(), title: String, author: String, narrator: String, series: String? = nil, seriesNumber: Double? = nil,
                 files: [BookFile], chapters: [Chapter], hasCover: Bool, added: Date = .now, lastPlayed: Date? = nil,
@@ -74,4 +78,14 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
 
     /// A linked book whose file has never been fetched, so only its file name is known.
     public var isWaiting: Bool { link != nil && duration == 0 }
+
+    /// Marks the book finished, or not, and notes when. Saying what it already is changes nothing.
+    public mutating func setFinished(_ now: Bool, at: Date = .now) {
+        guard now != finished else { return }
+        finished = now
+        finishedAt = at
+    }
+
+    /// Whether the volume is evened out for this book: its own choice, else the switch for all books.
+    public func evens(app: Bool) -> Bool { evenVolume ?? app }
 }

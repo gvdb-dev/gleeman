@@ -221,7 +221,7 @@ import UIKit
             if player.book?.id == book.id { player.pause(); player.seek(to: 0) }
             try? await places.save(Place(), for: book.id)
         }
-        try? await library.update(book.id) { $0.finished = finished }
+        try? await library.update(book.id) { $0.setFinished(finished) }
         await tidyCopies()
     }
 

@@ -117,7 +117,7 @@ enum SleepLength: Equatable {
         item.audioTimePitchAlgorithm = .timeDomain
         sound = Settings.sounds.sound(for: book)
         soundScope = Settings.sounds.scope(for: book)
-        await SoundTap.prepare(item, state: SoundState(sound: sound, evens: Settings.evenVolume), log: log)
+        await SoundTap.prepare(item, state: SoundState(sound: sound, evens: evens), log: log)
         await onItem(item, book)
         player.replaceCurrentItem(with: item)
         await player.seek(to: CMTime(seconds: place, preferredTimescale: 600))
@@ -130,13 +130,16 @@ enum SleepLength: Equatable {
         MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
     }
 
+    /// Whether the volume is evened out for the open book: its own choice, else the switch for all books.
+    private var evens: Bool { book?.evens(app: Settings.evenVolume) ?? Settings.evenVolume }
+
     /// The "Even out the volume" switch or the sound for all books was changed in Settings.
     func soundSettingsChanged() {
         if let book {
             sound = Settings.sounds.sound(for: book)
             soundScope = Settings.sounds.scope(for: book)
         }
-        SoundTap.changed(player.currentItem, state: SoundState(sound: sound, evens: Settings.evenVolume), log: log)
+        SoundTap.changed(player.currentItem, state: SoundState(sound: sound, evens: evens), log: log)
     }
 
     /// Chooses the sound for this book, its narrator or all books. It is heard at once. While a slider is
@@ -144,7 +147,7 @@ enum SleepLength: Equatable {
     func setSound(_ new: Sound, for scope: SoundScope, keep: Bool = true) {
         guard var book else { return }
         sound = new
-        SoundTap.changed(player.currentItem, state: SoundState(sound: new, evens: Settings.evenVolume), log: log)
+        SoundTap.changed(player.currentItem, state: SoundState(sound: new, evens: evens), log: log)
         guard keep else { return }
         var choices = Settings.sounds
         choices.choose(new, for: scope, book: &book)
@@ -180,7 +183,7 @@ enum SleepLength: Equatable {
         player.volume = 1
         player.playImmediately(atRate: Float(speed))
         Task {
-            try? await library.update(book.id) { $0.lastPlayed = .now; if $0.finished { $0.finished = false } }
+            try? await library.update(book.id) { $0.lastPlayed = .now; $0.setFinished(false) }
             onChange()
         }
     }
@@ -327,7 +330,7 @@ enum SleepLength: Equatable {
         guard let book else { return }
         pause()
         Task {
-            try? await library.update(book.id) { $0.finished = true }
+            try? await library.update(book.id) { $0.setFinished(true) }
             await log.write("book finished")
             onChange()
             onFinish(book)
