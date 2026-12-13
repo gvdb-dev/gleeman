@@ -489,6 +489,7 @@ struct SeriesList: View {
         let fraction = model.fraction(of: book), seconds = model.seconds(into: book)
         let playing = model.player.book?.id == book.id && model.player.isPlaying
         let begun = !book.finished && fraction > 0.005
+        let marks = SeriesRow.marks(next: current, begun: begun, finished: book.finished)
         return HStack(spacing: 13) {
             HStack(spacing: 13) {
                 Text(book.seriesNumber.map(numberWords) ?? "").font(.system(size: 17, weight: .semibold)).foregroundStyle(.secondary).monospacedDigit()
@@ -497,7 +498,7 @@ struct SeriesList: View {
                     .overlay(alignment: .topTrailing) { CloudMark(model: model, book: book, size: 22).padding(-7) }.shadow(color: .black.opacity(0.2), radius: 6, y: 4)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(book.title).font(.system(size: 17, weight: .semibold)).lineLimit(2)
-                    Text(model.whereLine(book) ?? (book.isWaiting ? "Not fetched yet" : book.finished ? "Finished · \(Words.length(book.duration))" : begun ? "\(Words.length(book.duration - seconds)) left" : Words.length(book.duration)))
+                    Text("\(Text(marks.next ? "Next \u{00B7} " : "").fontWeight(.semibold).foregroundStyle(Color.primary))\(model.whereLine(book) ?? (book.isWaiting ? "Not fetched yet" : book.finished ? "Finished · \(Words.length(book.duration))" : begun ? "\(Words.length(book.duration - seconds)) left" : Words.length(book.duration)))")
                         .font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                     if begun { ProgressView(value: fraction).tint(.primary).frame(width: 120).padding(.top, 5) }
                 }
@@ -512,12 +513,13 @@ struct SeriesList: View {
                     if playing { model.player.pause() } else { Task { await model.play(book) } }
                 } label: {
                     Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 14)).frame(width: 40, height: 40)
-                        .background(current ? AnyShapeStyle(Color.primary) : AnyShapeStyle(Theme.field), in: .circle)
-                        .foregroundStyle(current ? Theme.ground : Color.primary)
+                        .background(marks.dark ? AnyShapeStyle(Color.primary) : AnyShapeStyle(Theme.field), in: .circle)
+                        .foregroundStyle(marks.dark ? Theme.ground : Color.primary)
                 }
                 .accessibilityLabel(playing ? "Pause \(book.title)" : "Play \(book.title)")
             }
         }
+        .accessibilityValue(marks.next ? "Next" : marks.dark ? "Under way" : "")
         .padding(.vertical, 11)
         .contextMenu { BookMenu(model: model, book: book, removing: $removing) }
         .accessibilityElement(children: .contain)

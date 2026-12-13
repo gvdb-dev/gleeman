@@ -106,3 +106,15 @@ private func book(_ title: String, series: String? = nil, number: Double? = nil,
         #expect(Shelf.book(for: listed, connection: UUID(), id: UUID()).link?.size == 402_000_000)
     }
 }
+
+@Suite struct SeriesRowTests {
+    @Test func darkMeansUnderWayAndNextIsSaidInWords() {
+        // The next book, not started: the word, and a plain button.
+        #expect(SeriesRow.marks(next: true, begun: false, finished: false) == SeriesRow.Marks(dark: false, next: true))
+        // A book under way: a dark button. It needs no word, its bar says it.
+        #expect(SeriesRow.marks(next: true, begun: true, finished: false) == SeriesRow.Marks(dark: true, next: false))
+        #expect(SeriesRow.marks(next: false, begun: true, finished: false) == SeriesRow.Marks(dark: true, next: false), "a second book under way is dark too")
+        #expect(SeriesRow.marks(next: false, begun: false, finished: false) == SeriesRow.Marks(dark: false, next: false))
+        #expect(SeriesRow.marks(next: true, begun: true, finished: true) == SeriesRow.Marks(dark: false, next: false))
+    }
+}

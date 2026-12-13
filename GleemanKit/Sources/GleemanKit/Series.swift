@@ -115,3 +115,17 @@ public func gapWords(_ missing: [Int]) -> String? {
 public func numberWords(_ number: Double) -> String {
     number == number.rounded() ? String(Int(number)) : String(number)
 }
+
+/// How a book's row in a series list is marked.
+public enum SeriesRow {
+    public struct Marks: Equatable, Sendable {
+        /// A dark play button: the book is under way.
+        public var dark: Bool
+        /// The word "Next": the book to hear next, when it has not been started.
+        public var next: Bool
+    }
+
+    public static func marks(next: Bool, begun: Bool, finished: Bool) -> Marks {
+        Marks(dark: begun && !finished, next: next && !begun && !finished)
+    }
+}
