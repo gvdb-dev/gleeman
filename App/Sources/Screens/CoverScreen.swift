@@ -78,9 +78,11 @@ struct CoverScreen: View {
                     if let menu {
                         // The Sound panel leaves play, skip and Mark working beneath it; the other menus close on any touch outside.
                         Color.black.opacity(0.32).ignoresSafeArea().allowsHitTesting(menu != .sound).onTapGesture { self.menu = nil }
-                        if menu == .sound { Color.clear.contentShape(.rect).padding(.bottom, 196).onTapGesture { self.menu = nil } }
+                        // Without the wide Mark button the controls sit 86 points lower, and so do the menus.
+                        let drop: CGFloat = player.markButton == .large ? 0 : 86
+                        if menu == .sound { Color.clear.contentShape(.rect).padding(.bottom, 196 - drop).onTapGesture { self.menu = nil } }
                         Group { if menu == .speed { speedMenu } else if menu == .sleep { sleepMenu } else { SoundPanel(model: model) } }
-                            .padding(.horizontal, 20).padding(.bottom, menu == .sound ? 196 : 208)
+                            .padding(.horizontal, 20).padding(.bottom, (menu == .sound ? 196 : 208) - drop)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: menu == .speed ? .bottomLeading : menu == .sleep ? .bottomTrailing : .bottom)
                             .transition(.scale(scale: 0.9, anchor: menu == .speed ? .bottomLeading : menu == .sleep ? .bottomTrailing : .bottom).combined(with: .opacity))
                     }
@@ -155,6 +157,13 @@ struct CoverScreen: View {
                 .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel("Sound, \(player.sound.preset.name)")
                 Button { sheet = .chapters } label: { Image(systemName: "list.bullet").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44) }
                     .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel("Chapters")
+                if player.markButton == .small {
+                    Button { Task { await model.marking.mark(from: .button, pressed: .now) } } label: {
+                        Image(systemName: model.marked ? "checkmark" : "bookmark.fill").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
+                            .background(model.marked ? Color(red: 0.969, green: 0.835, blue: 0.4) : Theme.mark, in: .circle).foregroundStyle(Theme.markInk)
+                    }
+                    .accessibilityLabel("Mark").animation(.snappy(duration: 0.15), value: model.marked)
+                }
                 Button { sheet = .marks } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "bookmark.fill").font(.system(size: 14))
@@ -220,6 +229,7 @@ struct CoverScreen: View {
                 Spacer(minLength: 0)
                 sleepChip
             }
+            if player.markButton == .large {
             Button { Task { await model.marking.mark(from: .button, pressed: .now) } } label: {
                 HStack(spacing: 9) {
                     Image(systemName: model.marked ? "checkmark" : "bookmark.fill").font(.system(size: 18, weight: .semibold))
@@ -232,6 +242,7 @@ struct CoverScreen: View {
             }
             .accessibilityLabel("Mark")
             .animation(.snappy(duration: 0.15), value: model.marked)
+            }
         }
     }
 

@@ -54,6 +54,8 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     public var keep: Bool?
     /// "Even out the volume" for this book alone. Nil means the switch for all books.
     public var evenVolume: Bool?
+    /// How big the Mark button is while this book plays. Nil means the size chosen for new books.
+    public var markButton: MarkButton?
     /// A sound VoxCarrel suggests for this book. Shown in the Sound panel, and never played until the listener picks it.
     public var suggested: Sound?
 
@@ -90,4 +92,24 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
 
     /// Whether the volume is evened out for this book: its own choice, else the switch for all books.
     public func evens(app: Bool) -> Bool { evenVolume ?? app }
+    public func markButton(app: MarkButton) -> MarkButton { markButton ?? app }
+}
+
+/// How big the Mark button is on the playing screen. Marking from the Action Button, headphones, the lock screen and the car is never affected.
+public enum MarkButton: String, Codable, CaseIterable, Sendable {
+    case large, small, hidden
+
+    /// What a saved setting says. Anything else is the large button.
+    public init(saved: String?) { self = saved.flatMap(MarkButton.init(rawValue:)) ?? .large }
+
+    public var name: String {
+        switch self {
+        case .large: "Large"
+        case .small: "Small"
+        case .hidden: "Hidden"
+        }
+    }
+
+    /// The small bar keeps its round Mark button unless the book hides marking.
+    public var showsOnSmallBar: Bool { self != .hidden }
 }

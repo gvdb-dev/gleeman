@@ -188,7 +188,7 @@ struct MiniBar: View {
                 }
                 .foregroundStyle(.primary)
                 .accessibilityLabel(model.player.isPlaying ? "Pause" : "Play")
-                MarkCircle(model: model)
+                if model.player.markButton.showsOnSmallBar { MarkCircle(model: model) }
             }
             .padding(.leading, 12).padding(.trailing, 10)
             .frame(height: 68)

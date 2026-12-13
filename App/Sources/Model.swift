@@ -7,7 +7,7 @@ import UIKit
     private static let saved = UserDefaults.standard
 
     static func register() {
-        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "sleepDefault": 30, "evenVolume": false, "louder": false, "keepStarted": true, "freeFinished": true])
+        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "sleepDefault": 30, "evenVolume": false, "louder": false, "markButton": "large", "keepStarted": true, "freeFinished": true])
     }
 
     static var skipBack: Double { saved.double(forKey: "skipBack") }
@@ -23,6 +23,8 @@ import UIKit
     static var sleepDefault: Int { saved.integer(forKey: "sleepDefault") }
     static var evenVolume: Bool { saved.bool(forKey: "evenVolume") }
     static var louder: Bool { saved.bool(forKey: "louder") }
+    /// The size of the Mark button for a book with no choice of its own.
+    static var markButton: MarkButton { MarkButton(saved: saved.string(forKey: "markButton")) }
     /// A linked book is copied to this phone when it is started.
     static var keepStarted: Bool { saved.bool(forKey: "keepStarted") }
     /// A linked book's copy is freed when the book is finished.

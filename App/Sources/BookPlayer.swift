@@ -162,6 +162,21 @@ enum SleepLength: Equatable {
         }
     }
 
+    /// The size of the Mark button while the open book plays.
+    var markButton: MarkButton { book?.markButton(app: Settings.markButton) ?? Settings.markButton }
+
+    /// The listener's choice of Mark button for the open book.
+    func setMarkButton(_ size: MarkButton) {
+        guard var book else { return }
+        book.markButton = size
+        self.book = book
+        Task {
+            try? await library.update(book.id) { $0.markButton = size }
+            await log.write("mark button", ["for": "book", "size": size.rawValue])
+            onChange()
+        }
+    }
+
     /// "Even out the volume" for the open book alone: on, off, or nil for the switch for all books. It is heard at once.
     func setEvenVolume(_ own: Bool?) {
         guard var book else { return }

@@ -77,6 +77,31 @@ struct MarksScreen: View {
     @State private var copied = false
     @State private var trimming: Mark?
 
+    /// The size of the Mark button for this book. The chosen size is dark: yellow is for marks only.
+    private var size: some View {
+        let chosen = model.player.markButton
+        return VStack(alignment: .leading, spacing: 0) {
+            Text("Mark button in this book").font(.system(size: 16, weight: .semibold))
+            HStack(spacing: 0) {
+                ForEach(MarkButton.allCases, id: \.self) { each in
+                    Button { model.player.setMarkButton(each) } label: {
+                        Text(each.name).font(.system(size: 15, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 36)
+                            .background(each == chosen ? Color.primary : .clear, in: .rect(cornerRadius: 10))
+                            .foregroundStyle(each == chosen ? Theme.paper : Color.primary)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(each == chosen ? .isSelected : [])
+                }
+            }
+            .padding(2).background(Color.primary.opacity(0.07), in: .rect(cornerRadius: 12)).padding(.top, 10)
+            Text("The Action Button, headphones and the car still mark.").font(.system(size: 13)).foregroundStyle(.secondary).padding(.top, 8)
+        }
+        .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 12)
+        .background(Theme.field, in: .rect(cornerRadius: 18))
+        .animation(.snappy(duration: 0.15), value: chosen)
+    }
+
     var body: some View {
         if let book = model.player.book {
             let marks = model.openMarks, new = marks.filter { !$0.reviewed }, kept = marks.filter(\.reviewed)
@@ -100,6 +125,7 @@ struct MarksScreen: View {
                     .accessibilityLabel("Close")
                 }
                 .padding(.horizontal, 24).padding(.top, 26).padding(.bottom, 14)
+                size.padding(.horizontal, 24).padding(.bottom, 10)
                 if marks.isEmpty && binned.isEmpty {
                     VStack(spacing: 12) {
                         Text("Nothing marked yet.").font(.system(size: 26, design: .serif))

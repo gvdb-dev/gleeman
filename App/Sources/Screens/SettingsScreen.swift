@@ -19,6 +19,7 @@ struct SettingsScreen: View {
     @AppStorage("markLength") private var markLength = 30.0
     @AppStorage("markSound") private var markSound = true
     @AppStorage("nextTrackMarks") private var nextTrackMarks = false
+    @AppStorage("markButton") private var markButton = "large"
     @AppStorage("appearance") private var appearance = "system"
     @State private var allSound = Settings.sounds.all.preset
     @State private var query = ""
@@ -55,6 +56,7 @@ struct SettingsScreen: View {
                     ("Go back a little after a pause", AnyView(toggle($restartEarlier)), "A few seconds after a break, more after a day."),
                 ])
                 group("Marks", [
+                    ("Mark button for new books", AnyView(choice($markButton, MarkButton.allCases.map(\.rawValue)) { MarkButton(saved: $0).name }), "Each book can have its own size, chosen at the top of its marks."),
                     ("A mark keeps the last", AnyView(choice($markLength, [15.0, 30, 45, 60]) { "\(Int($0)) s" }), nil),
                     ("Sound when a mark is made", AnyView(toggle($markSound)), nil),
                     ("Next track on headphones makes a mark", AnyView(toggle($nextTrackMarks)), "Instead of going to the next chapter."),
