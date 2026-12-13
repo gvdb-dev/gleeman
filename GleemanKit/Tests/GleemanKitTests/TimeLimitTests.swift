@@ -27,4 +27,26 @@ struct TimeLimitTests {
         #expect(book.stretches(of: 140...900) == [Book.Stretch(file: 1, from: 40, to: 50)])
         #expect(book.stretches(of: 200...300).isEmpty)
     }
+
+    @Test func workThatHangsOnceIsTriedAgainAndSaysSo() async throws {
+        let tries = Counter(), gaveUp = Counter()
+        let answer = try await twice(giveUpAfter: 0.2, gaveUp: { gaveUp.add() }) { () async throws -> Int in
+            if tries.add() == 1 { try await Task.sleep(for: .seconds(30)) }
+            return 7
+        }
+        #expect(answer == 7 && tries.count == 2 && gaveUp.count == 1)
+    }
+
+    @Test func workThatAnswersInTimeIsDoneOnce() async throws {
+        let tries = Counter(), gaveUp = Counter()
+        let answer = try await twice(giveUpAfter: 5, gaveUp: { gaveUp.add() }) { () async throws -> Int in tries.add() }
+        #expect(answer == 1 && tries.count == 1 && gaveUp.count == 0)
+    }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    var count: Int { lock.withLock { value } }
+    @discardableResult func add() -> Int { lock.withLock { value += 1; return value } }
 }

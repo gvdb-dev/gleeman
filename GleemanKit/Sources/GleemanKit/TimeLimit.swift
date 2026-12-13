@@ -27,6 +27,19 @@ public func withTimeLimit<T: Sendable>(_ seconds: Double, _ work: @escaping @Sen
     }
 }
 
+/// Does some work with a time limit, and once more when the limit ran out the first time. `gaveUp` is told each time it did.
+public func twice<T: Sendable>(giveUpAfter seconds: Double, gaveUp: @escaping @Sendable () -> Void = {}, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+    do {
+        return try await withTimeLimit(seconds, work)
+    } catch is TimedOut {
+        gaveUp()
+        do { return try await withTimeLimit(seconds, work) } catch let late as TimedOut {
+            gaveUp()
+            throw late
+        }
+    }
+}
+
 /// The first answer given is the one that counts.
 private final class Answer<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()

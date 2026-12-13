@@ -33,7 +33,7 @@ import UIKit
     @ObservationIgnored private var lining: Task<Void, Never>?
     @ObservationIgnored private var turn = 0
     /// A piece of five minutes has been seen to take four seconds. This long, and it has stopped.
-    private static let patience = 90.0
+    private static let patience = 45.0
 
     /// The simulator cannot turn speech into words. There, for looking at the screens, the words can come from a file.
     @ObservationIgnored private var standIn: [TimedWord]?
@@ -267,9 +267,11 @@ import UIKit
             // The piece being listened to comes first, so its words are on the page in seconds.
             var pieces = ReadAlongOrder.pieces(of: start...end)
             if let playing = pieces.firstIndex(where: { $0.contains(model.player.place) }) { pieces = Array(pieces[playing...] + pieces[..<playing]) }
-            var heard: [TimedWord] = [], made = TextMap()
+            var heard: [TimedWord] = [], made = TextMap(), slowest = 0.0
             for piece in pieces {
+                let from = Date.now
                 heard += try await words(in: book, piece)
+                slowest = max(slowest, Date.now.timeIntervalSince(from))
                 try Task.checkCancellation()
                 let all = heard.sorted { $0.start < $1.start }
                 made = await Task.detached { TextMap.make(heard: all, text: text, within: within) }.value
@@ -280,7 +282,7 @@ import UIKit
             guard open == book.id else { return }
             map = await store.map(book.id)
             done.insert(chapter)
-            await model.log.write("lined up", ["chapter": String(chapter), "seconds": String(Int(end - start)), "took": String(format: "%.1f", Date.now.timeIntervalSince(began)), "coverage": String(format: "%.2f", made.coverage), "anchors": String(made.anchors.count)])
+            await model.log.write("lined up", ["chapter": String(chapter), "seconds": String(Int(end - start)), "took": String(format: "%.1f", Date.now.timeIntervalSince(began)), "coverage": String(format: "%.2f", made.coverage), "anchors": String(made.anchors.count), "pieces": String(pieces.count), "slowest piece": String(format: "%.1f", slowest)])
         } catch is CancellationError {
             map = kept
         } catch {
@@ -297,7 +299,10 @@ import UIKit
         var found: [TimedWord] = []
         for stretch in book.stretches(of: range) {
             let url = model.library.folder(for: book.id).appending(path: book.files[stretch.file].name), offset = book.offset(ofFile: stretch.file)
-            let words = try await transcriber.words(in: url, from: stretch.from, to: stretch.to, giveUpAfter: Self.patience)
+            let log = model.log, at = String(Int(stretch.from + offset))
+            let words = try await transcriber.words(in: url, from: stretch.from, to: stretch.to, giveUpAfter: Self.patience) {
+                Task { await log.write("listening stalled", ["at": at, "after": String(Int(Self.patience))]) }
+            }
             found += words.map { TimedWord(text: $0.text, start: $0.start + offset, end: $0.end + offset) }
         }
         return found
