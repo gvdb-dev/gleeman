@@ -1,6 +1,6 @@
 # Gleeman
 
-An iPhone audiobook player for files you own, and for keeping what you heard.
+An iPhone audiobook player for files you own, built around one thing other players leave out: highlighting what you hear.
 
 > **Status:** early. It builds and runs from source on an iPhone. It is not in the App Store yet.
 
@@ -12,25 +12,48 @@ An iPhone audiobook player for files you own, and for keeping what you heard.
 
 The books shown are in the public domain, and their covers were drawn for these pictures.
 
-## What it is for
+## Why it exists
 
-- **Your own files.** DRM-free M4B, M4A and MP3. Protected files, such as Audible's AAX, will not play.
-- **One button to keep a moment.** A press saves the place and the last half minute, in the book's own words, so it can be done without looking at the phone.
-- **Works alone.** No account, no server, and nothing leaves the phone.
+I highlight what I read. A line in an ebook takes one touch to keep, and it ends up with my notes. Audiobooks never had that. A sentence worth keeping would go by and it was gone: no words to copy, at best a bookmark with a time on it. That was the largest hole in how I keep what I take from books.
+
+Gleeman was designed to close it. One press keeps the moment in the book's own words, and those words can leave the phone as highlights, like the ones from an ebook.
+
+The rest is the audiobook player I always wanted, made with care for books and for listening: the good ideas from the players I have used, in one place, for files that are mine.
 
 The name is from the Old English *gleoman*, a travelling minstrel who told stories from hall to hall.
 
+## What it is for
+
+- **Highlighting an audiobook.** Press Mark and the place and the last half minute are kept, written out in the book's own words. It works from the lock screen, the Action Button, headphones or the car, so it can be done without looking at the phone.
+- **Your own files.** DRM-free M4B, M4A and MP3. Protected files, such as Audible's AAX, will not play.
+- **Works alone.** No account, no server, and nothing leaves the phone unless you send it.
+- **Better with VoxCarrel.** With [VoxCarrel](https://voxcarrel.com) on your Mac, each app does more. See [Gleeman and VoxCarrel](#gleeman-and-voxcarrel).
+
 ## What works today
 
-- **Library.** Add files from the Files app, by sharing, or by AirDrop. Search by title, author, narrator or series. Books in a series sit together as a stack, in reading order.
-- **Listening.** Chapters, speed for one book or for all, a sleep timer, skip back and forward, and a place that is kept for every book. After a pause it starts a few seconds earlier.
 - **Marks.** Press Mark on the screen, on the lock screen, or with the Action Button through the "Mark this" shortcut. Headphones' next track button can make a mark too, if you turn that on. Each mark keeps the words that were spoken, written out on the phone itself, and can be played back, given a note, or binned.
+- **Marks that leave the phone.** Send a book's marks as a file, as a Markdown note, or as plain text.
+- **Library.** Add files from the Files app, by sharing, or by AirDrop, or link a folder and leave the books where they are. Search by title, author, narrator or series. Books in a series sit together as a stack, in reading order, and the next one is offered when you finish. A folder of numbered files is one book.
+- **Listening.** Chapters, speed for one book or for all, a sleep timer that can stop at the end of a chapter, skip back and forward, and a place that is kept for every book. After a pause it starts a few seconds earlier, more after a day.
+- **Sound.** Six presets, for one book or for all, and a switch that evens out the volume.
+- **CarPlay.**
+
+Much of this is new and has been checked in the Simulator more than on the road.
+
+## Gleeman and VoxCarrel
+
+[VoxCarrel](https://voxcarrel.com) is a library manager for the Mac, from the same maker. Gleeman is designed to work without it. Together, each makes the other better.
+
+- **What VoxCarrel gives Gleeman.** Books that arrive in order: one tidy file with its chapters named, its cover and its series, sent from the Mac by AirDrop.
+- **What Gleeman gives VoxCarrel.** The highlights an audiobook never had. Marks go to the Mac as a file and join the book's other highlights, beside the ones from its ebook, and from there go on to Markdown, Obsidian or Bear.
+- **By itself, with Pro.** The two keep in step over your own network: your books, your place, what you have finished and your marks, with nothing to send by hand.
+
+VoxCarrel's side of this is built and will be in a release after 1.0.2. Gleeman also works with [Audiobookshelf](https://www.audiobookshelf.org) servers.
 
 ## What is planned
 
-- Trimming a mark by the word, and exporting marks.
-- CarPlay.
-- Working with [Audiobookshelf](https://www.audiobookshelf.org) servers and with [VoxCarrel](https://voxcarrel.com), a library manager for the Mac.
+- Trimming a mark by the word.
+- An App Store release.
 
 ## Building it
 
@@ -54,7 +77,7 @@ For a build on a phone, copy `App/Local.example.xcconfig` to `App/Local.xcconfig
 
 ## Free and Pro
 
-The code here builds a working free app. The App Store version will add a paid Pro part, which is closed source and kept elsewhere.
+The code here builds a working free app: the player, marks, and sending marks by hand are all in it. The App Store version will add a paid Pro part, a one-off unlock, which is closed source and kept elsewhere. Pro is for what happens by itself: keeping in step with VoxCarrel or an Audiobookshelf server, and sending marks to Readwise.
 
 ## Contributing
 
