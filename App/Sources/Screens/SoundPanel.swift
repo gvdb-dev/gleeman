@@ -16,13 +16,16 @@ struct SoundPanel: View {
                 sliders(model) { custom = false }
             } else {
                 Text("Sound").font(.system(size: 22, weight: .bold)).padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 10)
-                ForEach(SoundPreset.allCases.filter { $0 != .custom || sliders != nil || player.sound.preset == .custom }, id: \.self) { preset in
-                    row(preset, on: player.sound.preset == preset, opens: preset == .custom && sliders != nil)
+                let suggested = player.book?.suggested?.preset
+                ForEach(SoundPreset.allCases.filter { $0 != .custom || sliders != nil || player.sound.preset == .custom || suggested == .custom }, id: \.self) { preset in
+                    row(preset, on: player.sound.preset == preset, opens: preset == .custom && sliders != nil, suggested: suggested == preset)
                 }
             }
             Divider().overlay(.white.opacity(0.2)).padding(.horizontal, 16).padding(.top, 8)
             Text("Use for").font(.system(size: 15)).opacity(0.6).padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
             scopes.padding(.horizontal, 16)
+            Divider().overlay(.white.opacity(0.2)).padding(.horizontal, 16).padding(.top, 12)
+            volume.padding(.horizontal, 16).padding(.top, 10)
         }
         .padding(.vertical, 16)
         .frame(maxWidth: .infinity)
@@ -35,11 +38,32 @@ struct SoundPanel: View {
         }
     }
 
-    private func row(_ preset: SoundPreset, on: Bool, opens: Bool) -> some View {
+    /// "Even out the volume", as the switch for all books has it until it is turned here for this book alone.
+    private var volume: some View {
+        let player = model.player, own = player.book?.evenVolume
+        let on = Binding(get: { player.book?.evens(app: Settings.evenVolume) ?? Settings.evenVolume }, set: { player.setEvenVolume($0) })
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Even out the volume").font(.system(size: 17, weight: .semibold))
+                HStack(spacing: 4) {
+                    Text(own == nil ? "As for all books." : "For this book only.").opacity(0.62)
+                    if own != nil {
+                        Button { player.setEvenVolume(nil) } label: { Text("Same as all books").underline().frame(minHeight: 30).contentShape(.rect) }.buttonStyle(.plain)
+                    }
+                }
+                .font(.system(size: 13)).frame(height: 18)
+            }
+            Spacer(minLength: 0)
+            Toggle("Even out the volume", isOn: on).labelsHidden().toggleStyle(PanelSwitch())
+        }
+        .foregroundStyle(.white)
+    }
+
+    private func row(_ preset: SoundPreset, on: Bool, opens: Bool, suggested: Bool) -> some View {
         let player = model.player
         return Button {
             if preset == .custom {
-                player.setSound(player.sound.customised(), for: scope)
+                player.setSound(player.sound.customising(suggested: player.book?.suggested), for: scope)
                 if opens { custom = true }
             } else {
                 player.setSound(Sound(preset), for: scope)
@@ -51,6 +75,10 @@ struct SoundPanel: View {
                     Text(preset.note).font(.system(size: 13)).opacity(0.62).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 Spacer(minLength: 0)
+                if suggested {
+                    Text("Suggested").font(.system(size: 12, weight: .semibold)).padding(.horizontal, 9).frame(height: 24)
+                        .overlay { Capsule().strokeBorder((on ? Color.black : Color.white).opacity(0.5)) }
+                }
                 if opens { Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).opacity(0.6) }
             }
             .padding(.horizontal, 12).frame(height: 50)
@@ -59,7 +87,7 @@ struct SoundPanel: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain).padding(.horizontal, 8)
-        .accessibilityLabel(preset.name).accessibilityHint(preset.note).accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityLabel(suggested ? "\(preset.name), suggested by VoxCarrel" : preset.name).accessibilityHint(preset.note).accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// This book, this narrator or all books. Picking one moves the sound now playing to it.
@@ -87,5 +115,20 @@ struct SoundPanel: View {
         }
         .padding(2)
         .background(.white.opacity(0.13), in: .rect(cornerRadius: 13))
+    }
+}
+
+/// A switch on the dark panel: dark when on, as the app's other switches are, with a rim so it reads against the panel.
+private struct PanelSwitch: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { withAnimation(.snappy(duration: 0.2)) { configuration.isOn.toggle() } } label: {
+            Capsule().fill(configuration.isOn ? Color(white: 0.05) : Color.white.opacity(0.22))
+                .overlay { if configuration.isOn { Capsule().strokeBorder(.white.opacity(0.5), lineWidth: 1.5) } }
+                .frame(width: 51, height: 31)
+                .overlay(alignment: configuration.isOn ? .trailing : .leading) { Circle().fill(.white).frame(width: 27, height: 27).padding(2) }
+                .frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
     }
 }

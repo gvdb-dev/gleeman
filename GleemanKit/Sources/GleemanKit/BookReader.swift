@@ -25,6 +25,8 @@ public struct Found: Equatable, Sendable {
     /// The file's own title, when it is one part of a book.
     public var part: String?
     public var track: Int?
+    /// A sound suggested for the book, from a tag VoxCarrel wrote.
+    public var sound: Sound?
 
     public init(title: String? = nil, author: String? = nil, narrator: String? = nil, series: String? = nil, seriesNumber: Double? = nil,
                 chapters: [RawChapter] = [], duration: Double, cover: Data? = nil, isProtected: Bool = false, part: String? = nil, track: Int? = nil) {
@@ -73,6 +75,8 @@ public struct AVBookReader: BookReader {
                 tags[name] = value
             }
             (found.series, found.seriesNumber) = seriesTags(tags)
+            // "com.gleeman.eq" is read by its last part, as the other tags of this kind are.
+            found.sound = tags["eq"].flatMap(Sound.suggestion(fromTag:))
             if let art = AVMetadataItem.metadataItems(from: common, filteredByIdentifier: .commonIdentifierArtwork).first {
                 found.cover = try? await art.load(.dataValue)
             }

@@ -29,9 +29,10 @@ public struct Importer: Sendable {
 
         let id = await library.id(forFingerprint: print), folder = library.folder(for: id), files = FileManager.default
         let name = url.lastPathComponent, title = found.title ?? url.deletingPathExtension().lastPathComponent
-        let book = Book(id: id, title: title, author: found.author ?? "", narrator: found.narrator ?? "", series: found.series, seriesNumber: found.seriesNumber,
+        var book = Book(id: id, title: title, author: found.author ?? "", narrator: found.narrator ?? "", series: found.series, seriesNumber: found.seriesNumber,
                         files: [BookFile(name: name, duration: found.duration, fingerprint: print)],
                         chapters: tidy(found.chapters, duration: found.duration, bookTitle: title), hasCover: found.cover != nil)
+        book.suggested = found.sound
         do {
             try? files.removeItem(at: folder)
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -66,10 +67,11 @@ public struct Importer: Sendable {
         let title = founds.compactMap(\.title).first ?? Parts.title(names: names, directory: source.lastPathComponent)
         // The files' own picture, else one beside them.
         let cover = founds.compactMap(\.cover).first ?? ["cover.jpg", "folder.jpg", "cover.png", "folder.png"].lazy.compactMap { try? Data(contentsOf: source.appending(path: $0)) }.first
-        let book = Book(id: id, title: title, author: founds.compactMap(\.author).first ?? "", narrator: founds.compactMap(\.narrator).first ?? "",
+        var book = Book(id: id, title: title, author: founds.compactMap(\.author).first ?? "", narrator: founds.compactMap(\.narrator).first ?? "",
                         series: founds.compactMap(\.series).first, seriesNumber: founds.compactMap(\.seriesNumber).first,
                         files: zip(names, zip(founds, prints)).map { BookFile(name: $0, duration: $1.0.duration, fingerprint: $1.1) },
                         chapters: Self.chapters(names: names, founds: founds, title: title), hasCover: cover != nil)
+        book.suggested = founds.compactMap(\.sound).first
         do {
             try? files.removeItem(at: folder)
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -111,7 +113,9 @@ public struct Importer: Sendable {
             let chapters = founds.count == 1 ? tidy(first.chapters, duration: first.duration, bookTitle: title) : Self.chapters(names: book.files.map(\.name), founds: founds, title: title)
             let author = founds.compactMap(\.author).first, narrator = founds.compactMap(\.narrator).first
             let series = founds.compactMap(\.series).first, number = founds.compactMap(\.seriesNumber).first
+            let suggested = founds.compactMap(\.sound).first
             try await library.update(id) {
+                $0.suggested = suggested ?? $0.suggested
                 $0.title = title
                 $0.author = author ?? $0.author
                 $0.narrator = narrator ?? $0.narrator

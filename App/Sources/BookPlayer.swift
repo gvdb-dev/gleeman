@@ -162,6 +162,19 @@ enum SleepLength: Equatable {
         }
     }
 
+    /// "Even out the volume" for the open book alone: on, off, or nil for the switch for all books. It is heard at once.
+    func setEvenVolume(_ own: Bool?) {
+        guard var book else { return }
+        book.evenVolume = own
+        self.book = book
+        SoundTap.changed(player.currentItem, state: SoundState(sound: sound, evens: evens), log: log)
+        Task {
+            try? await library.update(book.id) { $0.evenVolume = own }
+            await log.write("even volume", ["for": "book", "set": own.map { $0 ? "on" : "off" } ?? "as all books"])
+            onChange()
+        }
+    }
+
     func play() {
         guard let book else { return }
         do {

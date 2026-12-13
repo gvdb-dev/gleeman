@@ -114,6 +114,15 @@ struct ImporterTests {
         #expect(try Data(contentsOf: library.folder(for: book.id).appending(path: "cover.jpg")) == Data("jpeg".utf8))
     }
 
+    @Test func aSoundSuggestedInTheFileIsKeptAndNotChosen() async throws {
+        let library = try Library(folder: try emptyFolder())
+        var found = Found(title: "Walden", duration: 600)
+        found.sound = Sound(.lessBoom)
+        let book = try await Importer(library: library, reader: FakeReader(found: found)).add(try file(), move: false)
+        #expect(book.suggested == Sound(.lessBoom) && book.sound == nil)
+        #expect(await library.book(book.id)?.suggested == Sound(.lessBoom))
+    }
+
     @Test func aBookAddedAgainAfterRemovalKeepsItsID() async throws {
         let library = try Library(folder: try emptyFolder()), importer = Importer(library: library, reader: FakeReader())
         let first = try await importer.add(try file(), move: false)

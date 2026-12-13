@@ -148,3 +148,41 @@ private func book(narrator: String = "", sound: Sound? = nil) -> Book {
         #expect(walden.evens(app: false))
     }
 }
+
+@Suite struct SuggestedSoundTests {
+    @Test func aTagInTheFileIsReadAsASound() {
+        let tag = #"{"preset":"lessBoom","bands":[-8,-6,-2,0,0,0],"from":"lessBoom","setBy":"voxcarrel","setAt":1765531000000,"basis":"boomy room"}"#
+        #expect(Sound.suggestion(fromTag: tag) == Sound(.lessBoom))
+        var custom = Sound(.custom)
+        custom.bands = [-3, 0, 0, 4.5, 12, -12]
+        custom.from = .clearerVoice
+        #expect(Sound.suggestion(fromTag: #"{"preset":"custom","bands":[-3,0,0,4.6,40,-40],"from":"clearerVoice"}"#) == custom, "sliders are kept within reach and to half steps")
+    }
+
+    @Test func aTagThatMakesNoSenseIsNoSuggestion() {
+        #expect(Sound.suggestion(fromTag: "louder please") == nil)
+        #expect(Sound.suggestion(fromTag: #"{"preset":"disco"}"#) == nil)
+        #expect(Sound.suggestion(fromTag: #"{"preset":"custom","bands":[1,2]}"#) == nil, "custom needs its six sliders")
+        #expect(Sound.suggestion(fromTag: #"{"preset":"warmer"}"#) == Sound(.warmer), "a named preset needs no more")
+    }
+
+    @Test func customStartsFromASuggestionThatIsCustom() {
+        var suggested = Sound(.custom)
+        suggested.bands = [0, -4, 0, 3, 0, 0]
+        #expect(Sound(.warmer).customising(suggested: suggested) == suggested)
+        #expect(Sound(.warmer).customising(suggested: Sound(.lessBoom)) == Sound(.warmer).customised(), "a named suggestion has its own row")
+        var mine = Sound(.custom)
+        mine.bands = [1, 1, 1, 1, 1, 1]
+        #expect(mine.customising(suggested: suggested) == mine, "sliders already set are never replaced")
+    }
+
+    @Test func theSuggestionIsKeptWithTheBookAndIsNotPlayed() async throws {
+        var walden = book()
+        walden.suggested = Sound(.lessBoom)
+        var choices = SoundChoices()
+        choices.all = Sound(.warmer)
+        #expect(choices.sound(for: walden) == Sound(.warmer))
+        let kept = try JSONDecoder().decode(Book.self, from: JSONEncoder().encode(walden))
+        #expect(kept.suggested == Sound(.lessBoom))
+    }
+}

@@ -87,6 +87,25 @@ public struct Sound: Codable, Equatable, Sendable {
         return custom
     }
 
+    /// The sound with its sliders free to move, starting from a suggestion that is itself a set of sliders.
+    /// Sliders the listener has already set are never replaced.
+    public func customising(suggested: Sound?) -> Sound {
+        if preset != .custom, let suggested, suggested.preset == .custom { return suggested }
+        return customised()
+    }
+
+    /// The sound a tag in a book's file suggests, as VoxCarrel writes it. Nil for a tag that makes no sense.
+    public static func suggestion(fromTag text: String) -> Sound? {
+        guard let said = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+              let preset = (said["preset"] as? String).flatMap(SoundPreset.init(rawValue:)) else { return nil }
+        guard preset == .custom else { return Sound(preset) }
+        guard let bands = said["bands"] as? [NSNumber], bands.count == soundBands.count else { return nil }
+        var sound = Sound(.custom)
+        sound.from = (said["from"] as? String).flatMap(SoundPreset.init(rawValue:)).flatMap { $0 == .custom ? nil : $0 } ?? .asRecorded
+        for (band, gain) in bands.enumerated() { sound.set(band: band, to: gain.doubleValue) }
+        return sound
+    }
+
     public mutating func set(band: Int, to gain: Double) {
         guard preset == .custom, bands.indices.contains(band) else { return }
         bands[band] = min(soundReach, max(-soundReach, (gain * 2).rounded() / 2))
