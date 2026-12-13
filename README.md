@@ -48,7 +48,7 @@ Much of this is new and has been checked in the Simulator more than on the road.
 - **What Gleeman gives VoxCarrel.** The highlights an audiobook never had. Marks go to the Mac as a file and join the book's other highlights, beside the ones from its ebook, and from there go on to Markdown, Obsidian or Bear.
 - **By itself, with Pro.** The two keep in step over your own network: your books, your place, what you have finished and your marks, with nothing to send by hand.
 
-VoxCarrel's side of this is built and will be in a release after 1.0.2. Gleeman also works with [Audiobookshelf](https://www.audiobookshelf.org) servers.
+Gleeman also works with [Audiobookshelf](https://www.audiobookshelf.org) servers.
 
 ## What is planned
 
