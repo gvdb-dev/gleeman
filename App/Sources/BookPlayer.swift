@@ -14,6 +14,11 @@ enum SleepLength: Equatable {
     private(set) var book: Book?
     private(set) var isPlaying = false
     private(set) var place = 0.0
+    /// The place to the moment, for following the voice word by word. `place` only moves twice a second.
+    var placeNow: Double {
+        let seconds = player.currentTime().seconds
+        return isPlaying && seconds.isFinite ? seconds : place
+    }
     private(set) var speed = 1.0
     /// When the sleep timer stops the book, if it is on.
     private(set) var sleepEnds: Date?

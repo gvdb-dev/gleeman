@@ -26,8 +26,6 @@ public struct TextMap: Codable, Equatable, Sendable {
     /// How long the voice may go between anchors and still be mapped, and how far the text may.
     public static let longestSilence = 120.0
     public static let longestStretch = 500
-    /// Anchors closer together than this are thinned out: the place moves evenly between them anyway.
-    static let apart = 1.5
     /// For this long after the last anchor of a stretch, the voice is taken to be finishing its last words.
     static let tail = 2.0
 
@@ -89,15 +87,10 @@ public struct TextMap: Codable, Equatable, Sendable {
         // The last run reaches five words further than where it starts.
         chain.append((final.heard + run - 1, final.text + run - 1))
         var anchors: [Anchor] = []
-        for (index, link) in chain.enumerated() {
+        // Every matched word keeps its own moment, so the page can show the word being spoken.
+        for link in chain {
             let anchor = Anchor(time: said[link.heard].time, word: link.text)
-            if let kept = anchors.last {
-                guard anchor.time > kept.time, anchor.word > kept.word else { continue }
-                let next = index + 1 < chain.count ? chain[index + 1] : nil
-                // Thinned out, but never across a gap: the anchor before a jump is kept.
-                let jumps = next.map { said[$0.heard].time - anchor.time > apart * 2 || $0.text - anchor.word > 12 } ?? true
-                if anchor.time - kept.time < apart, !jumps { continue }
-            }
+            if let kept = anchors.last, anchor.time <= kept.time || anchor.word <= kept.word { continue }
             anchors.append(anchor)
         }
         var map = TextMap(anchors: anchors, seconds: seconds)

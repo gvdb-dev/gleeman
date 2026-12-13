@@ -32,6 +32,15 @@ struct ReadAlongTests {
         #expect(await again.chaptersDone(id) == [3])
     }
 
+    @Test func aMapKeptBeforeWordsHadTheirOwnTimesIsLinedUpAgain() async throws {
+        let (store, root) = store(), id = UUID()
+        let folder = root.appending(path: id.uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"map":{"anchors":[{"time":1,"word":2},{"time":3,"word":9}],"seconds":3,"covered":2},"done":[0]}"#.utf8).write(to: folder.appending(path: "read-along.json"))
+        #expect(await store.map(id) == nil)
+        #expect(await store.chaptersDone(id).isEmpty)
+    }
+
     @Test func twoChaptersMergeIntoOneMap() async throws {
         let (kept, _) = store(), id = UUID()
         let text = BookText(text: waldenPassage + "\n" + waldenSecond), first = TextWords.words(of: waldenPassage).count

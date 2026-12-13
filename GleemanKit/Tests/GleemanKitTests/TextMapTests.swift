@@ -11,6 +11,18 @@ func spoken(_ text: String, from start: Double = 0, step: Double = 0.5) -> [Time
 }
 
 struct TextMapTests {
+    @Test func aVoiceThatSlowsAndHurriesStillHasEachWordAtItsOwnTime() {
+        // Unevenly read: every fourth word is held three times as long as the others.
+        var time = 0.0
+        let heard = waldenPassage.split(separator: " ").enumerated().map { index, word in
+            defer { time += index % 4 == 0 ? 0.9 : 0.3 }
+            return TimedWord(text: String(word), start: time, end: time + 0.25)
+        }
+        let text = BookText(text: waldenPassage), map = TextMap.make(heard: heard, text: text)
+        // "Spartan-like" is one heard word and two of the text's, so the count stops before it.
+        for index in 0..<60 { #expect(map.word(atTime: heard[index].start + 0.1) == index, "word \(index)") }
+    }
+
     @Test func aTextReadAloudExactlyMapsEveryWord() {
         let text = BookText(text: waldenPassage), map = TextMap.make(heard: spoken(waldenPassage), text: text)
         #expect(map.coverage > 0.9)

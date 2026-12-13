@@ -194,6 +194,12 @@ import UIKit
         return text.sentence(atWord: word)
     }
 
+    /// The word being spoken at a place in the open book. Nil where the voice is not reading the text.
+    func word(at place: Double) -> Int? {
+        guard let text, let word = map?.word(atTime: place), text.ranges.indices.contains(word) else { return nil }
+        return word
+    }
+
     /// Where in the book a sentence is read. Nil for one that has not been lined up, or is never read.
     func place(ofSentence index: Int) -> Double? {
         guard let text, let map, text.sentences.indices.contains(index) else { return nil }

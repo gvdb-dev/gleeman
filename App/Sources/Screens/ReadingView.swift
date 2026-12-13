@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// The book's words in the cover's place, moving with the voice.
-/// The sentence being read is bright and the rest is dim. Yellow is for marks only.
+/// The sentence being read is lifted, the word being spoken is bright with a soft glow, and the rest is dim. Yellow is for marks only.
 struct ReadingView: View {
     @Bindable var model: Model
     let book: Book
@@ -30,11 +30,15 @@ struct ReadingView: View {
             }
             .padding(.horizontal, 28).padding(.top, 14).padding(.bottom, 6)
             if let text = reading.text, let shown {
-                ReadingText(text: text, shown: shown, current: reading.sentence(at: player.place), marked: reading.marked(model.openMarks), following: $following,
-                            touched: { touched = .now }) { sentence in
-                    guard let place = reading.place(ofSentence: sentence) else { return }
-                    player.seek(to: place)
-                    following = true
+                // The word moves many times a second, so it is asked for here and not from the player's slower clock.
+                TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !player.isPlaying)) { _ in
+                    let now = player.placeNow, word = reading.word(at: now)
+                    ReadingText(text: text, shown: shown, current: word.flatMap { text.sentence(atWord: $0) } ?? reading.sentence(at: player.place), word: word, speed: player.speed,
+                                marked: reading.marked(model.openMarks), following: $following, touched: { touched = .now }) { sentence in
+                        guard let place = reading.place(ofSentence: sentence) else { return }
+                        player.seek(to: place)
+                        following = true
+                    }
                 }
                 .mask {
                     // The words fade out at the top and above the controls.
@@ -82,6 +86,10 @@ private struct ReadingText: UIViewRepresentable {
     let text: BookText
     let shown: ClosedRange<Int>
     let current: Int?
+    /// The word being spoken, as its number in the text.
+    let word: Int?
+    /// How fast the book is played, so the light keeps up with a quick voice.
+    let speed: Double
     let marked: Set<Int>
     @Binding var following: Bool
     let touched: () -> Void
@@ -144,6 +152,35 @@ private struct ReadingText: UIViewRepresentable {
     final class Page: UITextView {
         var resized: (UITextView) -> Void = { _ in }
         private var last = CGSize.zero
+        /// The soft light behind the word being spoken. It lies under the words and scrolls with them.
+        let glow: UIView = {
+            let view = UIView()
+            view.backgroundColor = UIColor.white.withAlphaComponent(0.16)
+            view.layer.cornerRadius = 5
+            view.layer.cornerCurve = .continuous
+            view.isUserInteractionEnabled = false
+            view.alpha = 0
+            return view
+        }()
+
+        /// Moves the light to a word. Along a line it slides; to another line it fades across.
+        func light(_ box: CGRect?, speed: Double = 1) {
+            let pace = 1 / min(3, max(0.5, speed))
+            if glow.superview == nil { insertSubview(glow, at: 0) }
+            guard let box else {
+                UIView.animate(withDuration: 0.2) { self.glow.alpha = 0 }
+                return
+            }
+            let sameLine = glow.alpha > 0 && abs(glow.frame.midY - box.midY) < 2 && abs(glow.frame.minX - box.minX) < 160
+            if sameLine {
+                UIView.animate(withDuration: 0.14 * pace, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) { self.glow.frame = box }
+            } else {
+                UIView.animate(withDuration: 0.08 * pace, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.glow.alpha = 0 } completion: { _ in
+                    self.glow.frame = box
+                    UIView.animate(withDuration: 0.1 * pace, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.glow.alpha = 1 }
+                }
+            }
+        }
 
         override func layoutSubviews() {
             super.layoutSubviews()
@@ -158,12 +195,13 @@ private struct ReadingText: UIViewRepresentable {
         private var shown: ClosedRange<Int>?
         private var base = 0
         private var current: Int?
+        private var word: Int?
         private var marked: Set<Int> = []
         private var wasFollowing = true
 
         init(_ parent: ReadingText) { self.parent = parent }
 
-        private static let bright = UIColor.white, dim = UIColor.white.withAlphaComponent(0.42)
+        private static let bright = UIColor.white, lifted = UIColor.white.withAlphaComponent(0.72), dim = UIColor.white.withAlphaComponent(0.42)
         private static let wash = UIColor(red: 0.949, green: 0.761, blue: 0.188, alpha: 0.3)
 
         private func range(_ sentence: Int) -> NSRange {
@@ -171,7 +209,7 @@ private struct ReadingText: UIViewRepresentable {
             return NSRange(location: range.lowerBound - base, length: range.count)
         }
 
-        func show(_ new: ReadingText, in view: UITextView) {
+        func show(_ new: ReadingText, in view: Page) {
             parent = new
             var jump = false
             if shown != new.shown {
@@ -186,6 +224,7 @@ private struct ReadingText: UIViewRepresentable {
                 view.attributedText = NSAttributedString(string: words, attributes: [.font: font, .foregroundColor: Self.dim, .paragraphStyle: style])
                 shown = new.shown
                 current = nil
+                word = nil
                 marked = []
                 jump = true
             }
@@ -213,19 +252,47 @@ private struct ReadingText: UIViewRepresentable {
                 marked = new.marked
             }
             let moved = current != new.current
-            if moved {
+            if moved || word != new.word {
                 storage.beginEditing()
-                if let old = current, inside(old) { storage.addAttribute(.foregroundColor, value: Self.dim, range: range(old)) }
-                if let now = new.current, inside(now) { storage.addAttribute(.foregroundColor, value: Self.bright, range: range(now)) }
+                if let old = word, let place = place(ofWord: old) { storage.addAttribute(.foregroundColor, value: Self.lifted, range: place) }
+                if moved {
+                    if let old = current, inside(old) { storage.addAttribute(.foregroundColor, value: Self.dim, range: range(old)) }
+                    if let now = new.current, inside(now) { storage.addAttribute(.foregroundColor, value: Self.lifted, range: range(now)) }
+                    current = new.current
+                }
+                word = new.word
+                let place = new.word.flatMap(place(ofWord:))
+                if let place { storage.addAttribute(.foregroundColor, value: Self.bright, range: place) }
                 storage.endEditing()
-                current = new.current
+                view.light(place.map { box(of: $0, in: view) }, speed: new.speed)
             }
             let turned = new.following && !wasFollowing
             wasFollowing = new.following
             if new.following, moved || jump || turned { follow(in: view, animated: !jump) }
         }
 
-        func resized(_ view: UITextView) { if parent.following { follow(in: view, animated: false) } }
+        /// Where a word is among the words shown. Nil for one that is not on the page.
+        private func place(ofWord word: Int) -> NSRange? {
+            guard let shown, parent.text.ranges.indices.contains(word), let sentence = parent.text.sentence(atWord: word), shown.contains(sentence) else { return nil }
+            let range = parent.text.ranges[word]
+            return NSRange(location: range.lowerBound - base, length: range.count)
+        }
+
+        /// The light's place behind some characters: their line's height without the space under it, and a little wider than the word.
+        private func box(of range: NSRange, in view: UITextView) -> CGRect {
+            let layout = view.layoutManager
+            layout.ensureLayout(forCharacterRange: NSRange(location: 0, length: NSMaxRange(range)))
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            var box = layout.boundingRect(forGlyphRange: glyphs, in: view.textContainer)
+            let spacing = (view.textStorage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle)?.lineSpacing ?? 0
+            box.size.height = max(0, box.height - spacing + 2)
+            return box.offsetBy(dx: view.textContainerInset.left, dy: view.textContainerInset.top).insetBy(dx: -4, dy: -1)
+        }
+
+        func resized(_ view: UITextView) {
+            if let page = view as? Page, let place = word.flatMap(place(ofWord:)) { page.glow.frame = box(of: place, in: view) }
+            if parent.following { follow(in: view, animated: false) }
+        }
 
         /// Brings the sentence being read a third of the way down the page.
         private func follow(in view: UITextView, animated: Bool) {

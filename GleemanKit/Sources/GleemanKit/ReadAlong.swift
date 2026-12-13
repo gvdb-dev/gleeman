@@ -22,7 +22,11 @@ public actor ReadAlongStore {
     private struct Kept: Codable {
         var map = TextMap()
         var done: Set<Int> = []
+        /// 2 since every matched word has its own moment. An older map is too coarse to show the spoken word, so it is made again.
+        var version: Int? = ReadAlongStore.version
     }
+
+    static let version = 2
 
     private let folder: @Sendable (UUID) -> URL
     private var open: [UUID: Kept] = [:]
@@ -33,7 +37,7 @@ public actor ReadAlongStore {
 
     private func kept(_ book: UUID) -> Kept? {
         if let known = open[book] { return known }
-        guard let data = try? Data(contentsOf: file(book)), let read = try? JSONDecoder().decode(Kept.self, from: data) else { return nil }
+        guard let data = try? Data(contentsOf: file(book)), let read = try? JSONDecoder().decode(Kept.self, from: data), read.version == Self.version else { return nil }
         open[book] = read
         return read
     }
