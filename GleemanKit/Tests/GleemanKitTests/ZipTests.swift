@@ -51,4 +51,10 @@ struct ZipTests {
         let zip = try ZipFile(archive())
         #expect(throws: ZipFailure.self) { try zip.data("OEBPS/missing.txt") }
     }
+
+    @Test func anEntryThatUnpacksToFarMoreThanABookIsRefused() throws {
+        // A few kilobytes that say they are 40 MB: a file made to fill the phone's memory.
+        let zip = try makeZip([("bomb.txt", Data(count: 40_000_000), false)])
+        #expect(throws: ZipFailure.self) { try ZipFile(zip).data("bomb.txt") }
+    }
 }

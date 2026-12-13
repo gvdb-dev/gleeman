@@ -116,6 +116,11 @@ import UIKit
         await model.refresh()
         try? FileManager.default.removeItem(at: model.library.folder(for: book.id).appending(path: HeardWords.fileName))
         if open == book.id {
+            // The old text's lining up must not go on: it would keep a map of words this text does not have.
+            lining?.cancel()
+            lining = nil
+            turn += 1
+            working = nil
             made = false
             resting = nil
             self.text = text
@@ -131,6 +136,8 @@ import UIKit
     func remove(from book: Book) async {
         if open == book.id {
             lining?.cancel()
+            lining = nil
+            turn += 1
             made = false
             resting = nil
             text = nil
@@ -175,6 +182,7 @@ import UIKit
         guard book?.id != open || book == nil else { return }
         lining?.cancel()
         lining = nil
+        turn += 1
         open = book?.id
         text = nil
         map = nil
@@ -254,6 +262,7 @@ import UIKit
         if model.player.book?.id == book.id {
             lining?.cancel()
             lining = nil
+            turn += 1
             model.player.setText(file, readsAlong: book.readsAlong)
             made = true
             text = nil
@@ -281,6 +290,12 @@ import UIKit
         working = chapter
         self.held = held
         self.resting = resting
+    }
+
+    /// Says which chapters of the open book could not be heard, so the page says so and does not wait for them.
+    func say(failed chapters: Set<Int>, for book: UUID) {
+        guard open == book, made else { return }
+        failed = chapters
     }
 
     /// Says why the making of the open book's words is waiting, or resting, without anything new having been heard.
@@ -316,7 +331,7 @@ import UIKit
                 }
                 held = nil
                 working = next
-                await lineUp(chapter: next, of: book, text: text)
+                await lineUp(chapter: next, of: book, text: text, turn: mine)
                 if turn == mine { working = nil }
             }
             if turn == mine {
@@ -326,14 +341,15 @@ import UIKit
         }
     }
 
-    private func lineUp(chapter: Int, of book: Book, text: BookText) async {
+    private func lineUp(chapter: Int, of book: Book, text: BookText, turn mine: Int) async {
+        // True while this is still the book, the text and the turn the work was begun for.
+        let wanted = { [unowned self] in self.open == book.id && self.turn == mine && !Task.isCancelled }
         let start = book.chapters[chapter].start, end = max(start, chapter + 1 < book.chapters.count ? book.chapters[chapter + 1].start : book.duration)
         let began = Date.now, kept = map ?? TextMap()
         // Only the text between what the chapters on either side were found to read is searched.
         let low = kept.anchors.last { $0.time < start }?.word ?? 0, high = kept.anchors.first { $0.time > end }?.word ?? text.words.count
         let within = low < high ? low..<high : 0..<text.words.count
         do {
-            if standIn == nil { _ = try await transcriber.prepare() }
             // The piece being listened to comes first, so its words are on the page in seconds.
             var pieces = ReadAlongOrder.pieces(of: start...end)
             if let playing = pieces.firstIndex(where: { $0.contains(model.player.place) }) { pieces = Array(pieces[playing...] + pieces[..<playing]) }
@@ -345,18 +361,19 @@ import UIKit
                 try Task.checkCancellation()
                 let all = heard.sorted { $0.start < $1.start }
                 made = await Task.detached { TextMap.make(heard: all, text: text, within: within) }.value
-                guard open == book.id, !Task.isCancelled else { return }
+                guard wanted() else { return }
                 map = kept.merged(with: made)
             }
+            guard wanted() else { return }
             try await store.keep(made, chapter: chapter, of: book.id)
-            guard open == book.id else { return }
+            guard wanted() else { return }
             map = await store.map(book.id)
             done.insert(chapter)
             await model.log.write("lined up", ["chapter": String(chapter), "seconds": String(Int(end - start)), "took": String(format: "%.1f", Date.now.timeIntervalSince(began)), "coverage": String(format: "%.2f", made.coverage), "anchors": String(made.anchors.count), "pieces": String(pieces.count), "slowest piece": String(format: "%.1f", slowest)])
         } catch is CancellationError {
-            map = kept
+            if open == book.id, turn == mine { map = kept }
         } catch {
-            guard open == book.id else { return }
+            guard wanted() else { return }
             map = kept
             failed.insert(chapter)
             await model.log.write("lining up failed", ["chapter": String(chapter), "why": "\(error)"])
@@ -366,6 +383,8 @@ import UIKit
     /// The words spoken in a stretch of the book, timed from the start of the book.
     func words(in book: Book, _ range: ClosedRange<Double>) async throws -> [TimedWord] {
         if let standIn { return standIn.filter { range.contains($0.start) } }
+        // Fetches what the phone needs to turn speech into words, the first time.
+        _ = try await transcriber.prepare()
         var found: [TimedWord] = []
         for stretch in book.stretches(of: range) {
             let url = model.library.folder(for: book.id).appending(path: book.files[stretch.file].name), offset = book.offset(ofFile: stretch.file)

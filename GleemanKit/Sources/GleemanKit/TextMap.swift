@@ -136,8 +136,10 @@ public struct TextMap: Codable, Equatable, Sendable {
 
     /// The words spoken between two moments, as far as the map knows them. Nil when it knows none of them.
     public func words(between times: ClosedRange<Double>) -> ClosedRange<Int>? {
-        let inside = anchors.filter { times.contains($0.time) }
-        guard let first = word(atTime: times.lowerBound) ?? inside.first?.word, let last = word(atTime: times.upperBound) ?? inside.last?.word, first <= last else { return nil }
+        // The anchors inside, found without going through them all: a long book has a hundred thousand.
+        let from = (last { $0.time < times.lowerBound }).map { $0 + 1 } ?? 0, to = last { $0.time <= times.upperBound } ?? -1
+        let inside = from <= to ? (first: anchors[from].word, last: anchors[to].word) : nil
+        guard let first = word(atTime: times.lowerBound) ?? inside?.first, let last = word(atTime: times.upperBound) ?? inside?.last, first <= last else { return nil }
         return first...last
     }
 

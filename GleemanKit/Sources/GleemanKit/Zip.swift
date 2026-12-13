@@ -50,6 +50,9 @@ public struct ZipFile: Sendable {
         self.entries = entries
     }
 
+    /// The most one entry may unpack to.
+    public static let largest = 32_000_000
+
     /// One entry, unpacked.
     public func data(_ name: String) throws -> Data {
         guard let entry = entries[name] else { throw ZipFailure("\(name) is not in the file.") }
@@ -61,6 +64,8 @@ public struct ZipFile: Sendable {
         case 0: return packed
         case 8:
             guard entry.size > 0 else { return Data() }
+            // The size is what the file says of itself. No page of a book is this large; a file made to fill the memory is.
+            guard entry.size <= Self.largest else { throw ZipFailure("\(name) is too large to be part of a book.") }
             var out = Data(count: entry.size)
             let written = out.withUnsafeMutableBytes { target in
                 packed.withUnsafeBytes { source in

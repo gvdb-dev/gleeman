@@ -31,10 +31,14 @@ struct ReadingView: View {
             .padding(.horizontal, 28).padding(.top, 14).padding(.bottom, 6)
             if let text = reading.text, let shown {
                 // The word moves many times a second, so it is asked for here and not from the player's slower clock.
+                // Worked out here, not in the timeline: it does not change from one moment to the next.
+                let marked = reading.marked(model.openMarks)
+                // Read here so the page also follows a jump made while the book is paused, when the timeline stands still.
+                let place = player.place
                 TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !player.isPlaying)) { _ in
-                    let now = player.placeNow, word = reading.word(at: now)
-                    ReadingText(text: text, stamp: reading.textStamp, shown: shown, current: word.flatMap { text.sentence(atWord: $0) } ?? reading.sentence(at: player.place), word: word, speed: player.speed,
-                                marked: reading.marked(model.openMarks), following: $following, touched: { touched = .now }) { sentence in
+                    let word = reading.word(at: player.isPlaying ? player.placeNow : place)
+                    ReadingText(text: text, stamp: reading.textStamp, shown: shown, current: word.flatMap { text.sentence(atWord: $0) } ?? reading.sentence(at: place), word: word, speed: player.speed,
+                                marked: marked, following: $following, touched: { touched = .now }) { sentence in
                         guard let place = reading.place(ofSentence: sentence) else { return }
                         player.seek(to: place)
                         following = true
@@ -293,22 +297,32 @@ private struct ReadingText: UIViewRepresentable {
             return box.offsetBy(dx: view.textContainerInset.left, dy: view.textContainerInset.top).insetBy(dx: -4, dy: -1)
         }
 
-        func resized(_ view: UITextView) {
-            if let page = view as? Page, let place = word.flatMap(place(ofWord:)) { page.glow.frame = box(of: place, in: view) }
-            if parent.following { follow(in: view, animated: false) }
+        func resized(_ view: UITextView) { settle(view, tries: 12) }
+
+        /// Brings the page to the voice once it has its size. A scroll asked for while the page is still being laid out
+        /// does not stay, so it is asked for again until it does.
+        private func settle(_ view: UITextView, tries: Int) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, weak view] in
+                guard let self, let view else { return }
+                if let page = view as? Page, let place = self.word.flatMap(self.place(ofWord:)) { page.glow.frame = self.box(of: place, in: view) }
+                guard self.parent.following, !view.isDragging else { return }
+                if !self.follow(in: view, animated: false), tries > 1 { self.settle(view, tries: tries - 1) }
+            }
         }
 
         /// Brings the sentence being read a third of the way down the page.
-        private func follow(in view: UITextView, animated: Bool) {
-            guard let current, let shown, shown.contains(current), view.bounds.height > 0 else { return }
+        /// Answers false when the page would not go where it was sent.
+        @discardableResult private func follow(in view: UITextView, animated: Bool) -> Bool {
+            guard let current, let shown, shown.contains(current), view.bounds.height > 0 else { return true }
             view.layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: NSMaxRange(range(current))))
             let glyphs = view.layoutManager.glyphRange(forCharacterRange: range(current), actualCharacterRange: nil)
             let box = view.layoutManager.boundingRect(forGlyphRange: glyphs, in: view.textContainer)
             view.layoutIfNeeded()
             let most = max(0, view.layoutManager.usedRect(for: view.textContainer).height + view.textContainerInset.top + view.textContainerInset.bottom - view.bounds.height)
             let top = min(most, max(0, box.minY + view.textContainerInset.top - view.bounds.height / 3))
-            guard abs(view.contentOffset.y - top) > 1 else { return }
+            guard abs(view.contentOffset.y - top) > 1 else { return true }
             view.setContentOffset(CGPoint(x: 0, y: top), animated: animated)
+            return animated || abs(view.contentOffset.y - top) <= 1
         }
 
         @objc func tap(_ gesture: UITapGestureRecognizer) {

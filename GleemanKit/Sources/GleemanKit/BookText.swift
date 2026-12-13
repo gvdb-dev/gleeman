@@ -146,7 +146,10 @@ public struct BookText: Sendable {
 
 extension BookText {
     /// Reads an EPUB's text. The file is only read.
-    public init(epub url: URL) throws {
+    public init(epub url: URL) throws { try self.init(epub: url, most: 24_000_000) }
+
+    /// `most` is the longest text taken for a book, in UTF-16 units. The longest novels are a seventh of the usual limit.
+    init(epub url: URL, most: Int) throws {
         let unreadable = BookTextFailure("This file is not an EPUB Gleeman can read.")
         guard let zip = try? ZipFile(url), let container = try? zip.data("META-INF/container.xml") else { throw unreadable }
         guard let package = Markup.events(in: container).lazy.compactMap({ event -> String? in
@@ -171,8 +174,11 @@ extension BookText {
             if locked { throw BookTextFailure("This book is locked, so Gleeman cannot read its text.") }
         }
         var text = "", length = 0, places: [String: Int] = [:]
+        var read = Set<String>()
         for page in pages {
-            guard let data = try? zip.data(page) else { continue }
+            // A page named twice is read once, and a book that goes on past any book is not one.
+            guard read.insert(page).inserted, let data = try? zip.data(page) else { continue }
+            guard length <= most else { throw BookTextFailure("This file has far more text than a book, so Gleeman has not read it.") }
             if !text.isEmpty, !text.hasSuffix("\n") {
                 text += "\n"
                 length += 1
@@ -289,7 +295,8 @@ enum Markup {
         while let amp = rest.firstIndex(of: "&") {
             out += rest[..<amp]
             let after = rest[rest.index(after: amp)...]
-            guard let semi = after.firstIndex(of: ";"), after.distance(from: after.startIndex, to: semi) <= 10 else {
+            // Looked for only as far as a name can reach, or a page of stray ampersands takes for ever.
+            guard let semi = after.prefix(11).firstIndex(of: ";") else {
                 out += "&"
                 rest = after
                 continue

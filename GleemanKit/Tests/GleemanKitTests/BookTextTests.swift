@@ -95,4 +95,18 @@ struct BookTextTests {
         #expect(text.wholeParagraphs(around: 1...3) == 0...4)
         #expect(text.wholeParagraphs(around: 2...2) == 2...2)
     }
+
+    @Test func aPageFullOfAmpersandsIsReadQuickly() {
+        let began = Date.now
+        let odd = String(repeating: "& ", count: 150_000) + "Simplify;"
+        #expect(Markup.decode(odd).hasSuffix("Simplify;"))
+        #expect(Date.now.timeIntervalSince(began) < 5)
+    }
+
+    @Test func aBookWithFarMoreTextThanAnyBookIsRefused() throws {
+        let page = "<p>" + String(repeating: "Simplify, simplify. ", count: 500) + "</p>"
+        let epub = try makeEPUB(chapters: [("one.xhtml", "One", page), ("two.xhtml", "Two", page), ("three.xhtml", "Three", page)])
+        #expect(try BookText(epub: epub, most: 100_000).words.count == 3000)
+        #expect(throws: BookTextFailure.self) { try BookText(epub: epub, most: 15_000) }
+    }
 }
