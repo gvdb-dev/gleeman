@@ -31,7 +31,7 @@ The name is from the Old English *gleoman*, a travelling minstrel who told stori
 
 ## What works today
 
-- **Marks.** Press Mark on the screen, on the lock screen, or with the Action Button through the "Mark this" shortcut. Headphones' next track button can make a mark too, if you turn that on. Each mark keeps the words that were spoken, written out on the phone itself, and can be played back, given a note, or binned.
+- **Marks.** Press Mark on the screen, on the lock screen, or with the Action Button through the "Mark this" shortcut. Headphones' next track button can make a mark too, if you turn that on. Each mark keeps the words that were spoken, written out on the phone itself, and can be played back, given a note, or binned. Hold a mark to trim it to the line you wanted, a word at a time.
 - **Marks that leave the phone.** Send a book's marks as a file, as a Markdown note, or as plain text.
 - **Library.** Add files from the Files app, by sharing, or by AirDrop, or link a folder and leave the books where they are. Search by title, author, narrator or series. Books in a series sit together as a stack, in reading order, and the next one is offered when you finish. A folder of numbered files is one book.
 - **Listening.** Chapters, speed for one book or for all, a sleep timer that can stop at the end of a chapter, skip back and forward, and a place that is kept for every book. After a pause it starts a few seconds earlier, more after a day.
@@ -50,7 +50,7 @@ Gleeman also works with [Audiobookshelf](https://www.audiobookshelf.org) servers
 
 ## What is planned
 
-- Trimming a mark by the word.
+- Correcting a mark's words.
 - An App Store release.
 
 ## Building it

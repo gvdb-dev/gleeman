@@ -27,6 +27,8 @@ public struct Mark: Codable, Equatable, Identifiable, Sendable {
     public var reviewed: Bool
     /// When it was put in the bin, if it was.
     public var binned: Date?
+    /// True once the listener has set its ends by hand, so finding its words later does not move them.
+    public var trimmed: Bool? = nil
 }
 
 public enum MarkError: Error, Equatable { case unreadable }

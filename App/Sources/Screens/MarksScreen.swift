@@ -6,6 +6,8 @@ import SwiftUI
 @MainActor @Observable final class MarkPlayer {
     private(set) var playing: UUID?
     private(set) var fraction = 0.0
+    /// Where it has got to, in seconds from the start of the file.
+    private(set) var time = 0.0
     @ObservationIgnored private let player = AVPlayer()
     @ObservationIgnored private var start = 0.0
     @ObservationIgnored private var end = 0.0
@@ -23,6 +25,11 @@ import SwiftUI
 
     func toggle(_ mark: Mark, file: URL, book: BookPlayer) {
         if playing == mark.id { stop(); return }
+        play(mark.id, from: mark.start, to: max(mark.end, mark.start + 1), file: file, book: book)
+    }
+
+    /// Plays a stretch of a file, under a name of its own so whoever asked can tell it is playing.
+    func play(_ id: UUID, from: Double, to: Double, file: URL, book: BookPlayer) {
         if playing == nil {
             resume = book.isPlaying
             book.pause()
@@ -30,10 +37,11 @@ import SwiftUI
         self.book = book
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         try? AVAudioSession.sharedInstance().setActive(true)
-        start = mark.start
-        end = max(mark.end, mark.start + 1)
+        start = from
+        end = to
         fraction = 0
-        playing = mark.id
+        time = from
+        playing = id
         player.replaceCurrentItem(with: AVPlayerItem(url: file))
         player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         player.play()
@@ -51,6 +59,7 @@ import SwiftUI
     private func reached(_ seconds: Double) {
         guard playing != nil, seconds.isFinite else { return }
         fraction = min(1, max(0, (seconds - start) / (end - start)))
+        time = seconds
         if seconds >= end { stop() }
     }
 }
@@ -66,6 +75,7 @@ struct MarksScreen: View {
     @State private var ready = ReadyToSend()
     @State private var notes: [Int: String] = [:]
     @State private var copied = false
+    @State private var trimming: Mark?
 
     var body: some View {
         if let book = model.player.book {
@@ -135,6 +145,7 @@ struct MarksScreen: View {
                 Button("OK") { model.sendNotice = nil }
             } message: { Text(model.sendNotice?.message ?? "") }
             .onDisappear { replay.stop() }
+            .sheet(item: $trimming, onDismiss: { Task { await load(book) } }) { TrimScreen(mark: $0, book: book, model: model, replay: replay) }
         }
     }
 
@@ -149,7 +160,13 @@ struct MarksScreen: View {
     }
 
     private func row(_ mark: Mark, _ book: Book) -> some View {
-        MarkRow(mark: mark, book: book, model: model, replay: replay)
+        MarkRow(mark: mark, book: book, model: model, replay: replay) {
+            // A mark is trimmed against its audio, so a book whose copy has been freed waits.
+            guard model.library.hasAudio(book), model.player.file(at: max(0, mark.pressed - 0.001)) != nil else { return }
+            replay.stop()
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            trimming = mark
+        }
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 10, leading: 24, bottom: 0, trailing: 24))
@@ -251,6 +268,7 @@ private struct MarkRow: View {
     let book: Book
     let model: Model
     let replay: MarkPlayer
+    let trim: () -> Void
     @State private var note = ""
     @FocusState private var writing: Bool
 
@@ -268,7 +286,7 @@ private struct MarkRow: View {
                     Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 11))
                     Text(chapter).lineLimit(1).frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: true, vertical: false)
                     Text("·")
-                    Text(Words.clock(mark.pressed))
+                    Text(Words.clock(mark.trimmed == true ? mark.start : mark.pressed))
                     Text("·")
                     Text("\(Int((mark.end - mark.start).rounded())) s")
                     // Words that are the book's own wording, not what was heard.
@@ -290,8 +308,10 @@ private struct MarkRow: View {
                 inFile.end = max(0, mark.end - file.start)
                 replay.toggle(inFile, file: file.url, book: model.player)
             }
+            .onLongPressGesture(minimumDuration: 0.4) { trim() }
             .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
             .accessibilityHint(playing ? "Stops this mark" : "Plays this mark")
+            .accessibilityAction(named: "Trim") { trim() }
             HStack(alignment: .top, spacing: 0) {
                 if !note.isEmpty || writing { Rectangle().fill(writing ? Color.primary : Theme.hair).frame(width: 2).padding(.trailing, 9) }
                 TextField("Add a note", text: $note, axis: .vertical).font(.system(size: 15.5)).focused($writing)

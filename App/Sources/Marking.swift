@@ -56,6 +56,24 @@ struct Shortcuts: AppShortcutsProvider {
         }
     }
 
+    /// The words spoken between two places in the book, timed from the start of the book, for a mark being trimmed.
+    /// They are looked for in the file the mark was pressed in. Nil when this phone cannot write them out.
+    func words(around mark: Mark, in book: Book, from: Double, to: Double) async -> [TimedWord]? {
+        guard model.canTranscribe, !book.files.isEmpty, model.library.hasAudio(book) else { return nil }
+        let index = book.locate(max(0, mark.pressed - 0.001)).file, offset = book.offset(ofFile: index)
+        let url = model.library.folder(for: book.id).appending(path: book.files[index].name)
+        let began = Date.now
+        do {
+            _ = try await transcriber.prepare()
+            let words = try await transcriber.words(in: url, from: max(0, from - offset), to: min(to - offset, book.files[index].duration))
+            await model.log.write("trim words", ["words": String(words.count), "took": String(format: "%.1f", Date.now.timeIntervalSince(began))])
+            return words.map { TimedWord(text: $0.text, start: $0.start + offset, end: $0.end + offset) }
+        } catch {
+            await model.log.write("trim words failed", ["why": "\(error)"])
+            return nil
+        }
+    }
+
     private func findWords(for mark: Mark, in book: Book) {
         // A linked book whose copy has been freed waits until it is on this phone again.
         guard !book.files.isEmpty, model.library.hasAudio(book) else { return }
@@ -68,13 +86,27 @@ struct Shortcuts: AppShortcutsProvider {
             let began = Date.now
             do {
                 _ = try await transcriber.prepare()
+                // A mark whose ends were set by hand keeps them: only its words are looked for.
+                if mark.trimmed == true {
+                    let from = max(0, mark.start - offset)
+                    let words = try await transcriber.words(in: url, from: max(0, from - 2), to: min(end + 2, book.files[index].duration))
+                    guard !Task.isCancelled, let held = WordTrim(words: words, start: from, end: end) else { return }
+                    let line = held.text, start = mark.start, last = mark.end
+                    try await model.marks.update(mark.id, in: book.id) { kept in
+                        guard kept.textFrom == .none, kept.start == start, kept.end == last else { return }
+                        kept.text = line
+                        kept.textFrom = .phone
+                    }
+                    await model.refreshMarks()
+                    return
+                }
                 let length = max(30, mark.end - mark.start)
                 let words = try await transcriber.words(in: url, from: max(0, pressed - length - 15), to: end)
                 guard !Task.isCancelled, !words.isEmpty else { return }
                 let start = markStart(pressed: pressed, words: words, length: length)
                 let line = text(of: words, from: start, to: end)
                 try await model.marks.update(mark.id, in: book.id) { kept in
-                    guard kept.textFrom != .edited else { return }
+                    guard kept.textFrom != .edited, kept.trimmed != true else { return }
                     kept.start = start + offset
                     kept.text = line
                     kept.textFrom = .phone
