@@ -30,19 +30,12 @@ struct SettingsScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text("Settings").font(.system(size: 34, weight: .bold)).tracking(-0.8)
-                    Spacer()
-                    Button("Done") { dismiss() }.font(.system(size: 16, weight: .semibold)).padding(.horizontal, 16).frame(height: 44)
-                        .background(Theme.field, in: .capsule).foregroundStyle(Color.primary)
-                }
-                .frame(height: 52)
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Search settings", text: $query).autocorrectionDisabled()
                 }
                 .font(.system(size: 17)).padding(.horizontal, 14).frame(height: 44).background(Theme.field, in: .capsule)
-                .padding(.top, 10).padding(.bottom, 22)
+                .padding(.bottom, 22)
 
                 group("Listening", [
                     ("Skip back", AnyView(choice($skipBack, lengths) { "\(Int($0)) s" }), nil),
@@ -117,7 +110,18 @@ struct SettingsScreen: View {
                 }
                 Text("Gleeman \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")").font(.system(size: 13)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 24).padding(.top, 18).padding(.bottom, 30)
+            .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 30)
+        }
+        // The title and Done stay put while the page scrolls, so the way out is always in reach.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                Text("Settings").font(.system(size: 34, weight: .bold)).tracking(-0.8)
+                Spacer()
+                Button("Done") { dismiss() }.font(.system(size: 16, weight: .semibold)).padding(.horizontal, 16).frame(height: 44)
+                    .background(Theme.field, in: .capsule).foregroundStyle(Color.primary)
+            }
+            .frame(height: 52).padding(.horizontal, 24).padding(.top, 18).padding(.bottom, 4)
+            .background(Theme.ground)
         }
         .background(Theme.ground)
         .scrollDismissesKeyboard(.immediately)
