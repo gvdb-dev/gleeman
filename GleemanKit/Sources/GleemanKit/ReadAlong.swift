@@ -8,8 +8,11 @@ public struct BookTextFile: Codable, Equatable, Sendable {
     public var from: String?
     /// True when the words were made from the audio, not read from the book's own text.
     public var made: Bool
+    /// True when the audiobook was heard to leave out parts of this text.
+    public var shorter: Bool?
 
-    public init(name: String, added: Date = .now, made: Bool = false, from: String? = nil) {
+    public init(name: String, added: Date = .now, made: Bool = false, from: String? = nil, shorter: Bool? = nil) {
+        self.shorter = shorter
         self.name = name
         self.from = from
         self.added = added
@@ -72,6 +75,13 @@ public enum ReadAlongOrder {
     }
 
     /// A chapter, in pieces short enough to be written out one at a time.
+    /// How many seconds to wait for a piece to be heard before taking the listening to have stalled.
+    /// `pace` is how many seconds of a book this phone was last seen to hear in a second.
+    public static func patience(piece seconds: Double, pace: Double?) -> Double {
+        guard let pace, pace > 0 else { return 90 }
+        return min(180, max(20, seconds / pace * 5))
+    }
+
     public static func pieces(of chapter: ClosedRange<Double>, length: Double = 300) -> [ClosedRange<Double>] {
         var pieces: [ClosedRange<Double>] = [], from = chapter.lowerBound
         while from < chapter.upperBound {

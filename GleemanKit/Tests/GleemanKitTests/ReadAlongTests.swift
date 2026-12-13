@@ -97,4 +97,14 @@ struct ReadAlongTests {
         #expect(text.sentences(markedBy: [5000...5030], map: map).isEmpty)
         #expect(text.sentences(markedBy: [], map: map).isEmpty)
     }
+
+    @Test func howLongAPieceIsWaitedForFollowsThePhonesOwnPace() {
+        // Not timed yet: a generous wait.
+        #expect(ReadAlongOrder.patience(piece: 300, pace: nil) == 90)
+        // A quick phone hears five minutes in three seconds, so twenty is plenty and a stall is soon seen.
+        #expect(ReadAlongOrder.patience(piece: 300, pace: 92) == 20)
+        // A slow one is given five times what it should need, and never more than three minutes.
+        #expect(ReadAlongOrder.patience(piece: 300, pace: 10) == 150)
+        #expect(ReadAlongOrder.patience(piece: 300, pace: 3) == 180)
+    }
 }

@@ -34,4 +34,18 @@ public enum EditionCheck {
         if fitting.isEmpty, !said.isEmpty, Double(said.filter(written.contains).count) / Double(said.count) < shared { return .otherLanguage }
         return .different
     }
+
+    /// True when the recording reads far less than the text holds between the stretches: an abridged audiobook with the full text.
+    /// Read-along still follows what is read. The listener is told that parts of the text are not.
+    public static func leavesOut(heard: [[TimedWord]], text: BookText) -> Bool {
+        let found = heard.map { TextMap.make(heard: $0, text: text) }.filter { $0.coverage >= fits }.compactMap { map -> (first: TextMap.Anchor, last: TextMap.Anchor)? in
+            guard let first = map.anchors.first, let last = map.anchors.last, last.time > first.time else { return nil }
+            return (first, last)
+        }
+        guard let start = found.first, let end = found.last, found.count > 1, end.first.time > start.first.time else { return false }
+        // How fast this voice reads, from the stretches themselves.
+        let pace = found.map { Double($0.last.word - $0.first.word) / ($0.last.time - $0.first.time) }.reduce(0, +) / Double(found.count)
+        let read = pace * (end.first.time - start.first.time), written = Double(end.first.word - start.first.word)
+        return written > read * 1.5 + 500
+    }
 }

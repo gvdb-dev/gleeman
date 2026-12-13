@@ -57,9 +57,11 @@ struct TextSheet: View {
                             TextCard {
                                 HStack(spacing: 8) {
                                     Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.paper).frame(width: 22, height: 22).background(Color.primary, in: .circle)
-                                    Text("The same edition").font(.system(size: 17, weight: .semibold))
+                                    Text(book.text?.shorter == true ? "A shorter recording" : "The same edition").font(.system(size: 17, weight: .semibold))
                                 }
-                                TextCard.note("Gleeman listened to a few minutes from the start, middle and end of the audiobook and found the words in this text. Read-along is ready.")
+                                TextCard.note(book.text?.shorter == true
+                                    ? "Gleeman found the audiobook's words in this text, but the audiobook leaves parts of it out. Read-along follows what is read aloud and passes over the rest."
+                                    : "Gleeman listened to a few minutes from the start, middle and end of the audiobook and found the words in this text. Read-along is ready.")
                             }
                             TextCard.button("Read along", filled: true) {
                                 Task {

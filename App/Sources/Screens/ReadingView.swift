@@ -221,20 +221,30 @@ private struct ReadingText: UIViewRepresentable {
             var jump = false
             if shown != new.shown || stamp != new.stamp {
                 stamp = new.stamp
-                // The chapter's words, set once. After that only the sentences that change are touched.
                 base = new.text.range(ofSentence: new.shown.lowerBound).lowerBound
                 let end = new.text.range(ofSentence: new.shown.upperBound).upperBound
-                let style = NSMutableParagraphStyle()
-                let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: UIFont(descriptor: UIFont.systemFont(ofSize: 20.5).fontDescriptor.withDesign(.serif) ?? UIFont.systemFont(ofSize: 20.5).fontDescriptor, size: 20.5))
-                style.lineSpacing = font.pointSize * 0.3
-                style.paragraphSpacing = 14
                 let words = (new.text.text as NSString).substring(with: NSRange(location: base, length: end - base))
-                view.attributedText = NSAttributedString(string: words, attributes: [.font: font, .foregroundColor: Self.dim, .paragraphStyle: style])
+                if view.textStorage.length > 0, words == view.textStorage.string {
+                    // Another text, but these very words: other chapters were added to it. The page is left as it lies,
+                    // and only what is lit and washed is taken off, to be put back by the numbers of the new text.
+                    let all = NSRange(location: 0, length: view.textStorage.length)
+                    view.textStorage.beginEditing()
+                    view.textStorage.addAttribute(.foregroundColor, value: Self.dim, range: all)
+                    view.textStorage.removeAttribute(Wash.key, range: all)
+                    view.textStorage.endEditing()
+                } else {
+                    // The chapter's words, set once. After that only the sentences that change are touched.
+                    let style = NSMutableParagraphStyle()
+                    let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: UIFont(descriptor: UIFont.systemFont(ofSize: 20.5).fontDescriptor.withDesign(.serif) ?? UIFont.systemFont(ofSize: 20.5).fontDescriptor, size: 20.5))
+                    style.lineSpacing = font.pointSize * 0.3
+                    style.paragraphSpacing = 14
+                    view.attributedText = NSAttributedString(string: words, attributes: [.font: font, .foregroundColor: Self.dim, .paragraphStyle: style])
+                    jump = true
+                }
                 shown = new.shown
                 current = nil
                 word = nil
                 marked = []
-                jump = true
             }
             let storage = view.textStorage, inside = { (sentence: Int) in new.shown.contains(sentence) }
             if marked != new.marked {

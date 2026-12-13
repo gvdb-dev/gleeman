@@ -51,4 +51,29 @@ struct EditionTests {
     @Test func nothingHeardIsNotTheSameEdition() {
         #expect(EditionCheck.verdict(heard: [[], [], []], text: BookText(text: book[0])) == .different)
     }
+
+    @Test func aRecordingThatLeavesOutMuchOfTheTextIsSeenToBeShorter() {
+        // Two words a second, so the 100 seconds between stretches hold about 200 words. The text has 3000 there.
+        let filler = (0..<3000).map { "leaf\($0)" }.joined(separator: " ")
+        let text = BookText(text: [book[0], filler, book[1], filler, book[2]].joined(separator: "\n"))
+        let heard = book.enumerated().map { spoken($0.element, from: Double($0.offset) * 100) }
+        #expect(EditionCheck.verdict(heard: heard, text: text) == .same)
+        #expect(EditionCheck.leavesOut(heard: heard, text: text))
+    }
+
+    @Test func aRecordingOfTheWholeTextIsNotCalledShorter() {
+        let filler = (0..<3000).map { "leaf\($0)" }.joined(separator: " ")
+        let text = BookText(text: [book[0], filler, book[1], filler, book[2]].joined(separator: "\n"))
+        // Read in full: 3000 words at two a second lie between one stretch and the next.
+        let heard = book.enumerated().map { spoken($0.element, from: Double($0.offset) * 1540) }
+        #expect(!EditionCheck.leavesOut(heard: heard, text: text))
+        #expect(!EditionCheck.leavesOut(heard: [spoken(book[0])], text: text))
+    }
+
+    @Test func whetherTheRecordingIsShorterIsKeptWithTheText() throws {
+        let kept = try JSONDecoder().decode(BookTextFile.self, from: JSONEncoder().encode(BookTextFile(name: "text.epub", shorter: true)))
+        #expect(kept.shorter == true)
+        let old = try JSONDecoder().decode(BookTextFile.self, from: Data(#"{"name":"text.epub","added":0,"made":false}"#.utf8))
+        #expect(old.shorter == nil)
+    }
 }

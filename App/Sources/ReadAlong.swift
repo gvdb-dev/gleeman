@@ -39,7 +39,10 @@ import UIKit
     @ObservationIgnored private var lining: Task<Void, Never>?
     @ObservationIgnored private var turn = 0
     /// A piece of five minutes has been seen to take four seconds. This long, and it has stopped.
-    private static let patience = 45.0
+    /// How many seconds of a book this iPhone hears in a second, from the last piece it heard. It sets how long a piece is waited for.
+    @ObservationIgnored private var pace: Double? = UserDefaults.standard.object(forKey: "readAlong.pace") as? Double
+    /// What has been heard of chapters that were left part way, so going back to one does not start it again.
+    @ObservationIgnored private var begun: [Int: [ClosedRange<Double>: [TimedWord]]] = [:]
 
     /// The simulator cannot turn speech into words. There, for looking at the screens, the words can come from a file.
     @ObservationIgnored private var standIn: [TimedWord]?
@@ -85,9 +88,10 @@ import UIKit
             for stretch in EditionCheck.stretches(duration: book.duration) { heard.append(try await words(in: book, stretch)) }
             let stretches = heard
             let verdict = await Task.detached { EditionCheck.verdict(heard: stretches, text: text) }.value
-            await model.log.write("edition", ["is": verdict.rawValue, "took": String(format: "%.1f", Date.now.timeIntervalSince(began)), "text words": String(text.words.count), "heard": String(heard.joined().count)])
+            let shorter = verdict == .same ? await Task.detached { EditionCheck.leavesOut(heard: stretches, text: text) }.value : false
+            await model.log.write("edition", ["is": verdict.rawValue, "shorter": String(shorter), "took": String(format: "%.1f", Date.now.timeIntervalSince(began)), "text words": String(text.words.count), "heard": String(heard.joined().count)])
             switch verdict {
-            case .same: try await keep(copy, text, from: epub.lastPathComponent, for: book)
+            case .same: try await keep(copy, text, from: epub.lastPathComponent, shorter: shorter, for: book)
             case .different: state[book.id] = .different
             case .otherLanguage: state[book.id] = .otherLanguage
             }
@@ -101,8 +105,8 @@ import UIKit
         await model.log.write("text refused", ["why": why])
     }
 
-    private func keep(_ file: URL, _ text: BookText, from: String, for book: Book) async throws {
-        let kept = model.library.folder(for: book.id).appending(path: Self.fileName), named = BookTextFile(name: Self.fileName, from: from)
+    private func keep(_ file: URL, _ text: BookText, from: String, shorter: Bool = false, for book: Book) async throws {
+        let kept = model.library.folder(for: book.id).appending(path: Self.fileName), named = BookTextFile(name: Self.fileName, from: from, shorter: shorter ? true : nil)
         try? FileManager.default.removeItem(at: kept)
         try FileManager.default.copyItem(at: file, to: kept)
         try await store.forget(book.id)
@@ -120,6 +124,7 @@ import UIKit
             lining?.cancel()
             lining = nil
             turn += 1
+            begun = [:]
             working = nil
             made = false
             resting = nil
@@ -138,6 +143,7 @@ import UIKit
             lining?.cancel()
             lining = nil
             turn += 1
+            begun = [:]
             made = false
             resting = nil
             text = nil
@@ -183,6 +189,7 @@ import UIKit
         lining?.cancel()
         lining = nil
         turn += 1
+        begun = [:]
         open = book?.id
         text = nil
         map = nil
@@ -263,6 +270,7 @@ import UIKit
             lining?.cancel()
             lining = nil
             turn += 1
+            begun = [:]
             model.player.setText(file, readsAlong: book.readsAlong)
             made = true
             text = nil
@@ -356,7 +364,14 @@ import UIKit
             var heard: [TimedWord] = [], made = TextMap(), slowest = 0.0
             for piece in pieces {
                 let from = Date.now
-                heard += try await words(in: book, piece)
+                if let had = begun[chapter]?[piece] {
+                    heard += had
+                } else {
+                    let new = try await words(in: book, piece)
+                    // What was heard belongs to the audio, whatever text it is lined up with.
+                    if open == book.id { begun[chapter, default: [:]][piece] = new }
+                    heard += new
+                }
                 slowest = max(slowest, Date.now.timeIntervalSince(from))
                 try Task.checkCancellation()
                 let all = heard.sorted { $0.start < $1.start }
@@ -369,6 +384,7 @@ import UIKit
             guard wanted() else { return }
             map = await store.map(book.id)
             done.insert(chapter)
+            begun[chapter] = nil
             await model.log.write("lined up", ["chapter": String(chapter), "seconds": String(Int(end - start)), "took": String(format: "%.1f", Date.now.timeIntervalSince(began)), "coverage": String(format: "%.2f", made.coverage), "anchors": String(made.anchors.count), "pieces": String(pieces.count), "slowest piece": String(format: "%.1f", slowest)])
         } catch is CancellationError {
             if open == book.id, turn == mine { map = kept }
@@ -388,9 +404,15 @@ import UIKit
         var found: [TimedWord] = []
         for stretch in book.stretches(of: range) {
             let url = model.library.folder(for: book.id).appending(path: book.files[stretch.file].name), offset = book.offset(ofFile: stretch.file)
-            let log = model.log, at = String(Int(stretch.from + offset))
-            let words = try await transcriber.words(in: url, from: stretch.from, to: stretch.to, giveUpAfter: Self.patience) {
-                Task { await log.write("listening stalled", ["at": at, "after": String(Int(Self.patience))]) }
+            let log = model.log, at = String(Int(stretch.from + offset)), length = stretch.to - stretch.from
+            let wait = ReadAlongOrder.patience(piece: length, pace: pace), from = Date.now
+            let words = try await transcriber.words(in: url, from: stretch.from, to: stretch.to, giveUpAfter: wait) {
+                Task { await log.write("listening stalled", ["at": at, "after": String(Int(wait))]) }
+            }
+            let took = Date.now.timeIntervalSince(from)
+            if length >= 60, took > 0.2 {
+                pace = length / took
+                UserDefaults.standard.set(pace, forKey: "readAlong.pace")
             }
             found += words.map { TimedWord(text: $0.text, start: $0.start + offset, end: $0.end + offset) }
         }
