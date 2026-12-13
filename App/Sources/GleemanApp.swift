@@ -2,7 +2,17 @@ import GleemanKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Keeps what the system hands over when a fetch finishes while Gleeman is asleep, to be called once the fetch has been dealt with.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    @MainActor static var wokenFor: [String: () -> Void] = [:]
+
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        Self.wokenFor[identifier] = completionHandler
+    }
+}
+
 @main struct GleemanApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var phase
 
     init() { Model.shared?.start() }

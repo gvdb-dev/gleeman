@@ -140,7 +140,8 @@ extension Model {
         if added > 0 { await log.write("linked books listed", ["new": String(added)]) }
         await refresh()
         for book in stale { await fetch(book, quiet: true) }
-        for book in await library.books() where book.keep == true && book.link != nil && !library.hasAudio(book) { await fetch(book, quiet: true) }
+        // Books kept by hand that are not here join the ones being fetched, and do not hold up the rest.
+        enqueue(books.filter { $0.keep == true && $0.link != nil && away.contains($0.id) }.map(\.id))
     }
 
     /// The book, with its file on this phone: fetched first if it is a linked book that is not here.
@@ -150,7 +151,8 @@ extension Model {
     }
 
     /// Copies a linked book into Gleeman and reads what its file says. Nil if that failed; says why unless quiet.
-    @discardableResult func fetch(_ book: Book, quiet: Bool = false) async -> Book? {
+    /// With `waits`, a book that only cannot be reached just now is noted to be tried again, and nothing is said.
+    @discardableResult func fetch(_ book: Book, quiet: Bool = false, waits: Bool = false) async -> Book? {
         guard let link = book.link, !book.files.isEmpty else { return book }
         if fetching.contains(book.id) {
             while fetching.contains(book.id) { try? await Task.sleep(for: .milliseconds(250)) }
@@ -160,6 +162,7 @@ extension Model {
         let task = UIApplication.shared.beginBackgroundTask(withName: "fetch book")
         defer {
             fetching.remove(book.id)
+            arrived[book.id] = nil
             UIApplication.shared.endBackgroundTask(task)
         }
         let began = Date.now, home = library.folder(for: book.id), paths = Linking.paths(book)
@@ -209,10 +212,15 @@ extension Model {
                 ("missing", "This book is no longer in its folder", "\(name) was moved or deleted from \(place). Your place and your marks are kept.")
             default: ("\(error)", "This book could not be fetched", "\(name): \(error.localizedDescription)")
             }
-            await log.write("fetch failed", ["why": why])
+            if Task.isCancelled || error is CancellationError { await log.write("fetch stopped") } else { await log.write("fetch failed", ["why": why]) }
             // Part of a book is no use: what was copied of it is freed.
             if !library.hasAudio(book) { library.free(book) }
-            if !quiet { importProblem = (title, message) }
+            let wait: String? = if let problem = error as? FetchProblem { problem.wait } else if case FetchError.offline = error { "Waiting for a connection" } else { nil }
+            // A fetch that was stopped says nothing.
+            let stopped = Task.isCancelled || error is CancellationError
+            if waits, let wait, !stopped {
+                fetchWaits[book.id] = (wait, Date.now.addingTimeInterval(20))
+            } else if !quiet, !stopped { importProblem = (title, message) }
             await refresh()
             return nil
         }
@@ -223,7 +231,7 @@ extension Model {
         try? await library.update(book.id) { $0.keep = keep }
         await log.write("keep", ["on": keep ? "yes" : "no"])
         await refresh()
-        if keep, !library.hasAudio(book) { await fetch(book) }
+        if keep, !library.hasAudio(book) { await fetchAhead([book]) } else if !keep { stopFetching(book.id, untick: false) }
         await tidyCopies()
     }
 
@@ -231,9 +239,10 @@ extension Model {
     func tidyCopies() async {
         await refresh()
         let keeps = Settings.keepStarted, frees = Settings.freeFinished, open = player.book?.id
+        let ahead = extensions.ahead.reduce(into: Set<UUID>()) { $0.formUnion($1(self)) }
         var freed = 0
         for book in books where book.link != nil && !fetching.contains(book.id) && library.hasAudio(book) {
-            if Keeping.wants(book, started: (progress[book.id] ?? 0) > 0, open: book.id == open, keepsStarted: keeps, freesFinished: frees) { continue }
+            if Keeping.wants(book, started: (progress[book.id] ?? 0) > 0, open: book.id == open, keepsStarted: keeps, freesFinished: frees, ahead: ahead.contains(book.id)) { continue }
             library.free(book)
             freed += 1
         }

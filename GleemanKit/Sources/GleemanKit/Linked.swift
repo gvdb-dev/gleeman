@@ -109,9 +109,11 @@ public enum Linking {
 
 public enum Keeping {
     /// Whether a book's file should be on this phone, inside Gleeman.
-    public static func wants(_ book: Book, started: Bool, open: Bool, keepsStarted: Bool, freesFinished: Bool) -> Bool {
+    /// `ahead` is true for a book that is fetched by itself, such as every book of a Mac.
+    public static func wants(_ book: Book, started: Bool, open: Bool, keepsStarted: Bool, freesFinished: Bool, ahead: Bool = false) -> Bool {
         if book.link == nil || open { return true }
         if let keep = book.keep { return keep }
+        if ahead, !(book.finished && freesFinished) { return true }
         return keepsStarted && started && !(book.finished && freesFinished)
     }
 }

@@ -37,6 +37,12 @@ struct SettingsSection {
     /// Ways to fetch a book that is in no linked folder, such as one on a server. Each is given the book and the folder its files go in,
     /// and answers nil when the book is not its own. It may fill in the book's files first; it throws a `FetchProblem` to say why it could not.
     var fetchers: [(Model, Book, URL) async throws -> (size: Int64, modified: Date?)?] = []
+    /// Why a book should not be fetched just now, such as "Waiting for Wi-Fi". Nil when it may be.
+    var holdFetch: [@MainActor (Model, Book) -> String?] = []
+    /// Books that are fetched without being asked for, and so are not freed again.
+    var ahead: [@MainActor (Model) -> Set<UUID>] = []
+    /// Where a book that is not on this phone is, in words: "On your Mac".
+    var whereabouts: [@MainActor (Model, Book) -> String?] = []
     /// A card shown on the player above the book's title, when there is something to ask.
     var playerCard: (@MainActor (Model, Book) -> AnyView?)?
     /// Links that are not files, such as the one in a code scanned with the Camera. Each answers whether the link was its own.
@@ -52,6 +58,8 @@ struct FetchProblem: Error {
     let why: String
     let title: String
     let message: String
+    /// When the book may arrive later without anything being done: what to say meanwhile, such as "Waiting for your Mac".
+    var wait: String?
 }
 
 extension Feature {

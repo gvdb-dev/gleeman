@@ -89,7 +89,7 @@ private func date(_ seconds: Double) -> Date { Date(timeIntervalSince1970: 1_800
         #expect(book.id == id)
         #expect(book.title == "The Odyssey")
         #expect(book.author == "Homer")
-        #expect(book.link == BookLink(folder: connection, path: "12"))
+        #expect(book.link?.folder == connection && book.link?.path == "12" && book.link?.size == 412_000_000)
         #expect(book.isWaiting)
         #expect(book.files.first?.fingerprint == Shelf.fingerprint(connection: connection, item: "12"))
     }

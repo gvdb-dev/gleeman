@@ -20,6 +20,12 @@ public struct Connection: Codable, Equatable, Identifiable, Sendable {
     public var details = true
     public var inStep: Date?
     public var count: Int?
+    /// What is fetched to this phone by itself. Nil means only books that are started.
+    public var keep: KeepAhead?
+    /// Nil means fetching ahead waits for Wi-Fi.
+    public var wifiOnly: Bool?
+    public var keeping: KeepAhead { keep ?? .started }
+    public var onlyOnWiFi: Bool { wifiOnly ?? true }
 
     public init(id: UUID = UUID(), kind: Kind, name: String, addresses: [URL], user: String) {
         self.id = id
@@ -289,6 +295,7 @@ public enum Shelf {
                         files: [BookFile(name: "", duration: 0, fingerprint: fingerprint(connection: connection, item: listed.id))],
                         chapters: [Chapter(title: title, start: 0)], hasCover: false)
         book.link = BookLink(folder: connection, path: listed.id)
+        book.link?.size = listed.size
         return book
     }
 

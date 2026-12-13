@@ -82,6 +82,20 @@ import UIKit
     private(set) var away: Set<UUID> = []
     /// Linked books being copied to this phone now.
     var fetching: Set<UUID> = []
+    /// Books asked for ahead of listening that have not arrived yet, in the order asked.
+    var queue: [UUID] = []
+    /// How much of a book being fetched has arrived, from 0 to 1, where that is known.
+    var arrived: [UUID: Double] = [:]
+    /// Why nothing that is asked for is moving, when nothing is.
+    var held: String?
+    /// How many books this run of fetching was asked for, and how many have arrived.
+    var batch = (total: 0, done: 0)
+    @ObservationIgnored var fetchTasks: [UUID: Task<Void, Never>] = [:]
+    /// Books that could not be fetched just now, with why, and when to try again.
+    @ObservationIgnored var fetchWaits: [UUID: (why: String, until: Date)] = [:]
+    @ObservationIgnored var retrying: Task<Void, Never>?
+    /// Books being fetched without having been asked for, which say nothing if they fail.
+    @ObservationIgnored var quietFetches: Set<UUID> = []
     /// The size of each linked book's file, as last seen in its folder.
     @ObservationIgnored var sizes: [UUID: Int64] = [:]
     @ObservationIgnored var syncing = false

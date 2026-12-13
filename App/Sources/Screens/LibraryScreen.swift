@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 struct LibraryScreen: View {
     @Bindable var model: Model
     @AppStorage("librarySort") private var sort = "recent"
+    /// Whether the library shows only the books that are on this phone.
+    @AppStorage("onlyHere") private var onlyHere = false
     @State private var query = ""
     @State private var picking = false
     @State private var settings = false
@@ -24,7 +26,14 @@ struct LibraryScreen: View {
             } else { full }
         }
         .animation(.snappy(duration: 0.28), value: opened)
-        .safeAreaInset(edge: .bottom) { MiniBar(model: model) { model.showingCover = true } }
+        // The fetching line floats above the player's bar, so that the list does not jump under a finger when it comes and goes.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 8) {
+                if !model.queue.isEmpty { fetchingLine.padding(.horizontal, 22).transition(.move(edge: .bottom).combined(with: .opacity)) }
+                MiniBar(model: model) { model.showingCover = true }
+            }
+            .animation(.snappy(duration: 0.25), value: model.queue.isEmpty)
+        }
         .fileImporter(isPresented: $picking, allowedContentTypes: linking ? [.folder] : [.audio, .data], allowsMultipleSelection: !linking) { result in
             guard case .success(let urls) = result else { return }
             if linking { if let folder = urls.first { Task { await model.link(folder) } } } else { Task { await model.add(urls, move: false) } }
@@ -118,7 +127,12 @@ struct LibraryScreen: View {
                 .padding(.top, 10).padding(.bottom, 22)
                 if query.trimmingCharacters(in: .whitespaces).isEmpty {
                     shelf
-                    Text("All books").font(.system(size: 20, weight: .bold)).padding(.bottom, 12)
+                    HStack(spacing: 8) {
+                        Text("All books").font(.system(size: 20, weight: .bold))
+                        Spacer(minLength: 0)
+                        if !model.away.isEmpty { hereSwitch }
+                    }
+                    .padding(.bottom, 12)
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 20), GridItem(.flexible())], spacing: 22) {
                         ForEach(GleemanKit.shelf(sorted)) { item in
                             switch item {
@@ -136,11 +150,48 @@ struct LibraryScreen: View {
         .scrollDismissesKeyboard(.immediately)
     }
 
+    /// All books, or only the ones that play without a connection, with how many those are.
+    private var hereSwitch: some View {
+        HStack(spacing: 0) {
+            ForEach([false, true], id: \.self) { only in
+                let on = onlyHere == only
+                Button { withAnimation(.snappy(duration: 0.2)) { onlyHere = only } } label: {
+                    Text(only ? "On this iPhone \u{00B7} \(model.books.count - model.away.count)" : "All").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        .padding(.horizontal, 10).frame(height: 28)
+                        .background(on ? Theme.card : Color.clear, in: .rect(cornerRadius: 8))
+                        .frame(minHeight: 40).contentShape(.rect)
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 2).background(Theme.field.clipShape(.rect(cornerRadius: 10)).padding(.vertical, 4))
+    }
+
+    /// Shown while books are being fetched: how many, how much is left, and a way to stop.
+    private var fetchingLine: some View {
+        let line = model.fetchingLine
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(line.title).font(.system(size: 15, weight: .semibold))
+                Text(line.detail).font(.system(size: 13)).foregroundStyle(.secondary).monospacedDigit()
+            }
+            Spacer(minLength: 0)
+            Button("Stop") { model.stopAllFetching() }.font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.primary).frame(minWidth: 44, minHeight: 44)
+        }
+        .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 4)
+        .background(Theme.card, in: .rect(cornerRadius: 18))
+        .shadow(color: .black.opacity(0.14), radius: 12, y: 5)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var shown: [Book] { onlyHere && !model.away.isEmpty ? model.books.filter { !model.away.contains($0.id) } : model.books }
+
     private var sorted: [Book] {
-        switch sort {
-        case "title": model.books.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        case "author": model.books.sorted { ($0.author, $0.title) < ($1.author, $1.title) }
-        default: model.books.sorted { ($0.lastPlayed ?? $0.added) > ($1.lastPlayed ?? $1.added) }
+        let books = shown
+        return switch sort {
+        case "title": books.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case "author": books.sorted { ($0.author, $0.title) < ($1.author, $1.title) }
+        default: books.sorted { ($0.lastPlayed ?? $0.added) > ($1.lastPlayed ?? $1.added) }
         }
     }
 
@@ -160,13 +211,13 @@ struct LibraryScreen: View {
                     let side = geo.size.width * 0.8
                     ZStack(alignment: .bottomLeading) {
                         ForEach(Array(behind.enumerated().reversed()), id: \.element.id) { index, book in
-                            CoverView(book: book, model: model).frame(width: side, height: side).clipShape(.rect(cornerRadius: 9))
+                            CoverView(book: book, model: model).faded(model.away.contains(book.id)).frame(width: side, height: side).clipShape(.rect(cornerRadius: 9))
                                 .overlay(Color.black.opacity(index == 0 ? 0.07 : 0.14).clipShape(.rect(cornerRadius: 9)))
                                 .rotationEffect(.degrees(index == 0 ? 4 : 8))
                                 .offset(x: side * (index == 0 ? 0.075 : 0.14), y: -side * (index == 0 ? 0.085 : 0.16))
                                 .shadow(color: .black.opacity(0.2), radius: 5, y: 3)
                         }
-                        CoverView(book: top, model: model).frame(width: side, height: side).clipShape(.rect(cornerRadius: 9))
+                        CoverView(book: top, model: model).faded(model.away.contains(top.id)).frame(width: side, height: side).clipShape(.rect(cornerRadius: 9))
                             .shadow(color: .black.opacity(0.28), radius: 8, y: 6)
                     }
                     .frame(width: geo.size.width, height: geo.size.width, alignment: .bottomLeading)
@@ -240,19 +291,22 @@ struct LibraryScreen: View {
     }
 
     private func tile(_ book: Book) -> some View {
-        Button { Task { await model.open(book) } } label: {
+        // A book that is not on this phone is faded, so that what plays without a connection stands out.
+        let away = model.away.contains(book.id)
+        return Button { Task { await model.open(book) } } label: {
             VStack(alignment: .leading, spacing: 0) {
-                CoverView(book: book, model: model).clipShape(.rect(cornerRadius: 10))
+                CoverView(book: book, model: model).faded(away).clipShape(.rect(cornerRadius: 10))
                     .overlay(alignment: .bottomTrailing) { ring(model.fraction(of: book)).padding(7) }
-                    .overlay(alignment: .topTrailing) { CloudMark(model: model, book: book).padding(7) }
-                    .shadow(color: .black.opacity(0.22), radius: 10, y: 8)
+                    .shadow(color: .black.opacity(away ? 0.1 : 0.22), radius: 10, y: 8)
                 Text(book.title).font(.system(size: 15, weight: .semibold)).lineLimit(1).padding(.top, 9)
-                Text([book.author, model.seriesLine(book, numberFirst: false)?.replacingOccurrences(of: " · Book", with: ", Book")].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                Text(model.whereLine(book) ?? [book.author, model.seriesLine(book, numberFirst: false)?.replacingOccurrences(of: " · Book", with: ", Book")].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 13)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
             }
         }
         .buttonStyle(.plain)
         .contextMenu { BookMenu(model: model, book: book, removing: $removing) }
-        .accessibilityLabel("\(book.title), \(book.author)\(model.fetching.contains(book.id) ? ", being fetched" : model.away.contains(book.id) ? ", not on this iPhone" : "")")
+        .accessibilityLabel("\(book.title), \(book.author)\(model.whereLine(book).map { ", \($0)" } ?? "")")
+        // Over the cover's corner and outside the book's own button, so a tap on the cloud fetches and does not open.
+        .overlay(alignment: .topTrailing) { CloudMark(model: model, book: book).padding(1) }
     }
 
     @ViewBuilder private func ring(_ fraction: Double) -> some View {
@@ -288,12 +342,12 @@ struct LibraryScreen: View {
                 .buttonStyle(.plain)
                 Divider()
                 ForEach(series.books) { book in
-                    Button { Task { await model.open(book) } } label: { row(cover: book, title: book.title, line: model.seriesLine(book, numberFirst: false) ?? book.author) }.buttonStyle(.plain)
+                    Button { Task { await model.open(book) } } label: { row(cover: book, title: book.title, line: model.whereLine(book) ?? model.seriesLine(book, numberFirst: false) ?? book.author) }.buttonStyle(.plain)
                     Divider()
                 }
             }
             ForEach(found, id: \.0.id) { book, line in
-                Button { Task { await model.open(book) } } label: { row(cover: book, title: book.title, line: line) }.buttonStyle(.plain)
+                Button { Task { await model.open(book) } } label: { row(cover: book, title: book.title, line: model.whereLine(book) ?? line) }.buttonStyle(.plain)
                 Divider()
             }
         }
@@ -306,7 +360,7 @@ struct LibraryScreen: View {
                     RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.22)).frame(width: 44, height: 44).rotationEffect(.degrees(8)).offset(x: 7, y: -6)
                     RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.38)).frame(width: 44, height: 44).rotationEffect(.degrees(4)).offset(x: 3, y: -3)
                 }
-                CoverView(book: cover, model: model).frame(width: stacked ? 44 : 54, height: stacked ? 44 : 54).clipShape(.rect(cornerRadius: 6)).offset(x: stacked ? -4 : 0, y: stacked ? 4 : 0)
+                CoverView(book: cover, model: model).faded(!stacked && model.away.contains(cover.id)).frame(width: stacked ? 44 : 54, height: stacked ? 44 : 54).clipShape(.rect(cornerRadius: 6)).offset(x: stacked ? -4 : 0, y: stacked ? 4 : 0)
             }
             .frame(width: 54, height: 54)
             VStack(alignment: .leading, spacing: 2) {
@@ -332,6 +386,13 @@ struct BookMenu: View {
                 Text("Keep on this iPhone")
                 Text(model.keepNote(book))
             }
+            let series = Keeping.series(of: book, in: model.books).filter { $0.link != nil }
+            if series.count > 1, let name = book.series {
+                Button { Task { await model.fetchAhead(series) } } label: {
+                    Text("Keep the whole series")
+                    Text(([name, "\(series.count) books"] + [series.compactMap { model.size(of: $0) }].filter { $0.count == series.count }.map { Fetching.size($0.reduce(0, +)) }).joined(separator: ", ") + ".")
+                }
+            }
             Divider()
         }
         Button("Mark as finished") { Task { await model.setFinished(book, true) } }
@@ -355,19 +416,38 @@ struct BookMenu: View {
     }
 }
 
-/// On the cover of a linked book that is not on this phone: a cloud, or a turning ring while it is fetched.
+/// On the cover of a linked book that is not on this phone: a cloud to tap to fetch it, or a ring that fills while it arrives.
+/// A tap on the ring stops that book.
 struct CloudMark: View {
     let model: Model
     let book: Book
     var size: CGFloat = 30
 
     var body: some View {
-        if model.fetching.contains(book.id) {
-            ProgressView().controlSize(size < 28 ? .mini : .small).tint(.white).frame(width: size, height: size).background(.black.opacity(0.55), in: .circle)
-                .environment(\.colorScheme, .dark).accessibilityLabel("Being fetched")
+        let fetching = model.fetching.contains(book.id), queued = model.queue.contains(book.id)
+        if fetching || queued {
+            Button { model.stopFetching(book.id) } label: {
+                ZStack {
+                    Circle().stroke(.white.opacity(0.3), lineWidth: size * 0.1)
+                    if let arrived = model.arrived[book.id] {
+                        Circle().trim(from: 0, to: max(0.02, arrived)).stroke(.white, style: .init(lineWidth: size * 0.1, lineCap: .round)).rotationEffect(.degrees(-90))
+                    } else if fetching {
+                        ProgressView().controlSize(.mini).tint(.white).environment(\.colorScheme, .dark)
+                    }
+                }
+                .padding(size * 0.2).frame(width: size, height: size).background(.black.opacity(0.55), in: .circle)
+                .frame(width: 44, height: 44).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(fetching ? "Being fetched. Stop" : "Waiting to be fetched. Stop")
         } else if model.away.contains(book.id) {
-            Image(systemName: "icloud.fill").font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(.white).frame(width: size, height: size)
-                .background(.black.opacity(0.55), in: .circle).accessibilityLabel("Not on this iPhone")
+            Button { Task { await model.fetchAhead([book]) } } label: {
+                Image(systemName: "icloud.fill").font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(.white).frame(width: size, height: size)
+                    .background(.black.opacity(0.55), in: .circle)
+                    .frame(width: 44, height: 44).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Not on this iPhone. Fetch \(book.title)")
         }
     }
 }
@@ -413,11 +493,11 @@ struct SeriesList: View {
             HStack(spacing: 13) {
                 Text(book.seriesNumber.map(numberWords) ?? "").font(.system(size: 17, weight: .semibold)).foregroundStyle(.secondary).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.6).frame(width: 22)
-                CoverView(book: book, model: model).frame(width: 72, height: 72).clipShape(.rect(cornerRadius: 8))
-                    .overlay(alignment: .topTrailing) { CloudMark(model: model, book: book, size: 22).padding(4) }.shadow(color: .black.opacity(0.2), radius: 6, y: 4)
+                CoverView(book: book, model: model).faded(model.away.contains(book.id)).frame(width: 72, height: 72).clipShape(.rect(cornerRadius: 8))
+                    .overlay(alignment: .topTrailing) { CloudMark(model: model, book: book, size: 22).padding(-7) }.shadow(color: .black.opacity(0.2), radius: 6, y: 4)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(book.title).font(.system(size: 17, weight: .semibold)).lineLimit(2)
-                    Text(book.isWaiting ? "Not fetched yet" : book.finished ? "Finished · \(Words.length(book.duration))" : begun ? "\(Words.length(book.duration - seconds)) left" : Words.length(book.duration))
+                    Text(model.whereLine(book) ?? (book.isWaiting ? "Not fetched yet" : book.finished ? "Finished · \(Words.length(book.duration))" : begun ? "\(Words.length(book.duration - seconds)) left" : Words.length(book.duration)))
                         .font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                     if begun { ProgressView(value: fraction).tint(.primary).frame(width: 120).padding(.top, 5) }
                 }
@@ -441,5 +521,12 @@ struct SeriesList: View {
         .padding(.vertical, 11)
         .contextMenu { BookMenu(model: model, book: book, removing: $removing) }
         .accessibilityElement(children: .contain)
+    }
+}
+
+extension View {
+    /// A cover of a book that is not on this phone: washed out, so that what plays without a connection stands out.
+    func faded(_ away: Bool) -> some View {
+        saturation(away ? 0.3 : 1).overlay { if away { Theme.ground.opacity(0.52) } }
     }
 }
