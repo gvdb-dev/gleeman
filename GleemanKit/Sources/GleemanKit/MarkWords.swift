@@ -1,7 +1,7 @@
 import Foundation
 
 /// A word and when it is spoken, in seconds from the start of the book.
-public struct TimedWord: Equatable, Sendable {
+public struct TimedWord: Codable, Equatable, Sendable {
     public var text: String
     public var start: Double
     public var end: Double

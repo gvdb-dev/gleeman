@@ -12,7 +12,9 @@ struct TextSheet: View {
     @State private var chosen: (name: String, size: Int64)?
     @State private var removing = false
 
-    private var state: ReadAlong.State? { model.readAlong.state[book.id] ?? (book.text != nil ? .same : nil) }
+    private var state: ReadAlong.State? { model.readAlong.state[book.id] ?? (book.text != nil && !made ? .same : nil) }
+    /// True when the book's words were made from its audio, and no file was chosen since.
+    private var made: Bool { book.text?.made == true && model.readAlong.state[book.id] == nil && chosen == nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -31,61 +33,80 @@ struct TextSheet: View {
             .padding(.top, 26)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let file { fileRow(file.name, file.line).padding(.top, 22) }
-                    switch state {
-                    case .checking:
-                        card {
-                            HStack(spacing: 10) {
-                                ProgressView()
-                                Text("Checking it is the same edition").font(.system(size: 17, weight: .semibold))
+                    let more = model.extensions.textCards.compactMap { $0(model, book) }
+                    if made {
+                        // Words made from the audio: how the making goes, then what they are.
+                        ForEach(Array(more.enumerated()), id: \.offset) { $0.element.padding(.top, 4) }
+                        TextCard.note("Made from the audio, so names and rare words can be wrong. It is not the book\u{2019}s own text.")
+                            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.primary.opacity(0.13)) }.padding(.top, 18)
+                        if book.readsAlong != true { TextCard.button("Read along", filled: true) { Task { await model.readAlong.read(book); model.textSheet = nil } }.padding(.top, 14) }
+                        TextCard.button("Choose an EPUB instead") { picking = true }.padding(.top, 12)
+                    } else {
+                        if let file { fileRow(file.name, file.line).padding(.top, 22) }
+                        switch state {
+                        case .checking:
+                            TextCard {
+                                HStack(spacing: 10) {
+                                    ProgressView()
+                                    Text("Checking it is the same edition").font(.system(size: 17, weight: .semibold))
+                                }
+                                TextCard.note("Gleeman is listening to a few minutes from the start, middle and end of the audiobook and looking for the words in this text.")
                             }
-                            note("Gleeman is listening to a few minutes from the start, middle and end of the audiobook and looking for the words in this text.")
-                        }
-                    case .same:
-                        card {
-                            HStack(spacing: 8) {
-                                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.paper).frame(width: 22, height: 22).background(Color.primary, in: .circle)
-                                Text("The same edition").font(.system(size: 17, weight: .semibold))
+                        case .same:
+                            TextCard {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.paper).frame(width: 22, height: 22).background(Color.primary, in: .circle)
+                                    Text("The same edition").font(.system(size: 17, weight: .semibold))
+                                }
+                                TextCard.note("Gleeman listened to a few minutes from the start, middle and end of the audiobook and found the words in this text. Read-along is ready.")
                             }
-                            note("Gleeman listened to a few minutes from the start, middle and end of the audiobook and found the words in this text. Read-along is ready.")
+                            TextCard.button("Read along", filled: true) {
+                                Task {
+                                    await model.readAlong.read(book)
+                                    model.textSheet = nil
+                                }
+                            }
+                            .padding(.top, 14)
+                            TextCard.button("Choose another file") { picking = true }.padding(.top, 14)
+                        case .different:
+                            TextCard {
+                                Text("A different edition").font(.system(size: 17, weight: .semibold))
+                                TextCard.note("Much of what is read aloud is not in this text, so the words would drift away from the voice. Read-along stays off with this file.")
+                            }
+                            TextCard.button("Choose another file") { picking = true }.padding(.top, 14)
+                        case .otherLanguage:
+                            TextCard {
+                                Text("Another language").font(.system(size: 17, weight: .semibold))
+                                TextCard.note("Gleeman cannot read along in this language yet.")
+                            }
+                            TextCard.button("Choose another file") { picking = true }.padding(.top, 14)
+                        case .problem(let message):
+                            TextCard {
+                                Text("This file cannot be used").font(.system(size: 17, weight: .semibold))
+                                TextCard.note(message)
+                            }
+                            TextCard.button("Choose another file") { picking = true }.padding(.top, 14)
+                        case nil:
+                            TextCard {
+                                Text("Read along with the book\u{2019}s text").font(.system(size: 17, weight: .semibold))
+                                TextCard.note("Choose an EPUB of this book. Gleeman checks by itself that it is the same edition, then shows the words as they are read. Nothing leaves this iPhone.")
+                            }
+                            TextCard.button("Choose an EPUB", filled: true) { picking = true }.padding(.top, 14)
                         }
-                        button("Read along", filled: true) {
-                            Task {
-                                await model.readAlong.read(book)
-                                model.textSheet = nil
+                        if book.text == nil, state == nil {
+                            ForEach(Array(more.enumerated()), id: \.offset) { $0.element }
+                            if more.isEmpty {
+                                // Without Pro the card says what Pro does, and starts nothing.
+                                TextCard {
+                                    TextCard.pro("Make the words from the audio")
+                                    TextCard.note("For a book with no EPUB, Gleeman Pro listens to the audiobook and writes its words down, so you can read along all the same.")
+                                }
                             }
                         }
-                        .padding(.top, 14)
-                        button("Choose another file") { picking = true }.padding(.top, 14)
-                    case .different:
-                        card {
-                            Text("A different edition").font(.system(size: 17, weight: .semibold))
-                            note("Much of what is read aloud is not in this text, so the words would drift away from the voice. Read-along stays off with this file.")
-                        }
-                        button("Choose another file") { picking = true }.padding(.top, 14)
-                    case .otherLanguage:
-                        card {
-                            Text("Another language").font(.system(size: 17, weight: .semibold))
-                            note("Gleeman cannot read along in this language yet.")
-                        }
-                        button("Choose another file") { picking = true }.padding(.top, 14)
-                    case .problem(let message):
-                        card {
-                            Text("This file cannot be used").font(.system(size: 17, weight: .semibold))
-                            note(message)
-                        }
-                        button("Choose another file") { picking = true }.padding(.top, 14)
-                    case nil:
-                        card {
-                            Text("Read along with the book\u{2019}s text").font(.system(size: 17, weight: .semibold))
-                            note("Choose an EPUB of this book. Gleeman checks by itself that it is the same edition, then shows the words as they are read. Nothing leaves this iPhone.")
-                        }
-                        button("Choose an EPUB", filled: true) { picking = true }.padding(.top, 14)
                     }
-                    ForEach(Array(model.extensions.textCards.enumerated()), id: \.offset) { _, make in
-                        if let more = make(model, book) { more.padding(.top, 18) }
-                    }
-                    if book.text != nil, state == .same {
+                    if book.text != nil, state == .same || made {
+
                         Button("Remove the text", role: .destructive) { removing = true }
                             .font(.system(size: 16)).frame(maxWidth: .infinity).padding(.top, 26)
                     }
@@ -144,19 +165,35 @@ struct TextSheet: View {
         .padding(.horizontal, 14).padding(.vertical, 12)
         .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(0.13)) }
     }
+}
 
-    private func card(@ViewBuilder _ inside: () -> some View) -> some View {
+/// The pieces a card on the text sheet is made of, for the app's own cards and for any added to it.
+struct TextCard<Inside: View>: View {
+    @ViewBuilder var inside: () -> Inside
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 6, content: inside)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16).background(Theme.field, in: .rect(cornerRadius: 18)).padding(.top, 18)
     }
+}
 
-    private func note(_ words: String) -> some View {
+extension TextCard where Inside == EmptyView {
+    static func note(_ words: String) -> some View {
         Text(words).font(.system(size: 14.5)).foregroundStyle(.secondary).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
     }
 
+    /// A card's title with the PRO label beside it.
+    static func pro(_ title: String) -> some View {
+        HStack(spacing: 7) {
+            Text(title).font(.system(size: 17, weight: .semibold))
+            Text("PRO").font(.system(size: 10, weight: .bold)).tracking(0.6).padding(.horizontal, 5).padding(.vertical, 2)
+                .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(Color.primary, lineWidth: 1.3) }
+        }
+    }
+
     /// Dark when it is the thing to do next. Yellow is for marks only.
-    private func button(_ name: String, filled: Bool = false, _ action: @escaping () -> Void) -> some View {
+    static func button(_ name: String, filled: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(name).font(.system(size: 16.5, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 50)
                 .foregroundStyle(filled ? Theme.paper : Color.primary)

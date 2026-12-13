@@ -100,7 +100,7 @@ public struct TextMap: Codable, Equatable, Sendable {
 
     private func isClose(_ one: Anchor, _ two: Anchor) -> Bool { two.time - one.time <= Self.longestSilence && two.word - one.word <= Self.longestStretch }
 
-    private func trusted() -> Double {
+    func trusted() -> Double {
         zip(anchors, anchors.dropFirst()).reduce(0) { $0 + (isClose($1.0, $1.1) ? $1.1.time - $1.0.time : 0) }
     }
 

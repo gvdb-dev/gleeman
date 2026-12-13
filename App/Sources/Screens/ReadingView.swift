@@ -33,7 +33,7 @@ struct ReadingView: View {
                 // The word moves many times a second, so it is asked for here and not from the player's slower clock.
                 TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !player.isPlaying)) { _ in
                     let now = player.placeNow, word = reading.word(at: now)
-                    ReadingText(text: text, shown: shown, current: word.flatMap { text.sentence(atWord: $0) } ?? reading.sentence(at: player.place), word: word, speed: player.speed,
+                    ReadingText(text: text, stamp: reading.textStamp, shown: shown, current: word.flatMap { text.sentence(atWord: $0) } ?? reading.sentence(at: player.place), word: word, speed: player.speed,
                                 marked: reading.marked(model.openMarks), following: $following, touched: { touched = .now }) { sentence in
                         guard let place = reading.place(ofSentence: sentence) else { return }
                         player.seek(to: place)
@@ -72,8 +72,8 @@ struct ReadingView: View {
     @ViewBuilder private func waiting(_ reading: ReadAlong, chapter: Int) -> some View {
         let gone = reading.done.contains(chapter) || reading.failed.contains(chapter)
         VStack(spacing: 12) {
-            if !gone { ProgressView().tint(.white) }
-            Text(reading.failed.contains(chapter) ? "The words for this chapter could not be found." : gone ? "This part is not in the book\u{2019}s text." : reading.held ?? "Finding the words for this chapter")
+            if !gone, reading.resting == nil { ProgressView().tint(.white) }
+            Text(reading.failed.contains(chapter) ? "The words for this chapter could not be found." : gone ? "This part is not in the book\u{2019}s text." : reading.resting ?? reading.held ?? "Finding the words for this chapter")
                 .font(.system(size: 20.5, design: .serif)).opacity(0.7).multilineTextAlignment(.center)
             if gone, !reading.failed.contains(chapter) { Text("The words come back when the voice reaches them.").font(.system(size: 15)).opacity(0.5).multilineTextAlignment(.center) }
         }
@@ -84,6 +84,8 @@ struct ReadingView: View {
 /// The words themselves. A text view, so a sentence can be found under a finger and kept a third of the way down the page.
 private struct ReadingText: UIViewRepresentable {
     let text: BookText
+    /// Changes when the text is another one, though the sentences shown may have the same numbers.
+    let stamp: Int
     let shown: ClosedRange<Int>
     let current: Int?
     /// The word being spoken, as its number in the text.
@@ -193,6 +195,7 @@ private struct ReadingText: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject, UITextViewDelegate {
         private var parent: ReadingText
         private var shown: ClosedRange<Int>?
+        private var stamp = -1
         private var base = 0
         private var current: Int?
         private var word: Int?
@@ -212,7 +215,8 @@ private struct ReadingText: UIViewRepresentable {
         func show(_ new: ReadingText, in view: Page) {
             parent = new
             var jump = false
-            if shown != new.shown {
+            if shown != new.shown || stamp != new.stamp {
+                stamp = new.stamp
                 // The chapter's words, set once. After that only the sentences that change are touched.
                 base = new.text.range(ofSentence: new.shown.lowerBound).lowerBound
                 let end = new.text.range(ofSentence: new.shown.upperBound).upperBound

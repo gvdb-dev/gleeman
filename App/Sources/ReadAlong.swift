@@ -25,6 +25,12 @@ import UIKit
     private(set) var working: Int?
     /// Why nothing is being lined up, when something is waiting to be.
     private(set) var held: String?
+    /// Why no more words are coming for now, when nothing is being worked on: "Paused".
+    private(set) var resting: String?
+    /// Goes up each time the open book's text is another one, so a page showing it knows to set it again.
+    private(set) var textStamp = 0
+    /// True when the open book's words were made from its audio. Those are not lined up: they come with their moments.
+    @ObservationIgnored private var made = false
 
     @ObservationIgnored private unowned let model: Model
     @ObservationIgnored private let store: ReadAlongStore
@@ -37,7 +43,7 @@ import UIKit
 
     /// The simulator cannot turn speech into words. There, for looking at the screens, the words can come from a file.
     @ObservationIgnored private var standIn: [TimedWord]?
-    private var canListen: Bool { model.canTranscribe || standIn != nil }
+    var canListen: Bool { model.canTranscribe || standIn != nil }
 
     init(model: Model) {
         self.model = model
@@ -108,8 +114,12 @@ import UIKit
         await model.log.write("text added", ["words": String(text.words.count), "chapters": String(text.chapters.count)])
         state[book.id] = .same
         await model.refresh()
+        try? FileManager.default.removeItem(at: model.library.folder(for: book.id).appending(path: HeardWords.fileName))
         if open == book.id {
+            made = false
+            resting = nil
             self.text = text
+            textStamp += 1
             map = nil
             done = []
             failed = []
@@ -121,7 +131,10 @@ import UIKit
     func remove(from book: Book) async {
         if open == book.id {
             lining?.cancel()
+            made = false
+            resting = nil
             text = nil
+            textStamp += 1
             map = nil
             done = []
             failed = []
@@ -169,11 +182,21 @@ import UIKit
         failed = []
         working = nil
         held = nil
+        resting = nil
+        made = false
+        textStamp += 1
+        for told in model.extensions.onOpen { told(model, book) }
         guard let book, let file = book.text else { return }
+        if file.made {
+            made = true
+            if let heard = HeardWords.read(model.library.folder(for: book.id).appending(path: file.name)) { await show(heard, of: book) }
+            return
+        }
         let url = model.library.folder(for: book.id).appending(path: file.name)
         let read = await Task.detached { try? BookText(epub: url) }.value
         guard open == book.id, let read else { return }
         text = read
+        textStamp += 1
         map = await store.map(book.id)
         done = await store.chaptersDone(book.id)
         lineUp()
@@ -181,7 +204,7 @@ import UIKit
 
     /// The listener moved to another chapter: that one is wanted first.
     func chapterChanged(to index: Int) {
-        guard text != nil, let working, working != index, !done.contains(index), !failed.contains(index) else { return }
+        guard !made, text != nil, let working, working != index, !done.contains(index), !failed.contains(index) else { return }
         lining?.cancel()
         lining = nil
         self.working = nil
@@ -220,10 +243,57 @@ import UIKit
         return text.sentences(markedBy: marks.map { $0.start...max($0.start, $0.end) }, map: map)
     }
 
+    // MARK: - Words made from the audio
+
+    /// Says a book's words are the ones heard in its audio, kept beside it. Making them is not done here.
+    func useHeard(for book: Book) async throws {
+        let file = BookTextFile(name: HeardWords.fileName, made: true)
+        try? FileManager.default.removeItem(at: model.library.folder(for: book.id).appending(path: Self.fileName))
+        try await store.forget(book.id)
+        state[book.id] = nil
+        if model.player.book?.id == book.id {
+            lining?.cancel()
+            lining = nil
+            model.player.setText(file, readsAlong: book.readsAlong)
+            made = true
+            text = nil
+            textStamp += 1
+            map = nil
+            done = []
+            failed = []
+            working = nil
+        } else {
+            try await model.library.update(book.id) { $0.text = file }
+        }
+        await model.refresh()
+    }
+
+    /// Shows what has been heard of the open book so far: its words, each at its own moment.
+    func show(_ heard: HeardWords, of book: Book, working chapter: Int? = nil, held: String? = nil, resting: String? = nil) async {
+        guard open == book.id, made else { return }
+        let words = heard.words, chapters = book.chapters.map { (title: $0.title, start: $0.start) }
+        let (text, map) = await Task.detached { (BookText(heard: words, chapters: chapters), TextMap(exact: words)) }.value
+        guard open == book.id, made else { return }
+        self.text = words.isEmpty ? nil : text
+        self.map = words.isEmpty ? nil : map
+        textStamp += 1
+        done = heard.done
+        working = chapter
+        self.held = held
+        self.resting = resting
+    }
+
+    /// Says why the making of the open book's words is waiting, or resting, without anything new having been heard.
+    func say(held: String?, resting: String?, for book: UUID) {
+        guard open == book, made else { return }
+        self.held = held
+        self.resting = resting
+    }
+
     // MARK: - Lining up
 
     /// Why lining up should wait. The words a listener is looking at are worth some battery; a whole book at 5% is not.
-    private func waiting(for book: Book) -> String? {
+    func waiting(for book: Book) -> String? {
         if !canListen { return "Waiting for the phone to be ready" }
         if !model.library.hasAudio(book) { return "Waiting for the book" }
         let device = UIDevice.current
@@ -233,7 +303,7 @@ import UIKit
     }
 
     private func lineUp() {
-        guard lining == nil, let id = open, let text else { return }
+        guard !made, lining == nil, let id = open, let text else { return }
         turn += 1
         let mine = turn
         lining = Task {
@@ -294,7 +364,7 @@ import UIKit
     }
 
     /// The words spoken in a stretch of the book, timed from the start of the book.
-    private func words(in book: Book, _ range: ClosedRange<Double>) async throws -> [TimedWord] {
+    func words(in book: Book, _ range: ClosedRange<Double>) async throws -> [TimedWord] {
         if let standIn { return standIn.filter { range.contains($0.start) } }
         var found: [TimedWord] = []
         for stretch in book.stretches(of: range) {

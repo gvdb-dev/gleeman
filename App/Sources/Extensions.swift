@@ -47,6 +47,8 @@ struct SettingsSection {
     var playerCard: (@MainActor (Model, Book) -> AnyView?)?
     /// Cards added under the sheet for a book's text, such as other ways to get its words.
     var textCards: [@MainActor (Model, Book) -> AnyView?] = []
+    /// Called when a book is opened to play, and with nil when the open one is let go of.
+    var onOpen: [@MainActor (Model, Book?) -> Void] = []
     /// Links that are not files, such as the one in a code scanned with the Camera. Each answers whether the link was its own.
     var onLink: [@MainActor (Model, URL) -> Bool] = []
     /// Something that sits behind the whole app, to ask about what arrived from outside.
@@ -67,4 +69,6 @@ struct FetchProblem: Error {
 extension Feature {
     /// Choosing a sound for every book read by one narrator.
     static let narratorSound = Feature("narrator sound")
+    /// Words for a book with no EPUB, written down from its audio.
+    static let wordsFromAudio = Feature("words from audio")
 }
