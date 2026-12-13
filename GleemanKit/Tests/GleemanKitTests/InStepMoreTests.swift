@@ -186,3 +186,21 @@ private func book(narrator: String = "", sound: Sound? = nil) -> Book {
         #expect(kept.suggested == Sound(.lessBoom))
     }
 }
+
+@Suite struct NotHereYetTests {
+    @Test func aServerBookWithOnlyItsCoverIsNotOnThisPhone() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let library = try Library(folder: folder), connection = UUID()
+        let listed = ShelfBook(id: "12", title: "The Odyssey", author: "Homer", narrator: "", series: nil, seriesNumber: nil, duration: 300, size: nil)
+        let book = Shelf.book(for: listed, connection: connection, id: UUID())
+        try await library.add(book)
+        #expect(!library.hasAudio(book))
+        // Its cover arrives before any of its audio does.
+        let own = library.folder(for: book.id)
+        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+        try Data("jpeg".utf8).write(to: own.appending(path: "cover.jpg"))
+        #expect(!library.hasAudio(book), "a cover is not the book")
+        library.free(book)
+        #expect(FileManager.default.fileExists(atPath: own.appending(path: "cover.jpg").path), "freeing a book that was never fetched leaves its cover")
+    }
+}
