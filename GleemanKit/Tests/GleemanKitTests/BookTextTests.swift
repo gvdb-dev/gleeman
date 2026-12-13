@@ -81,4 +81,18 @@ struct BookTextTests {
         #expect(text.sentence(atWord: 0) == 0 && text.sentence(atWord: 2) == 1 && text.sentence(atWord: text.words.count - 1) == 2)
         #expect(text.sentence(atWord: text.words.count) == nil)
     }
+
+    @Test func aSentenceKnowsWhereItIsInTheText() {
+        let text = BookText(text: "Simplify, simplify. Our life is frittered away by detail.\nI say, let your affairs be as two or three.")
+        let whole = text.text as NSString
+        #expect(whole.substring(with: NSRange(location: text.range(ofSentence: 1).lowerBound, length: text.range(ofSentence: 1).count)) == "Our life is frittered away by detail.")
+        #expect(whole.substring(with: NSRange(location: text.range(ofSentence: 2).lowerBound, length: text.range(ofSentence: 2).count)) == "I say, let your affairs be as two or three.")
+    }
+
+    @Test func sentencesWidenToWholeParagraphs() {
+        let text = BookText(text: "Simplify, simplify. Our life is frittered away by detail.\nI say, let your affairs be as two or three.\nA third paragraph. With two sentences.")
+        #expect(text.wholeParagraphs(around: 1...1) == 0...1)
+        #expect(text.wholeParagraphs(around: 1...3) == 0...4)
+        #expect(text.wholeParagraphs(around: 2...2) == 2...2)
+    }
 }

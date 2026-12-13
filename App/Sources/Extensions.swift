@@ -45,6 +45,8 @@ struct SettingsSection {
     var whereabouts: [@MainActor (Model, Book) -> String?] = []
     /// A card shown on the player above the book's title, when there is something to ask.
     var playerCard: (@MainActor (Model, Book) -> AnyView?)?
+    /// Cards added under the sheet for a book's text, such as other ways to get its words.
+    var textCards: [@MainActor (Model, Book) -> AnyView?] = []
     /// Links that are not files, such as the one in a code scanned with the Camera. Each answers whether the link was its own.
     var onLink: [@MainActor (Model, URL) -> Bool] = []
     /// Something that sits behind the whole app, to ask about what arrived from outside.

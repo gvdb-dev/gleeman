@@ -39,6 +39,9 @@ struct LibraryScreen: View {
             if linking { if let folder = urls.first { Task { await model.link(folder) } } } else { Task { await model.add(urls, move: false) } }
         }
         .sheet(isPresented: $settings) { SettingsScreen(model: model) }
+        .sheet(isPresented: .init(get: { model.textSheet != nil && !model.showingCover }, set: { if !$0 { model.textSheet = nil } })) {
+            if let book = model.books.first(where: { $0.id == model.textSheet }) { TextSheet(model: model, book: book) }
+        }
         .alert(model.importProblem?.title ?? "", isPresented: .init(get: { model.importProblem != nil }, set: { if !$0 { model.importProblem = nil } })) {
             Button("OK") {}
         } message: {
@@ -393,6 +396,10 @@ struct BookMenu: View {
                     Text(([name, "\(series.count) books"] + [series.compactMap { model.size(of: $0) }].filter { $0.count == series.count }.map { Fetching.size($0.reduce(0, +)) }).joined(separator: ", ") + ".")
                 }
             }
+            Divider()
+        }
+        if !book.isWaiting {
+            Button(book.text == nil ? "Add the book\u{2019}s text" : "The book\u{2019}s text") { model.textSheet = book.id }
             Divider()
         }
         Button("Mark as finished") { Task { await model.setFinished(book, true) } }

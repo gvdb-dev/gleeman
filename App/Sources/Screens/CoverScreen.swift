@@ -27,12 +27,14 @@ struct CoverScreen: View {
         let player = model.player
         if let book = player.book {
             let look = model.look(for: book)
+            // The words take the cover's place when the listener has them open.
+            let reading = book.readsAlong == true && book.text != nil && model.readAlong.text != nil && model.justFinished != book.id
             GeometryReader { geo in
                 ZStack(alignment: .top) {
                     Color.clear.onAppear { fit = min(1, (geo.size.width - 56) / 384) }.onChange(of: geo.size.width) { fit = min(1, (geo.size.width - 56) / 384) }
                     look.tone.ignoresSafeArea()
                     Group {
-                        if let image = model.cover(for: book) {
+                        if reading { Color.clear } else if let image = model.cover(for: book) {
                             // The whole width, from the top. A tall cover runs on under the controls and fades there.
                             let height = min(geo.size.width * image.size.height / max(1, image.size.width), geo.size.height * 0.78)
                             Image(uiImage: image).resizable().scaledToFill().frame(width: geo.size.width, height: height, alignment: .top).clipped()
@@ -57,9 +59,25 @@ struct CoverScreen: View {
                     // The cover starts at the very top of the phone, behind the clock.
                     .ignoresSafeArea(edges: .top)
                     .accessibilityHidden(true)
+                    .opacity(reading ? 0 : 1)
                     Capsule().fill((look.pale ? Color.black : .white).opacity(0.5)).frame(width: 40, height: 5).padding(.top, 4)
                     VStack(spacing: 0) {
-                        Spacer(minLength: 0)
+                        if reading {
+                            ReadingView(model: model, book: book, tone: look.tone) { player.setText(book.text, readsAlong: false) }
+                                .padding(.top, 8).transition(.opacity)
+                        } else {
+                            // A tap on the cover opens the words, for a book that has them.
+                            Color.clear.contentShape(.rect).onTapGesture { if book.text != nil, model.readAlong.text != nil { player.setText(book.text, readsAlong: true) } }
+                                .overlay(alignment: .bottomTrailing) {
+                                    if book.text != nil, model.readAlong.text != nil, model.justFinished != book.id {
+                                        Button { player.setText(book.text, readsAlong: true) } label: {
+                                            Label("Read along", systemImage: "text.alignleft").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).frame(height: 40)
+                                        }
+                                        .glassEffect(.regular.tint(.black.opacity(0.4)).interactive(), in: .capsule)
+                                        .padding(.trailing, 20).padding(.bottom, 84)
+                                    }
+                                }
+                        }
                         Group {
                             if model.justFinished == book.id, let next = GleemanKit.next(after: book, in: model.books) { finished(book, next: next) } else { low(book) }
                         }
@@ -90,8 +108,13 @@ struct CoverScreen: View {
             }
             .foregroundStyle(.white)
             .animation(.snappy(duration: 0.22), value: menu)
-            .gesture(DragGesture(minimumDistance: 30).onEnded { if $0.translation.height > 110, abs($0.translation.width) < 90 { dismiss() } })
-            .preferredColorScheme(look.pale ? .light : .dark)
+            .animation(.snappy(duration: 0.25), value: reading)
+            .gesture(DragGesture(minimumDistance: 30).onEnded {
+                guard $0.translation.height > 110, abs($0.translation.width) < 90 else { return }
+                // A swipe down brings the cover back first, then leaves.
+                if reading { player.setText(book.text, readsAlong: false) } else { dismiss() }
+            })
+            .preferredColorScheme(look.pale && !reading ? .light : .dark)
             .sheet(item: $sheet) { which in
                 Group {
                     if which == .chapters { ChapterList(model: model) } else { MarksScreen(model: model) }

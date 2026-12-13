@@ -4,11 +4,14 @@ import Foundation
 public struct BookTextFile: Codable, Equatable, Sendable {
     public var name: String
     public var added: Date
+    /// What the file was called where the listener chose it: "Walden.epub".
+    public var from: String?
     /// True when the words were made from the audio, not read from the book's own text.
     public var made: Bool
 
-    public init(name: String, added: Date = .now, made: Bool = false) {
+    public init(name: String, added: Date = .now, made: Bool = false, from: String? = nil) {
         self.name = name
+        self.from = from
         self.added = added
         self.made = made
     }

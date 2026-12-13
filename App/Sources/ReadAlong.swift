@@ -35,8 +35,18 @@ import UIKit
     /// A piece of five minutes has been seen to take four seconds. This long, and it has stopped.
     private static let patience = 90.0
 
+    /// The simulator cannot turn speech into words. There, for looking at the screens, the words can come from a file.
+    @ObservationIgnored private var standIn: [TimedWord]?
+    private var canListen: Bool { model.canTranscribe || standIn != nil }
+
     init(model: Model) {
         self.model = model
+        #if DEBUG && targetEnvironment(simulator)
+        struct Heard: Decodable { var text: String, start: Double, end: Double }
+        if let path = ProcessInfo.processInfo.environment["GLEEMAN_HEARD"], let data = FileManager.default.contents(atPath: path), let words = try? JSONDecoder().decode([Heard].self, from: data) {
+            standIn = words.map { TimedWord(text: $0.text, start: $0.start, end: $0.end) }
+        }
+        #endif
         let library = model.library
         store = ReadAlongStore { library.folder(for: $0) }
         UIDevice.current.isBatteryMonitoringEnabled = true
@@ -60,18 +70,18 @@ import UIKit
             if case let .failure(failure) = read { await stop(book, failure.description, why: failure.description.contains("locked") ? "locked" : "not read") }
             return
         }
-        guard model.canTranscribe else { return await stop(book, "This phone cannot turn speech into words, so Gleeman cannot follow the text.", why: "no transcriber") }
+        guard canListen else { return await stop(book, "This phone cannot turn speech into words, so Gleeman cannot follow the text.", why: "no transcriber") }
         guard model.library.hasAudio(book) else { return await stop(book, "This book is not on this phone yet. Fetch it, then add its text.", why: "no audio") }
         let began = Date.now
         do {
-            _ = try await transcriber.prepare()
+            if standIn == nil { _ = try await transcriber.prepare() }
             var heard: [[TimedWord]] = []
             for stretch in EditionCheck.stretches(duration: book.duration) { heard.append(try await words(in: book, stretch)) }
             let stretches = heard
             let verdict = await Task.detached { EditionCheck.verdict(heard: stretches, text: text) }.value
             await model.log.write("edition", ["is": verdict.rawValue, "took": String(format: "%.1f", Date.now.timeIntervalSince(began)), "text words": String(text.words.count), "heard": String(heard.joined().count)])
             switch verdict {
-            case .same: try await keep(copy, text, for: book)
+            case .same: try await keep(copy, text, from: epub.lastPathComponent, for: book)
             case .different: state[book.id] = .different
             case .otherLanguage: state[book.id] = .otherLanguage
             }
@@ -85,8 +95,8 @@ import UIKit
         await model.log.write("text refused", ["why": why])
     }
 
-    private func keep(_ file: URL, _ text: BookText, for book: Book) async throws {
-        let kept = model.library.folder(for: book.id).appending(path: Self.fileName), named = BookTextFile(name: Self.fileName)
+    private func keep(_ file: URL, _ text: BookText, from: String, for book: Book) async throws {
+        let kept = model.library.folder(for: book.id).appending(path: Self.fileName), named = BookTextFile(name: Self.fileName, from: from)
         try? FileManager.default.removeItem(at: kept)
         try FileManager.default.copyItem(at: file, to: kept)
         try await store.forget(book.id)
@@ -127,6 +137,19 @@ import UIKit
         state[book.id] = nil
         await model.log.write("text removed")
         await model.refresh()
+    }
+
+    /// Opens a book on the playing screen with its words showing.
+    func read(_ book: Book) async {
+        guard let book = await model.library.book(book.id), let file = book.text else { return }
+        if model.player.book?.id == book.id {
+            model.player.setText(file, readsAlong: true)
+            model.showingCover = true
+        } else {
+            try? await model.library.update(book.id) { $0.readsAlong = true }
+            guard let fresh = await model.library.book(book.id) else { return }
+            await model.open(fresh)
+        }
     }
 
     /// The listener is done with what the check said.
@@ -177,11 +200,25 @@ import UIKit
         return text.sentences[index].lazy.compactMap { map.time(atWord: $0) }.first
     }
 
+    /// The sentences read between two places in the open book, as whole paragraphs. Nil when none are known.
+    func sentences(from start: Double, to end: Double) -> ClosedRange<Int>? {
+        guard let text, let map else { return nil }
+        let inside = map.anchors.filter { $0.time >= start && $0.time < end }
+        guard let first = inside.first.flatMap({ text.sentence(atWord: $0.word) }), let last = inside.last.flatMap({ text.sentence(atWord: $0.word) }), first <= last else { return nil }
+        return text.wholeParagraphs(around: first...last)
+    }
+
+    /// The sentences inside the open book's marks.
+    func marked(_ marks: [Mark]) -> Set<Int> {
+        guard let text, let map else { return [] }
+        return text.sentences(markedBy: marks.map { $0.start...max($0.start, $0.end) }, map: map)
+    }
+
     // MARK: - Lining up
 
     /// Why lining up should wait. The words a listener is looking at are worth some battery; a whole book at 5% is not.
     private func waiting(for book: Book) -> String? {
-        if !model.canTranscribe { return "Waiting for the phone to be ready" }
+        if !canListen { return "Waiting for the phone to be ready" }
         if !model.library.hasAudio(book) { return "Waiting for the book" }
         let device = UIDevice.current
         if device.batteryState == .unplugged, device.batteryLevel >= 0, device.batteryLevel < 0.2 { return "Waiting for more battery" }
@@ -220,7 +257,7 @@ import UIKit
         let low = kept.anchors.last { $0.time < start }?.word ?? 0, high = kept.anchors.first { $0.time > end }?.word ?? text.words.count
         let within = low < high ? low..<high : 0..<text.words.count
         do {
-            _ = try await transcriber.prepare()
+            if standIn == nil { _ = try await transcriber.prepare() }
             // The piece being listened to comes first, so its words are on the page in seconds.
             var pieces = ReadAlongOrder.pieces(of: start...end)
             if let playing = pieces.firstIndex(where: { $0.contains(model.player.place) }) { pieces = Array(pieces[playing...] + pieces[..<playing]) }
@@ -250,6 +287,7 @@ import UIKit
 
     /// The words spoken in a stretch of the book, timed from the start of the book.
     private func words(in book: Book, _ range: ClosedRange<Double>) async throws -> [TimedWord] {
+        if let standIn { return standIn.filter { range.contains($0.start) } }
         var found: [TimedWord] = []
         for stretch in book.stretches(of: range) {
             let url = model.library.folder(for: book.id).appending(path: book.files[stretch.file].name), offset = book.offset(ofFile: stretch.file)

@@ -76,6 +76,8 @@ import UIKit
     var sendNotice: (title: String, message: String)?
     /// The book that has just played to its end, while the cover screen says so.
     var justFinished: UUID?
+    /// The book whose text is being added or looked at.
+    var textSheet: UUID?
     /// Whether the cover screen is up.
     var showingCover = false
     /// Seconds into each book, for the library's rings and shelf.

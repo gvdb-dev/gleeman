@@ -59,7 +59,7 @@ public struct BookText: Sendable {
     public let sentences: [Range<Int>]
     /// Each paragraph, as a range of sentences.
     public let paragraphs: [Range<Int>]
-    /// Where each sentence's own characters begin and end in `text`, its punctuation included.
+    /// Where each sentence's own characters begin and end in `text`, its punctuation included and the space before it left out.
     private let spans: [Range<Int>]
 
     private static let titles: Set<String> = ["mr", "mrs", "ms", "dr", "st", "prof", "capt", "col", "gen", "rev", "hon", "jr", "sr", "vs", "etc", "no", "vol", "messrs", "mme", "mlle"]
@@ -87,7 +87,10 @@ public struct BookText: Sendable {
             // The sentence keeps what follows its last word up to the first space: its full stop and any closing quote.
             let close = gap.firstIndex { $0 == 0x20 || $0 == 0x0A || $0 == 0x09 } ?? gapEnd
             sentences.append(first..<index + 1)
-            spans.append(spanStart..<close)
+            // Without the space or line end before it.
+            var from = spanStart
+            while from < close, [0x20, 0x0A, 0x09].contains(units[from]) { from += 1 }
+            spans.append(from..<close)
             spanStart = close
             first = index + 1
             if breaks {
@@ -120,6 +123,16 @@ public struct BookText: Sendable {
             if sentences[middle].lowerBound <= word { low = middle } else { high = middle - 1 }
         }
         return low
+    }
+
+    /// Where a sentence is in `text`, in UTF-16 units, without the space before it.
+    public func range(ofSentence index: Int) -> Range<Int> { spans[index] }
+
+    /// Some sentences, widened to take in the whole of the paragraphs they begin and end in.
+    public func wholeParagraphs(around some: ClosedRange<Int>) -> ClosedRange<Int> {
+        let first = paragraphs.first { $0.contains(some.lowerBound) }?.lowerBound ?? some.lowerBound
+        let last = paragraphs.first { $0.contains(some.upperBound) }.map { $0.upperBound - 1 } ?? some.upperBound
+        return first...max(first, last)
     }
 
     /// A sentence as the book writes it.
