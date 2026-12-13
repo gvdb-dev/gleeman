@@ -99,4 +99,23 @@ struct TextMapTests {
         #expect(map.coverage > 0.9)
         #expect(map.word(atTime: 0.05) == 0)
     }
+
+    @Test func aFewWordsMatchedFarAheadAreNotBelieved() {
+        // The voice reads the passage, then six words that happen to stand, once, hundreds of pages on.
+        let filler = (0..<700).map { "leaf\($0)" }.joined(separator: " ")
+        let far = "nobody reads these six words aloud here"
+        let text = BookText(text: waldenPassage + "\n" + filler + "\n" + far)
+        let heard = spoken(waldenPassage) + spoken("nobody reads these six words aloud", from: 70)
+        let map = TextMap.make(heard: heard, text: text), passage = TextWords.words(of: waldenPassage).count
+        #expect((map.anchors.last?.word ?? 0) < passage)
+        #expect(map.word(atTime: 71) == nil)
+    }
+
+    @Test func aRealJumpPastPagesNotReadIsStillFollowed() {
+        let filler = (0..<700).map { "leaf\($0)" }.joined(separator: " ")
+        let text = BookText(text: waldenPassage + "\n" + filler + "\n" + waldenSecond)
+        let heard = spoken(waldenPassage) + spoken(waldenSecond, from: 70)
+        let map = TextMap.make(heard: heard, text: text), passage = TextWords.words(of: waldenPassage).count
+        #expect(map.word(atTime: 75.1) == passage + 700 + 10)
+    }
 }

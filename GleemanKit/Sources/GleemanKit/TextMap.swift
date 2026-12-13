@@ -83,6 +83,18 @@ public struct TextMap: Codable, Equatable, Sendable {
             at = before[at]
         }
         chain.reverse()
+        // A few words that happen to stand, once, far off in the text are not where the voice went.
+        // The chain is cut where the text leaps further than a voice could read in the time, and a piece of only a run or two is let go,
+        // as long as a longer piece is there to be believed instead.
+        var parts: [[(heard: Int, text: Int)]] = []
+        for link in chain {
+            if let before = parts.last?.last, Double(link.text - before.text) <= 50 + 8 * (said[link.heard].time - said[before.heard].time) {
+                parts[parts.count - 1].append(link)
+            } else {
+                parts.append([link])
+            }
+        }
+        if parts.contains(where: { $0.count >= 3 }) { chain = parts.filter { $0.count >= 3 }.flatMap { $0 } }
         guard let final = chain.last else { return TextMap(seconds: seconds) }
         // The last run reaches five words further than where it starts.
         chain.append((final.heard + run - 1, final.text + run - 1))

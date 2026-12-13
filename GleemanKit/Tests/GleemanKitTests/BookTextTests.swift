@@ -109,4 +109,37 @@ struct BookTextTests {
         #expect(try BookText(epub: epub, most: 100_000).words.count == 3000)
         #expect(throws: BookTextFailure.self) { try BookText(epub: epub, most: 15_000) }
     }
+
+    @Test func aSoftHyphenOrUnseenBreakDoesNotSplitAWord() {
+        let text = BookText(text: "An exam\u{00AD}ple of delib\u{200B}erate living.")
+        #expect(text.words == ["an", "example", "of", "deliberate", "living"])
+    }
+
+    @Test func softHyphensAreLeftOutOfAnEPUBsText() throws {
+        let epub = try makeEPUB(chapters: [("one.xhtml", "One", "<p>I wished to live de\u{00AD}lib\u{00AD}er\u{00AD}ate\u{00AD}ly, I say.</p>")])
+        let text = try BookText(epub: epub)
+        #expect(text.text.trimmingCharacters(in: .newlines) == "I wished to live deliberately, I say.")
+        #expect(text.words.contains("deliberately"))
+    }
+
+    @Test func footnoteNumbersAndFootnotesAreLeftOut() throws {
+        let body = "<p>I lived alone<sup><a href=\"#n1\">1</a></sup> in the woods.<a epub:type=\"noteref\" href=\"#n2\">[2]</a> It was the 4<sup>th</sup> of July<sup>*</sup>.</p>"
+            + "<aside epub:type=\"footnote\" id=\"n1\"><p>A note nobody reads aloud.</p></aside><p>The next day I began.<a role=\"doc-noteref\" href=\"#n3\">3</a></p>"
+        let text = try BookText(epub: makeEPUB(chapters: [("one.xhtml", "One", body)]))
+        #expect(text.text.trimmingCharacters(in: .newlines) == "I lived alone in the woods. It was the 4th of July.\nThe next day I began.")
+        #expect(text.words == ["i", "lived", "alone", "in", "the", "woods", "it", "was", "the", "4th", "of", "july", "the", "next", "day", "i", "began"])
+    }
+
+    @Test func aPasswordLockedFileSaysItIsLocked() throws {
+        let folder = URL.temporaryDirectory.appending(path: "locked-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("Simplify, simplify.".utf8).write(to: folder.appending(path: "page.txt"))
+        let zip = Process()
+        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zip.currentDirectoryURL = folder
+        zip.arguments = ["-q", "-P", "walden", "locked.epub", "page.txt"]
+        try zip.run()
+        zip.waitUntilExit()
+        #expect(throws: BookTextFailure("This book is locked, so Gleeman cannot read its text.")) { try BookText(epub: folder.appending(path: "locked.epub")) }
+    }
 }

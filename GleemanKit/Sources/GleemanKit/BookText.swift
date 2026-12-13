@@ -4,6 +4,8 @@ import Foundation
 /// an apostrophe inside a word dropped ("don't" and "dont" are one word).
 public enum TextWords {
     private static let apostrophes: Set<Unicode.Scalar> = ["'", "\u{2019}", "\u{02BC}"]
+    /// Marks a printer puts inside a word that are not part of it: a soft hyphen, breaks and joiners of no width.
+    static let unseen: Set<Unicode.Scalar> = ["\u{00AD}", "\u{200B}", "\u{200C}", "\u{200D}", "\u{2060}", "\u{FEFF}"]
 
     /// The words of a text, each with where it begins and ends, counted in UTF-16 units.
     public static func tokens(of text: String) -> [(word: String, start: Int, end: Int)] {
@@ -12,7 +14,9 @@ public enum TextWords {
         func isWord(_ scalar: Unicode.Scalar) -> Bool { scalar.properties.isAlphabetic || scalar.properties.numericType != nil }
         for (index, scalar) in scalars.enumerated() {
             let inside = !word.isEmpty && apostrophes.contains(scalar) && index + 1 < scalars.count && isWord(scalars[index + 1])
-            if isWord(scalar) {
+            if unseen.contains(scalar) {
+                // Counted in the place, left out of the word, and no end to it.
+            } else if isWord(scalar) {
                 if word.isEmpty { start = at }
                 word.append(scalar)
             } else if !inside, !word.isEmpty {
@@ -151,7 +155,11 @@ extension BookText {
     /// `most` is the longest text taken for a book, in UTF-16 units. The longest novels are a seventh of the usual limit.
     init(epub url: URL, most: Int) throws {
         let unreadable = BookTextFailure("This file is not an EPUB Gleeman can read.")
-        guard let zip = try? ZipFile(url), let container = try? zip.data("META-INF/container.xml") else { throw unreadable }
+        let zip: ZipFile
+        do { zip = try ZipFile(url) } catch let failure as ZipFailure where failure.description.contains("locked") {
+            throw BookTextFailure("This book is locked, so Gleeman cannot read its text.")
+        } catch { throw unreadable }
+        guard let container = try? zip.data("META-INF/container.xml") else { throw unreadable }
         guard let package = Markup.events(in: container).lazy.compactMap({ event -> String? in
             if case let .open(name, attributes) = event, name == "rootfile" { attributes["full-path"] } else { nil }
         }).first, let opf = try? zip.data(package) else { throw unreadable }
@@ -315,8 +323,16 @@ enum Markup {
     }
 
     /// Adds a page's words to `text`, a line break between its blocks, and says where each named place begins.
+    /// True for what marks a note in running text and is never read aloud: "1", "[12]", "*".
+    static func isNoteMark(_ words: String) -> Bool {
+        let inside = words.unicodeScalars.filter { !$0.properties.isWhitespace }
+        return !inside.isEmpty && inside.count <= 6 && inside.allSatisfy { $0.properties.numericType != nil || "*\u{2020}\u{2021}\u{00A7}[]()".unicodeScalars.contains($0) }
+    }
+
     static func read(_ data: Data, into text: inout String, length: inout Int, place: (String, Int) -> Void) {
         var skipping: [String] = []
+        // Tags that may turn out to hold only a note's mark, with how long the text was when each opened.
+        var marks: [(name: String, from: Int, always: Bool)] = []
         func breakLine() {
             guard !text.isEmpty, !text.hasSuffix("\n") else { return }
             if text.hasSuffix(" ") {
@@ -329,14 +345,29 @@ enum Markup {
         for event in events(in: data) {
             switch event {
             case let .open(name, attributes):
-                if hidden.contains(name) { skipping.append(name) }
+                let kind = (attributes["type"] ?? "") + " " + (attributes["role"] ?? "")
+                // A note set in the middle of a chapter is not part of what is read.
+                if hidden.contains(name) || (skipping.isEmpty && (name == "aside" || name == "div" || name == "section") && ["footnote", "endnote", "rearnote"].contains { kind.contains($0) }) { skipping.append(name) }
+                else if !skipping.isEmpty, skipping.last == name, !hidden.contains(name) { skipping.append(name) }
                 guard skipping.isEmpty else { continue }
                 if blocks.contains(name) { breakLine() }
                 if let id = attributes["id"] { place(id, length) }
+                if name == "sup" { marks.append((name, length, false)) } else if name == "a", kind.contains("noteref") { marks.append((name, length, true)) }
             case let .close(name):
-                if skipping.last == name { skipping.removeLast() } else if skipping.isEmpty, blocks.contains(name) { breakLine() }
+                if skipping.last == name { skipping.removeLast(); continue }
+                guard skipping.isEmpty else { continue }
+                if let mark = marks.last, mark.name == name {
+                    marks.removeLast()
+                    let added = String(decoding: Array(text.utf16.suffix(max(0, length - mark.from))), as: UTF16.self)
+                    if length > mark.from, mark.always || isNoteMark(added) {
+                        text = String(decoding: Array(text.utf16.prefix(mark.from)), as: UTF16.self)
+                        length = mark.from
+                    }
+                }
+                if blocks.contains(name) { breakLine() }
             case let .text(words):
                 guard skipping.isEmpty else { continue }
+                let words = words.unicodeScalars.contains(where: TextWords.unseen.contains) ? String(String.UnicodeScalarView(words.unicodeScalars.filter { !TextWords.unseen.contains($0) })) : words
                 for (index, piece) in words.split(omittingEmptySubsequences: false, whereSeparator: { $0.isWhitespace || $0 == "\u{00A0}" }).enumerated() {
                     // Any run of spaces and line ends inside a block is one space.
                     if index > 0, !text.isEmpty, !text.hasSuffix(" "), !text.hasSuffix("\n") {
