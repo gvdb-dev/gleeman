@@ -38,8 +38,6 @@ The name is from the Old English *gleoman*, a travelling minstrel who told stori
 - **Sound.** Six presets, for one book or for all, and a switch that evens out the volume.
 - **CarPlay.**
 
-Much of this is new and has been checked in the Simulator more than on the road.
-
 ## Gleeman and VoxCarrel
 
 [VoxCarrel](https://voxcarrel.com) is a library manager for the Mac, from the same maker. Gleeman is designed to work without it. Together, each makes the other better.
