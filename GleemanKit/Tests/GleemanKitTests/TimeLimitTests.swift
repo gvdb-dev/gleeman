@@ -1,0 +1,30 @@
+import Foundation
+import Testing
+@testable import GleemanKit
+
+struct TimeLimitTests {
+    @Test func workThatFinishesInTimeGivesItsAnswer() async throws {
+        #expect(try await withTimeLimit(2) { "Walden" } == "Walden")
+    }
+
+    @Test func workThatNeverFinishesIsGivenUpOn() async {
+        let began = Date.now
+        await #expect(throws: TimedOut.self) {
+            // It does not answer being cancelled either, as a stalled transcriber does not.
+            try await withTimeLimit(0.2) { await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in } }
+        }
+        #expect(Date.now.timeIntervalSince(began) < 10)
+    }
+
+    @Test func workThatFailsSaysWhy() async {
+        await #expect(throws: ZipFailure.self) { try await withTimeLimit(2) { throw ZipFailure("no") } }
+    }
+
+    @Test func aBookPlaceRangeIsCutAtTheJoinsBetweenFiles() {
+        let book = Book(title: "Walden", author: "", narrator: "", files: [BookFile(name: "one.mp3", duration: 100, fingerprint: "a"), BookFile(name: "two.mp3", duration: 50, fingerprint: "b")], chapters: [Chapter(title: "", start: 0)], hasCover: false)
+        #expect(book.stretches(of: 20...60) == [Book.Stretch(file: 0, from: 20, to: 60)])
+        #expect(book.stretches(of: 90...120) == [Book.Stretch(file: 0, from: 90, to: 100), Book.Stretch(file: 1, from: 0, to: 20)])
+        #expect(book.stretches(of: 140...900) == [Book.Stretch(file: 1, from: 40, to: 50)])
+        #expect(book.stretches(of: 200...300).isEmpty)
+    }
+}

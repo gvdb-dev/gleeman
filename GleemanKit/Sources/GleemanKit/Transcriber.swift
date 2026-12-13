@@ -51,6 +51,15 @@ public actor Transcriber {
         }
     }
 
+    /// The same, given up on when it takes too long and tried once more. The transcriber has been seen to stop without a word.
+    public nonisolated func words(in url: URL, from: Double, to: Double, giveUpAfter seconds: Double) async throws -> [TimedWord] {
+        do {
+            return try await withTimeLimit(seconds) { try await self.words(in: url, from: from, to: to) }
+        } catch is TimedOut {
+            return try await withTimeLimit(seconds) { try await self.words(in: url, from: from, to: to) }
+        }
+    }
+
     private static func collect(_ transcriber: SpeechTranscriber, offset: Double) async throws -> [TimedWord] {
         var words: [TimedWord] = []
         for try await result in transcriber.results {

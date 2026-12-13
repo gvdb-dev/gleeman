@@ -51,6 +51,7 @@ import UIKit
     /// What has been added to the app; nothing, in the open app.
     let extensions = AppExtensions()
     @ObservationIgnored private(set) var marking: Marking!
+    @ObservationIgnored private(set) var readAlong: ReadAlong!
 
     private(set) var books: [Book] = []
     /// False until the library has been read once, so the empty screen is not shown by mistake.
@@ -121,6 +122,7 @@ import UIKit
         log = EventLog(file: root.appending(path: "events.jsonl")) { await phoneState() }
         player = BookPlayer(library: library, places: places, log: log)
         marking = Marking(model: self)
+        readAlong = ReadAlong(model: self)
         installExtensions(into: extensions)
         player.onItem = { [extensions] item, book in for prepare in extensions.onItem { await prepare(item, book) } }
     }
@@ -135,6 +137,7 @@ import UIKit
         }
         player.onChange = { [weak self] in Task { await self?.refresh() } }
         player.onFinish = { [weak self] book in self?.justFinished = book.id }
+        player.onOpen = { [weak self] book in Task { await self?.readAlong.opened(book) } }
         Task {
             await log.write("launched")
             await refresh()

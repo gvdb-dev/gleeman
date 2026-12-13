@@ -31,6 +31,8 @@ enum SleepLength: Equatable {
     @ObservationIgnored var onChange: () -> Void = {}
     /// A book's item has been made and is about to be given to the player.
     @ObservationIgnored var onItem: (AVPlayerItem, Book) async -> Void = { _, _ in }
+    /// A book was opened, or the open one was let go of.
+    @ObservationIgnored var onOpen: (Book?) -> Void = { _ in }
     /// A book played to its end.
     @ObservationIgnored var onFinish: (Book) -> Void = { _ in }
 
@@ -113,7 +115,7 @@ enum SleepLength: Equatable {
         speed = book.speed ?? Settings.defaultSpeed
         sleep(nil)
         artwork = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path).map(Self.artwork)
-        guard let item = await item(for: book) else { return }
+        guard let item = await item(for: book) else { onOpen(book); return }
         item.audioTimePitchAlgorithm = .timeDomain
         sound = Settings.sounds.sound(for: book)
         soundScope = Settings.sounds.scope(for: book)
@@ -123,6 +125,7 @@ enum SleepLength: Equatable {
         await player.seek(to: CMTime(seconds: place, preferredTimescale: 600))
         showNowPlaying()
         await log.write("book opened", ["place": String(Int(place))])
+        onOpen(book)
     }
 
     /// iOS asks for the picture from a queue of its own, so this must not be tied to the main actor.
@@ -173,6 +176,18 @@ enum SleepLength: Equatable {
         Task {
             try? await library.update(book.id) { $0.markButton = size }
             await log.write("mark button", ["for": "book", "size": size.rawValue])
+            onChange()
+        }
+    }
+
+    /// The open book's text was added, taken away, or opened and closed on the playing screen.
+    func setText(_ file: BookTextFile?, readsAlong: Bool?) {
+        guard var book else { return }
+        book.text = file
+        book.readsAlong = readsAlong
+        self.book = book
+        Task {
+            try? await library.update(book.id) { $0.text = file; $0.readsAlong = readsAlong }
             onChange()
         }
     }
@@ -229,6 +244,7 @@ enum SleepLength: Equatable {
         await save()
         book = nil
         place = 0
+        onOpen(nil)
         player.replaceCurrentItem(with: nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
