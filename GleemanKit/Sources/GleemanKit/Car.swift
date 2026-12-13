@@ -8,6 +8,9 @@ public func nextCarSpeed(after speed: Double) -> Double {
     carSpeeds.first { $0 > speed + 0.001 } ?? carSpeeds[0]
 }
 
+/// Whether choosing a book in the car's lists starts it. The book that is already open is only shown, playing or paused as it was.
+public func carStarts(chosen: UUID, open: UUID?) -> Bool { chosen != open }
+
 /// Books started and not finished, most recently played first.
 public func inProgress(_ books: [Book]) -> [Book] {
     books.filter { $0.lastPlayed != nil && !$0.finished }.sorted { $0.lastPlayed! > $1.lastPlayed! }

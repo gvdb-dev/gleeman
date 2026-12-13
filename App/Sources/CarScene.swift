@@ -85,7 +85,7 @@ import UIKit
         item.isPlaying = model.player.book?.id == book.id && model.player.isPlaying
         item.handler = { [weak self] _, done in
             Task { @MainActor in
-                await model.play(book)
+                if carStarts(chosen: book.id, open: model.player.book?.id) { await model.play(book) }
                 self?.showNowPlaying()
                 done()
             }

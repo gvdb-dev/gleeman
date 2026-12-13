@@ -26,6 +26,13 @@ private func book(_ title: String, played: Double? = nil, finished: Bool = false
         #expect(nextCarSpeed(after: 3) == 1)
     }
 
+    @Test func choosingTheOpenBookInTheCarOnlyShowsItAndAnotherBookStarts() {
+        let open = UUID(), other = UUID()
+        #expect(carStarts(chosen: open, open: open) == false)
+        #expect(carStarts(chosen: other, open: open) == true)
+        #expect(carStarts(chosen: other, open: nil) == true)
+    }
+
     @Test func booksInProgressAreThoseStartedAndNotFinishedMostRecentFirst() {
         let books = [book("A", played: 10), book("B"), book("C", played: 30), book("D", played: 40, finished: true)]
         #expect(inProgress(books).map(\.title) == ["C", "A"])
