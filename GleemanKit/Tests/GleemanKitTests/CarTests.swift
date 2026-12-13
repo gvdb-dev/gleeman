@@ -33,6 +33,12 @@ private func book(_ title: String, played: Double? = nil, finished: Bool = false
         #expect(carStarts(chosen: other, open: nil) == true)
     }
 
+    @Test func theCarListsOnlyBooksThatAreOnTheIPhone() {
+        let here = book("Here", played: 10), away = book("Away", played: 20)
+        #expect(carBooks([here, away], away: [away.id]).map(\.title) == ["Here"])
+        #expect(carBooks([here, away], away: []).map(\.title) == ["Here", "Away"])
+    }
+
     @Test func booksInProgressAreThoseStartedAndNotFinishedMostRecentFirst() {
         let books = [book("A", played: 10), book("B"), book("C", played: 30), book("D", played: 40, finished: true)]
         #expect(inProgress(books).map(\.title) == ["C", "A"])

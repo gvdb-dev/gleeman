@@ -11,6 +11,9 @@ public func nextCarSpeed(after speed: Double) -> Double {
 /// Whether choosing a book in the car's lists starts it. The book that is already open is only shown, playing or paused as it was.
 public func carStarts(chosen: UUID, open: UUID?) -> Bool { chosen != open }
 
+/// The books the car lists: only those on this iPhone, since a book cannot be fetched from the driver's seat.
+public func carBooks(_ books: [Book], away: Set<UUID>) -> [Book] { books.filter { !away.contains($0.id) } }
+
 /// Books started and not finished, most recently played first.
 public func inProgress(_ books: [Book]) -> [Book] {
     books.filter { $0.lastPlayed != nil && !$0.finished }.sorted { $0.lastPlayed! > $1.lastPlayed! }

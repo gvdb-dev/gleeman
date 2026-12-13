@@ -15,10 +15,6 @@ import UIKit
         self.interface = interface
         continuing.tabImage = UIImage(systemName: "play.circle.fill")
         library.tabImage = UIImage(systemName: "books.vertical.fill")
-        for list in [continuing, library] {
-            list.emptyViewTitleVariants = ["No books yet"]
-            list.emptyViewSubtitleVariants = ["Add books on your iPhone."]
-        }
         let now = CPNowPlayingTemplate.shared
         now.add(self)
         now.isUpNextButtonEnabled = true
@@ -47,7 +43,7 @@ import UIKit
     private func watch() {
         guard interface != nil, let model = Model.shared else { return }
         withObservationTracking {
-            _ = (model.books, model.progress, model.openMarks, model.player.chapter, model.player.speed, model.player.sleepLength, model.player.book?.id)
+            _ = (model.books, model.away, model.progress, model.openMarks, model.player.chapter, model.player.speed, model.player.sleepLength, model.player.book?.id)
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.fill()
@@ -59,12 +55,17 @@ import UIKit
 
     private func fill() {
         guard let model = Model.shared else { return }
-        continuing.updateSections([CPListSection(items: inProgress(model.books).map { book in
+        let books = carBooks(model.books, away: model.away), none = books.isEmpty && !model.books.isEmpty
+        for list in [continuing, library] {
+            list.emptyViewTitleVariants = [none ? "No books on this iPhone" : "No books yet"]
+            list.emptyViewSubtitleVariants = [none ? "Fetch books on your iPhone first." : "Add books on your iPhone."]
+        }
+        continuing.updateSections([CPListSection(items: inProgress(books).map { book in
             let item = row(book, line: continueLine(book, place: model.seconds(into: book)), model)
             item.playbackProgress = model.fraction(of: book)
             return item
         })])
-        library.updateSections([CPListSection(items: shelf(model.books.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }).map { item in
+        library.updateSections([CPListSection(items: shelf(books.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }).map { item in
             switch item {
             case .book(let book): return row(book, line: carLibraryLine(item), model)
             case .series(let series):
