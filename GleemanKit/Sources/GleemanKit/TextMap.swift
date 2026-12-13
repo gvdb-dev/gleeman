@@ -141,6 +141,13 @@ public struct TextMap: Codable, Equatable, Sendable {
         return from.time + (to.time - from.time) * Double(word - from.word) / Double(to.word - from.word)
     }
 
+    /// The words spoken between two moments, as far as the map knows them. Nil when it knows none of them.
+    public func words(between times: ClosedRange<Double>) -> ClosedRange<Int>? {
+        let inside = anchors.filter { times.contains($0.time) }
+        guard let first = word(atTime: times.lowerBound) ?? inside.first?.word, let last = word(atTime: times.upperBound) ?? inside.last?.word, first <= last else { return nil }
+        return first...last
+    }
+
     /// Two maps of different parts of the same book, as one. Anchors that would run backwards in the text are dropped.
     public func merged(with other: TextMap) -> TextMap {
         var all: [Anchor] = []

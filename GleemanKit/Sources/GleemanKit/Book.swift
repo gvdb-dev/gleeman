@@ -56,6 +56,10 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     public var evenVolume: Bool?
     /// How big the Mark button is while this book plays. Nil means the size chosen for new books.
     public var markButton: MarkButton?
+    /// The book's text, for reading along. Nil for a book that has none.
+    public var text: BookTextFile?
+    /// Whether the listener last had the words open on the playing screen.
+    public var readsAlong: Bool?
     /// A sound VoxCarrel suggests for this book. Shown in the Sound panel, and never played until the listener picks it.
     public var suggested: Sound?
 

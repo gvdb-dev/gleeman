@@ -1,0 +1,89 @@
+import Foundation
+
+/// The file a book's words come from, kept in the book's folder.
+public struct BookTextFile: Codable, Equatable, Sendable {
+    public var name: String
+    public var added: Date
+    /// True when the words were made from the audio, not read from the book's own text.
+    public var made: Bool
+
+    public init(name: String, added: Date = .now, made: Bool = false) {
+        self.name = name
+        self.added = added
+        self.made = made
+    }
+}
+
+/// Keeps each book's map between its voice and its text, in the book's folder, a chapter at a time.
+public actor ReadAlongStore {
+    private struct Kept: Codable {
+        var map = TextMap()
+        var done: Set<Int> = []
+    }
+
+    private let folder: @Sendable (UUID) -> URL
+    private var open: [UUID: Kept] = [:]
+
+    public init(folder: @escaping @Sendable (UUID) -> URL) { self.folder = folder }
+
+    private func file(_ book: UUID) -> URL { folder(book).appending(path: "read-along.json") }
+
+    private func kept(_ book: UUID) -> Kept? {
+        if let known = open[book] { return known }
+        guard let data = try? Data(contentsOf: file(book)), let read = try? JSONDecoder().decode(Kept.self, from: data) else { return nil }
+        open[book] = read
+        return read
+    }
+
+    /// The map so far. Nil for a book with nothing lined up.
+    public func map(_ book: UUID) -> TextMap? { kept(book)?.map }
+
+    /// The chapters that have been lined up, whether or not anything of them was found in the text.
+    public func chaptersDone(_ book: UUID) -> Set<Int> { kept(book)?.done ?? [] }
+
+    /// Adds a chapter's map to the book's, and saves it.
+    public func keep(_ map: TextMap, chapter: Int, of book: UUID) throws {
+        var all = kept(book) ?? Kept()
+        all.map = all.map.merged(with: map)
+        all.done.insert(chapter)
+        try FileManager.default.createDirectory(at: folder(book), withIntermediateDirectories: true)
+        try JSONEncoder().encode(all).write(to: file(book), options: .atomic)
+        open[book] = all
+    }
+
+    public func forget(_ book: UUID) throws {
+        open[book] = nil
+        if FileManager.default.fileExists(atPath: file(book).path) { try FileManager.default.removeItem(at: file(book)) }
+    }
+}
+
+/// In what order a book is lined up with its text, and in what pieces.
+public enum ReadAlongOrder {
+    /// The chapter to do next: the one being played, then those after it, then those before, nearest first.
+    public static func next(chapters: Int, done: Set<Int>, playing: Int) -> Int? {
+        (Array(max(0, playing)..<max(playing, chapters)) + (0..<max(0, min(playing, chapters))).reversed()).first { !done.contains($0) }
+    }
+
+    /// A chapter, in pieces short enough to be written out one at a time.
+    public static func pieces(of chapter: ClosedRange<Double>, length: Double = 300) -> [ClosedRange<Double>] {
+        var pieces: [ClosedRange<Double>] = [], from = chapter.lowerBound
+        while from < chapter.upperBound {
+            let to = min(chapter.upperBound, from + length)
+            pieces.append(from...to)
+            from = to
+        }
+        return pieces
+    }
+}
+
+extension BookText {
+    /// The sentences spoken inside marks, each mark given as the seconds it runs from and to.
+    public func sentences(markedBy marks: [ClosedRange<Double>], map: TextMap) -> Set<Int> {
+        var found = Set<Int>()
+        for mark in marks {
+            guard let words = map.words(between: mark), let first = sentence(atWord: words.lowerBound), let last = sentence(atWord: words.upperBound) else { continue }
+            found.formUnion(first...last)
+        }
+        return found
+    }
+}
