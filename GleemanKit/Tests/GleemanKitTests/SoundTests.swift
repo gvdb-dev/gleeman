@@ -88,6 +88,9 @@ private func book(narrator: String = "Gordon Griffin", sound: Sound? = nil) -> B
         #expect(!state.lifts, "custom does not change loudness")
         #expect(SoundState(packed: SoundState(sound: Sound(.car), evens: false).packed).lifts)
         #expect(SoundState(sound: Sound(.asRecorded), evens: false).isIdle)
+        #expect(!SoundState(sound: Sound(.asRecorded), evens: false, louder: true).isIdle)
+        #expect(SoundState(packed: SoundState(sound: Sound(.car), evens: false, louder: true).packed).louder)
+        #expect(!SoundState(packed: SoundState(sound: Sound(.car), evens: true).packed).louder)
         #expect(!SoundState(sound: Sound(.asRecorded), evens: true).isIdle)
     }
 

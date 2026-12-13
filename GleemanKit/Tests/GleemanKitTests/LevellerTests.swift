@@ -36,6 +36,38 @@ private func switchedOn() -> Leveller {
 }
 
 @Suite struct LevellerTests {
+    @Test func louderTurnsTheBookUpBySixDecibelsWithTheVolumeSwitchOff() {
+        var leveller = Leveller(sampleRate: 8000)
+        leveller.louder = true
+        let out = run(&leveller, tone(-24, 6))
+        #expect(abs(loudness(out) - -18) < 0.5)
+    }
+
+    @Test func louderAddsToEveningOut() {
+        var leveller = switchedOn()
+        leveller.louder = true
+        let out = run(&leveller, tone(-26, 30))
+        #expect(abs(loudness(out) - (Leveller.target + Leveller.louderBy)) < 1)
+    }
+
+    @Test func louderNeverGoesOverTheCeiling() {
+        var leveller = Leveller(sampleRate: 8000)
+        leveller.louder = true
+        let out = run(&leveller, tone(-6, 6))
+        let top = Float(pow(10, Leveller.ceiling / 20)) + 0.0001
+        #expect(out.allSatisfy { abs($0) <= top })
+    }
+
+    @Test func louderSwitchedOffAgainLeavesTheFileAsItIs() {
+        var leveller = Leveller(sampleRate: 8000)
+        leveller.louder = true
+        _ = run(&leveller, tone(-24, 4))
+        leveller.louder = false
+        let input = tone(-24, 6)
+        let out = run(&leveller, input)
+        #expect(Array(out.suffix(8000)) == Array(input.suffix(8000)))
+    }
+
     @Test func switchedOffChangesNothing() {
         var leveller = Leveller(sampleRate: 8000)
         let input = tone(-32, 5)

@@ -3,8 +3,8 @@ import GleemanKit
 import MediaToolbox
 import Synchronization
 
-/// Puts the sound chain between a book's file and the speaker: the preset's sliders, the lift for a car, and
-/// "Even out the volume". When the book plays as recorded with the volume switch off, nothing is attached and
+/// Puts the sound chain between a book's file and the speaker: the preset's sliders, the lift for a car,
+/// "Even out the volume" and "Louder". When the book plays as recorded with both switches off, nothing is attached and
 /// the book plays exactly as it would without any of this.
 enum SoundTap {
     /// What is wanted now, read by the sound thread, which must never wait for the main one.
@@ -123,6 +123,7 @@ private final class Tap: @unchecked Sendable {
             }
             lift!.on = SoundState.lifts(wanted)
             leveller!.on = SoundState.evens(wanted)
+            leveller!.louder = SoundState.louder(wanted)
             leveller!.guards = shaped
         }
         let count = frames * woven

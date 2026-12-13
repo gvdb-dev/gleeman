@@ -11,6 +11,7 @@ struct SettingsScreen: View {
     @AppStorage("sleepDefault") private var sleepDefault = 30
     @AppStorage("restartEarlier") private var restartEarlier = true
     @AppStorage("evenVolume") private var evenVolume = false
+    @AppStorage("louder") private var louder = false
     @AppStorage("keepStarted") private var keepStarted = true
     @AppStorage("freeFinished") private var freeFinished = true
     @State private var linking = false
@@ -50,6 +51,7 @@ struct SettingsScreen: View {
                         model.player.soundSettingsChanged()
                     }), "A book can have its own, chosen on the player."),
                     ("Even out the volume", AnyView(toggle($evenVolume).onChange(of: evenVolume) { model.player.soundSettingsChanged() }), "Quiet parts are turned up and loud ones down. The file is not changed."),
+                    ("Louder", AnyView(toggle($louder).onChange(of: louder) { model.player.soundSettingsChanged() }), "For when full volume is not enough. The loudest moments are held back."),
                     ("Go back a little after a pause", AnyView(toggle($restartEarlier)), "A few seconds after a break, more after a day."),
                 ])
                 group("Marks", [

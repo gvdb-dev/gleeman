@@ -7,6 +7,7 @@ struct SoundPanel: View {
     @State private var custom = false
     /// Who the next choice is for. A book that has nothing of its own yet starts at "This book", as speed does.
     @State private var scope = SoundScope.book
+    @AppStorage("louder") private var louder = false
 
     var body: some View {
         let player = model.player
@@ -25,9 +26,10 @@ struct SoundPanel: View {
             Text("Use for").font(.system(size: 15)).opacity(0.6).padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
             scopes.padding(.horizontal, 16)
             Divider().overlay(.white.opacity(0.2)).padding(.horizontal, 16).padding(.top, 12)
-            volume.padding(.horizontal, 16).padding(.top, 10)
+            volume.padding(.horizontal, 16).padding(.top, 8)
+            loud.padding(.horizontal, 16).padding(.top, 2)
         }
-        .padding(.vertical, 16)
+        .padding(.top, 14).padding(.bottom, 10)
         .frame(maxWidth: .infinity)
         .background(.ultraThinMaterial.opacity(0.98), in: .rect(cornerRadius: 28))
         .environment(\.colorScheme, .dark)
@@ -59,6 +61,23 @@ struct SoundPanel: View {
         .foregroundStyle(.white)
     }
 
+    /// "Louder", one choice for every book: how loud it must be depends on the headphones and the place, not the book.
+    private var loud: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Louder").font(.system(size: 17, weight: .semibold))
+                Text(louder ? "On for every book." : "For when full volume is not enough.").font(.system(size: 13)).opacity(0.62).frame(height: 18)
+            }
+            Spacer(minLength: 0)
+            Toggle("Louder", isOn: $louder).labelsHidden().toggleStyle(PanelSwitch())
+                .onChange(of: louder) {
+                    model.player.soundSettingsChanged()
+                    Task { await model.log.write("louder", ["set": louder ? "on" : "off"]) }
+                }
+        }
+        .foregroundStyle(.white)
+    }
+
     private func row(_ preset: SoundPreset, on: Bool, opens: Bool, suggested: Bool) -> some View {
         let player = model.player
         return Button {
@@ -81,7 +100,7 @@ struct SoundPanel: View {
                 }
                 if opens { Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).opacity(0.6) }
             }
-            .padding(.horizontal, 12).frame(height: 50)
+            .padding(.horizontal, 12).frame(height: 46)
             .foregroundStyle(on ? Color.black : Color.white)
             .background(on ? Color.white : Color.clear, in: .rect(cornerRadius: 14))
             .contentShape(.rect)

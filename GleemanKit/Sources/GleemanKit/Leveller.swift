@@ -28,11 +28,15 @@ public struct Leveller: Sendable {
     static let margin = 8.0
     /// How quickly the volume comes down, in seconds, and how quickly it goes up, in dB a second.
     static let fall = 0.1, rise = 2.0
+    /// How much "Louder" turns the book up, in dB. The ceiling still holds, so the loudest moments are pressed down.
+    public static let louderBy = 6.0
     /// How long a change of the switch takes, in seconds.
     static let switching = 1.0
 
     /// Whether the switch is on. Changing it takes effect smoothly, within a second.
     public var on = false { didSet { if on != oldValue { hurry = Self.switching } } }
+    /// Whether "Louder" is on. It adds to whatever evening out is doing, and works without it.
+    public var louder = false { didSet { if louder != oldValue { hurry = Self.switching } } }
     /// Holds the ceiling even with the switch off, for when something before this has made the sound louder.
     public var guards = false
     /// The change being made right now, in dB. Zero is the file as it is.
@@ -141,6 +145,7 @@ public struct Leveller: Sendable {
             let loudness = max(slowLevel, 10 * log10(fastPower) - Self.margin)
             wanted = min(Self.most, max(-Self.most, Self.target - loudness))
         }
+        if louder { wanted += Self.louderBy }
         if hurry > 0 {
             hurry -= length
             gain += (wanted - gain) * (1 - exp(-length / 0.2))
@@ -149,7 +154,7 @@ public struct Leveller: Sendable {
         } else {
             gain = min(wanted, gain + Self.rise * length)
         }
-        if !on, abs(gain) < 0.01 { gain = 0 }
+        if !on, !louder, abs(gain) < 0.01 { gain = 0 }
         // The volume moves in a straight line over the next fiftieth of a second, so there is never a step.
         now = aim
         aim = Float(pow(10, gain / 20))

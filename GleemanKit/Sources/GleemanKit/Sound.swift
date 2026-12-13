@@ -183,27 +183,32 @@ public struct SoundState: Equatable, Sendable {
     public var lifts: Bool
     /// Whether "Even out the volume" is on.
     public var evens: Bool
+    /// Whether "Louder" is on.
+    public var louder: Bool
 
-    public init(sound: Sound, evens: Bool) {
+    public init(sound: Sound, evens: Bool, louder: Bool = false) {
         gains = sound.gains
         lifts = sound.lifts
         self.evens = evens
+        self.louder = louder
     }
 
     public init(packed: UInt64) {
         gains = soundBands.indices.map { Self.gain($0, in: packed) }
         lifts = Self.lifts(packed)
         evens = Self.evens(packed)
+        louder = Self.louder(packed)
     }
 
     /// Nothing to do: the file plays as it is.
-    public var isIdle: Bool { !lifts && !evens && gains.allSatisfy { $0 == 0 } }
+    public var isIdle: Bool { !lifts && !evens && !louder && gains.allSatisfy { $0 == 0 } }
 
     public var packed: UInt64 {
         var word: UInt64 = 0
         for (band, gain) in gains.enumerated() { word |= UInt64(Int((gain * 2).rounded()) + 24) << UInt64(band * 8) }
         if lifts { word |= 1 << 48 }
         if evens { word |= 1 << 49 }
+        if louder { word |= 1 << 50 }
         return word
     }
 
@@ -211,4 +216,5 @@ public struct SoundState: Equatable, Sendable {
     public static func gain(_ band: Int, in packed: UInt64) -> Double { Double(Int((packed >> UInt64(band * 8)) & 0xFF) - 24) / 2 }
     public static func lifts(_ packed: UInt64) -> Bool { packed & (1 << 48) != 0 }
     public static func evens(_ packed: UInt64) -> Bool { packed & (1 << 49) != 0 }
+    public static func louder(_ packed: UInt64) -> Bool { packed & (1 << 50) != 0 }
 }
