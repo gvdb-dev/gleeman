@@ -269,6 +269,8 @@ struct LibraryScreen: View {
             }
             .padding(14)
             .background(Theme.card, in: .rect(cornerRadius: 26))
+            .contentShape(.contextMenuPreview, .rect(cornerRadius: 26))
+            .contextMenu { BookMenu(model: model, book: first, removing: $removing) }
             .shadow(color: .black.opacity(0.1), radius: 14, y: 8)
             if begun.count > 1 {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
@@ -285,6 +287,8 @@ struct LibraryScreen: View {
                             .padding(8).background(Theme.card, in: .rect(cornerRadius: 18))
                         }
                         .buttonStyle(.plain)
+                        .contentShape(.contextMenuPreview, .rect(cornerRadius: 18))
+                        .contextMenu { BookMenu(model: model, book: book, removing: $removing) }
                     }
                 }
                 .padding(.top, 12)
