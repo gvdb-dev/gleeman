@@ -10,6 +10,8 @@ public struct HeardWords: Codable, Equatable, Sendable {
     public var done: Set<Int>
     /// True when the listener asked for the making to wait.
     public var paused: Bool
+    /// The Mac the words were made on, when they came from VoxCarrel; nil for words made on this phone.
+    public var from: String?
 
     public init(words: [TimedWord] = [], done: Set<Int> = [], paused: Bool = false) {
         self.words = words.sorted { $0.start < $1.start }

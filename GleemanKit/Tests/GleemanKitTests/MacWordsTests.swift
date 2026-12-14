@@ -63,4 +63,15 @@ struct MacWordsTests {
         let data = try packed(["v": 1, "engine": "apple", "locale": "en_GB", "madeAt": 0, "files": [["ino": "1", "duration": 10]], "t": ["Walden", " ", " Pond."], "s": [0, 50, 100], "d": [40, 10, 40]])
         #expect(try MacWords.read(data).words.map(\.text) == ["Walden", "Pond."])
     }
+
+    @Test func whereTheWordsCameFromIsKept() throws {
+        let folder = URL.temporaryDirectory.appending(path: "mac-words-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var heard = HeardWords(mac: try MacWords.read(fromVoxCarrel), chapters: 1)
+        heard.from = "Studio Mac"
+        let file = folder.appending(path: HeardWords.fileName)
+        try heard.write(to: file)
+        #expect(HeardWords.read(file)?.from == "Studio Mac")
+        #expect(HeardWords().from == nil)
+    }
 }
