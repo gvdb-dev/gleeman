@@ -6,7 +6,7 @@ import WidgetKit
     var body: some Widget { PlayingActivity() }
 }
 
-/// The lock screen row: the book, the chapter and Mark. Play and skip are in the system's own player.
+/// The lock screen row: the book and Mark, on one line. The chapter, play and skip are in the system's own player above it.
 struct PlayingActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: PlayingAttributes.self) { context in
@@ -15,7 +15,7 @@ struct PlayingActivity: Widget {
                 Spacer(minLength: 0)
                 MarkButton(marked: context.state.marked)
             }
-            .padding(.leading, 18).padding(.trailing, 14).padding(.vertical, 14)
+            .padding(.leading, 20).padding(.trailing, 10).padding(.vertical, 10)
             .activityBackgroundTint(Color(red: 0.08, green: 0.1, blue: 0.1).opacity(0.75))
             .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
@@ -41,11 +41,10 @@ struct PlayingActivity: Widget {
     }
 
     private func words(_ context: ActivityViewContext<PlayingAttributes>) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(context.attributes.title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
-            Text((context.state.isPlaying ? "" : "Paused · ") + context.state.chapter).font(.system(size: 14.5)).opacity(0.7).lineLimit(1)
-        }
-        .foregroundStyle(.white)
+        (Text(context.attributes.title).font(.system(size: 17, weight: .semibold))
+            + Text(context.state.isPlaying ? "" : " · Paused").font(.system(size: 17)).foregroundColor(.white.opacity(0.65)))
+            .lineLimit(1)
+            .foregroundStyle(.white)
     }
 }
 
@@ -55,8 +54,9 @@ private struct MarkButton: View {
     var body: some View {
         Button(intent: MarkIntent(fromLiveActivity: true)) {
             Label(marked ? "Marked" : "Mark", systemImage: marked ? "checkmark" : "bookmark.fill")
-                .font(.system(size: 17, weight: .bold)).padding(.horizontal, 8).frame(height: 36)
+                .font(.system(size: 17, weight: .bold)).padding(.horizontal, 10).frame(height: 40)
         }
+        .buttonStyle(.borderedProminent)
         .buttonBorderShape(.capsule)
         .tint(marked ? Color.white.opacity(0.2) : Color(red: 0.949, green: 0.761, blue: 0.188))
         .foregroundStyle(marked ? Color.white : Color(red: 0.165, green: 0.125, blue: 0))
