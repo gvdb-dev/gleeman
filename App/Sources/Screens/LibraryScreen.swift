@@ -8,6 +8,8 @@ struct LibraryScreen: View {
     @AppStorage("librarySort") private var sort = "recent"
     /// Whether the library shows only the books that are on this phone.
     @AppStorage("onlyHere") private var onlyHere = false
+    @Environment(\.colorScheme) private var scheme
+    private var dark: Bool { scheme == .dark }
     /// Whether the listening card shows at the bottom.
     @AppStorage("listeningCard") private var listeningCard = true
     @State private var query = ""
@@ -164,7 +166,7 @@ struct LibraryScreen: View {
                 Button { withAnimation(.snappy(duration: 0.2)) { onlyHere = only } } label: {
                     Text(only ? "On this iPhone \u{00B7} \(model.books.count - model.away.count)" : "All").font(.system(size: 13, weight: .semibold)).lineLimit(1)
                         .padding(.horizontal, 10).frame(height: 28)
-                        .background(on ? Theme.card : Color.clear, in: .rect(cornerRadius: 8))
+                        .background(on ? (dark ? Color.white.opacity(0.18) : Theme.card) : Color.clear, in: .rect(cornerRadius: 8))
                         .frame(minHeight: 40).contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
@@ -311,6 +313,7 @@ struct LibraryScreen: View {
                 Text(book.title).font(.system(size: 15, weight: .semibold)).lineLimit(1).padding(.top, 9)
                 Text(model.whereLine(book) ?? [book.author, model.seriesLine(book, numberFirst: false)?.replacingOccurrences(of: " · Book", with: ", Book")].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 13)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
             }
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .contextMenu { BookMenu(model: model, book: book, removing: $removing) }

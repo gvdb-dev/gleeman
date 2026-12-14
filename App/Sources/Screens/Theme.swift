@@ -144,7 +144,10 @@ struct CoverView: View {
                 }
             }
         }
+        // A cover filled from a picture that is not square reaches past the square while clipped,
+        // so only the square is touched: a tall cover must not catch taps meant for what is above it.
         .aspectRatio(1, contentMode: .fit)
+        .contentShape(.rect)
         .accessibilityLabel("Cover of \(book.title)")
     }
 }
