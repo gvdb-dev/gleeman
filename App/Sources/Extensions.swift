@@ -7,6 +7,8 @@ struct SettingsRow {
     let name: String
     var note: String?
     let control: AnyView
+    /// Drawn with a PRO tag beside its name, for something not yet bought.
+    var pro = false
 }
 
 /// A group of settings added to the Settings page, drawn like the app's own groups.

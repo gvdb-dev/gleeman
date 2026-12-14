@@ -69,11 +69,13 @@ struct SettingsScreen: View {
                     ("Next track on headphones makes a mark", AnyView(toggle($nextTrackMarks)), "Instead of going to the next chapter."),
                 ])
                 group("Marks go to", [("VoxCarrel", AnyView(share("chevron.right")), "By AirDrop or a file. Marks join each book\u{2019}s other highlights on your Mac.")]
-                      + model.extensions.marksGoTo.flatMap { $0(model) }.map { ($0.name, $0.control, $0.note) })
+                      + model.extensions.marksGoTo.flatMap { $0(model) }.map { ($0.name, $0.control, $0.note) },
+                      pro: Set(model.extensions.marksGoTo.flatMap { $0(model) }.filter(\.pro).map(\.name)))
                 group("Or by hand", model.extensions.marksByHand.flatMap { $0(model) }.map { ($0.name, $0.control, $0.note) }
                       + [("Save all marks as a file", AnyView(share("square.and.arrow.up")), all.marks == 0 ? "No kept marks yet." : "\(all.marks) \(all.marks == 1 ? "mark" : "marks") in \(all.books) \(all.books == 1 ? "book" : "books"). For VoxCarrel, or to keep a copy.")])
                 ForEach(Array(model.extensions.settings.enumerated()), id: \.offset) { _, section in
-                    group(section.name, section.rows(model).map { ($0.name, $0.control, $0.note) })
+                    let rows = section.rows(model)
+                    group(section.name, rows.map { ($0.name, $0.control, $0.note) }, pro: Set(rows.filter(\.pro).map(\.name)))
                 }
                 if shows("Appearance") {
                     label("Appearance")
@@ -160,7 +162,7 @@ struct SettingsScreen: View {
         Text(text.uppercased()).font(.system(size: 13, weight: .semibold)).kerning(1).foregroundStyle(.secondary).padding(.leading, 14).padding(.bottom, 8)
     }
 
-    @ViewBuilder private func group(_ name: String, _ rows: [(String, AnyView, String?)]) -> some View {
+    @ViewBuilder private func group(_ name: String, _ rows: [(String, AnyView, String?)], pro: Set<String> = []) -> some View {
         let shown = rows.filter { shows($0.0) || shows(name) }
         if !shown.isEmpty {
             label(name)
@@ -168,7 +170,13 @@ struct SettingsScreen: View {
                 ForEach(Array(shown.enumerated()), id: \.offset) { index, row in
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(row.0).font(.system(size: 17))
+                            HStack(spacing: 7) {
+                                Text(row.0).font(.system(size: 17))
+                                if pro.contains(row.0) {
+                                    Text("PRO").font(.system(size: 10, weight: .bold)).tracking(0.6).foregroundStyle(.secondary)
+                                        .padding(.horizontal, 6).padding(.vertical, 2).background(Theme.field, in: .rect(cornerRadius: 5))
+                                }
+                            }
                             if let small = row.2 { Text(small).font(.system(size: 13)).foregroundStyle(.secondary) }
                         }
                         Spacer(minLength: 0)
