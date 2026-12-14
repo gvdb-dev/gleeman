@@ -9,6 +9,8 @@ struct ReadingView: View {
     let book: Book
     let tone: Color
     let close: () -> Void
+    /// Back to the library, from the same place as on the cover.
+    var leave: () -> Void = {}
     /// True while the page keeps the sentence being read in view.
     @State private var following = true
     @State private var touched = Date.distantPast
@@ -19,16 +21,18 @@ struct ReadingView: View {
         let shown = reading.sentences(from: player.chapterStart, to: player.chapterEnd)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
+                Button(action: leave) { Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).frame(width: 44, height: 44) }
+                    .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel("Back to the library")
                 CoverView(book: book, model: model).frame(width: 36, height: 36).clipShape(.rect(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(player.chapterTitle == book.title ? book.author : player.chapterTitle).font(.system(size: 15, weight: .semibold)).lineLimit(1)
                     Text(book.title).font(.system(size: 13)).opacity(0.6).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                Button(action: close) { Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).frame(width: 44, height: 44) }
+                Button(action: close) { Image(systemName: "photo").font(.system(size: 15, weight: .semibold)).frame(width: 44, height: 44) }
                     .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel("Back to the cover")
             }
-            .padding(.horizontal, 28).padding(.top, 14).padding(.bottom, 6)
+            .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 6)
             if let text = reading.text, let shown {
                 // The word moves many times a second, so it is asked for here and not from the player's slower clock.
                 // Worked out here, not in the timeline: it does not change from one moment to the next.

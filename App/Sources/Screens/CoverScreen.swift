@@ -16,6 +16,8 @@ struct CoverScreen: View {
     @State private var forAll = false
     /// 1 on the widest phones; smaller where the row would not fit.
     @State private var fit = 1.0
+    /// How far a swipe down has pulled the player, which follows the finger.
+    @State private var pull: CGFloat = 0
 
     enum Popup { case speed, sleep, sound }
     enum Sheet: String, Identifiable {
@@ -60,10 +62,20 @@ struct CoverScreen: View {
                     .ignoresSafeArea(edges: .top)
                     .accessibilityHidden(true)
                     .opacity(reading ? 0 : 1)
-                    Capsule().fill((look.pale ? Color.black : .white).opacity(0.5)).frame(width: 40, height: 5).padding(.top, 4)
+                    // The way back to the library, always in the same place, dark and see-through so it reads on any cover.
+                    if !reading {
+                        HStack {
+                            Button { dismiss() } label: {
+                                Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44)
+                            }
+                            .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle).accessibilityLabel("Back to the library")
+                            Spacer()
+                        }
+                        .padding(.horizontal, 20).padding(.top, 6)
+                    }
                     VStack(spacing: 0) {
                         if reading {
-                            ReadingView(model: model, book: book, tone: look.tone) { player.setText(book.text, readsAlong: false) }
+                            ReadingView(model: model, book: book, tone: look.tone, close: { player.setText(book.text, readsAlong: false) }, leave: { dismiss() })
                                 .padding(.top, 8).transition(.opacity)
                         } else {
                             // A tap on the cover opens the words, for a book that has them.
@@ -109,10 +121,24 @@ struct CoverScreen: View {
             .foregroundStyle(.white)
             .animation(.snappy(duration: 0.22), value: menu)
             .animation(.snappy(duration: 0.25), value: reading)
-            .gesture(DragGesture(minimumDistance: 30).onEnded {
-                guard $0.translation.height > 110, abs($0.translation.width) < 90 else { return }
-                // A swipe down brings the cover back first, then leaves.
-                if reading { player.setText(book.text, readsAlong: false) } else { dismiss() }
+            .onDisappear { pull = 0 }
+            .offset(y: pull)
+            .gesture(DragGesture(minimumDistance: 20).onChanged { drag in
+                // On the cover the player follows the finger down, with the library behind it.
+                guard !reading, drag.translation.height > 0, abs(drag.translation.width) < drag.translation.height else { return }
+                pull = drag.translation.height
+            }.onEnded { drag in
+                if reading {
+                    // On the words a swipe down brings the cover back first.
+                    if drag.translation.height > 110, abs(drag.translation.width) < 90 { player.setText(book.text, readsAlong: false) }
+                    return
+                }
+                let height = UIScreen.main.bounds.height
+                if pull > height / 3 || (pull > 60 && drag.predictedEndTranslation.height > height / 2) {
+                    withAnimation(.easeOut(duration: 0.2)) { pull = height } completion: { dismiss() }
+                } else {
+                    withAnimation(.spring(duration: 0.3)) { pull = 0 }
+                }
             })
             .preferredColorScheme(look.pale && !reading ? .light : .dark)
             .sheet(item: $sheet) { which in

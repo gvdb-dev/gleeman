@@ -75,6 +75,8 @@ struct Root: View {
         .onChange(of: model.showingCover) { if !model.showingCover { model.stats.celebrateIfDue(playing: model.player.isPlaying, covered: false) } }
         .fullScreenCover(isPresented: Binding(get: { model.showingCover && model.stats.celebrating == nil }, set: { model.showingCover = $0 })) {
             CoverScreen(model: model, outer: scheme)
+                // Clear behind, so the library shows while the player is pulled down.
+                .presentationBackground(.clear)
         }
             .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
             .tint(.primary)
