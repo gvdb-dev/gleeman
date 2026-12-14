@@ -90,8 +90,10 @@ public enum BadgeRules {
         won[.longHaul] = finished.first { $0.book.duration >= 20 * 3600 }?.at
 
         var voices = Set<String>()
-        for f in finished where !f.book.narrator.trimmingCharacters(in: .whitespaces).isEmpty {
-            voices.insert(f.book.narrator)
+        for f in finished {
+            let voice = f.book.narrator.trimmingCharacters(in: .whitespaces).lowercased()
+            guard !voice.isEmpty else { continue }
+            voices.insert(voice)
             if voices.count == 5 { won[.manyVoices] = f.at; break }
         }
 

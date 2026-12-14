@@ -103,8 +103,8 @@ public struct Goals: Codable, Equatable, Sendable {
         let year = calendar.component(.year, from: date)
         let end = calendar.date(from: DateComponents(year: year + 1, month: 1, day: 1)) ?? date
         let daysLeft = max(1, (calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: end).day ?? 1))
-        let every = Int((Double(daysLeft) / Double(left)).rounded())
-        let often = every <= 1 ? (left == 1 && daysLeft <= 1 ? "today" : "about one a day") : "about one every \(every) days"
+        let ratio = Double(daysLeft) / Double(left), every = Int(ratio.rounded())
+        let often = left == 1 && daysLeft <= 1 ? "today" : ratio < 0.8 ? "more than one a day" : every <= 1 ? "about one a day" : "about one every \(every) days"
         return "\(left) to go, \(often)"
     }
 }

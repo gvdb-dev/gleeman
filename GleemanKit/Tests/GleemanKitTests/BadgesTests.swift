@@ -84,6 +84,11 @@ struct BadgesTests {
         #expect(earned(marks: [midnight])[.midnightMark] != nil)
     }
 
+    @Test func aNarratorWrittenWithASpaceIsStillOneVoice() {
+        let voices = (1...4).map { book("V\($0)", narrator: "N\($0)", finished: "2026-02-0\($0) 10:00") } + [book("V5", narrator: "N1 ", finished: "2026-02-05 10:00")]
+        #expect(earned(books: voices)[.manyVoices] == nil)
+    }
+
     @Test func thereAreFifteenAndSixAreHidden() {
         #expect(Badge.allCases.count == 15)
         #expect(Badge.allCases.filter(\.hidden).count == 6)
@@ -102,6 +107,15 @@ struct OddFactsTests {
     @Test func eachWeekGetsTheNextFact() {
         #expect(OddFacts.week(seconds: drawn, week: 1) != OddFacts.week(seconds: drawn, week: 2))
         #expect(OddFacts.week(seconds: drawn, week: 3) == OddFacts.week(seconds: drawn, week: 3 + OddFacts.Kind.allCases.count))
+    }
+
+    @Test func aMonthsFactUsesTheMonthsTimeAndSaysSo() {
+        #expect(OddFacts.line(.heart, seconds: drawn, period: "this month") == "Your heart beat about 27,000 times to a story this month.")
+        #expect(OddFacts.week(seconds: 0, week: 5, period: "this month") == "Nothing yet this month. Quill is saving a fact for you.")
+    }
+
+    @Test func aYearWithNothingHasAGentleLine() {
+        #expect(OddFacts.year(seconds: 0) == "Nothing yet this year. Quill is saving a fact for you.")
     }
 
     @Test func aWeekWithNothingHasAGentleLine() {

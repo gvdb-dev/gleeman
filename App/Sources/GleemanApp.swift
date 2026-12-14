@@ -35,10 +35,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             guard let model = Model.shared else { return }
             Task {
                 if phase == .active {
+                    model.stats.celebrateIfDue(playing: model.player.isPlaying, covered: model.showingCover)
                     await model.takeInDocuments()
                     await model.syncFolders()
                 }
-                if phase == .background { await model.player.save() }
+                if phase == .background {
+                    model.stats.flush()
+                    await model.player.save()
+                }
             }
         }
     }
@@ -51,8 +55,27 @@ struct Root: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        LibraryScreen(model: model)
-            .fullScreenCover(isPresented: $model.showingCover) { CoverScreen(model: model, outer: scheme) }
+        NavigationStack(path: Binding(get: { model.stats.path }, set: { model.stats.path = $0 })) {
+            LibraryScreen(model: model)
+                .navigationTitle("Library")
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(for: StatsPage.self) { page in
+                    switch page {
+                    case .listening(let period): ListeningScreen(model: model, period: period)
+                    case .goals: GoalsScreen(model: model)
+                    case .badges: BadgesScreen(model: model)
+                    }
+                }
+        }
+        // The badge screen never covers a playing book; the cover screen waits until it is closed.
+        .fullScreenCover(isPresented: Binding(get: { model.stats.celebrating != nil && !model.player.isPlaying },
+                                              set: { if !$0, let badge = model.stats.celebrating { model.stats.seen(badge) } })) {
+            if let badge = model.stats.celebrating { BadgeEarned(model: model, badge: badge) }
+        }
+        .onChange(of: model.showingCover) { if !model.showingCover { model.stats.celebrateIfDue(playing: model.player.isPlaying, covered: false) } }
+        .fullScreenCover(isPresented: Binding(get: { model.showingCover && model.stats.celebrating == nil }, set: { model.showingCover = $0 })) {
+            CoverScreen(model: model, outer: scheme)
+        }
             .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
             .tint(.primary)
     }

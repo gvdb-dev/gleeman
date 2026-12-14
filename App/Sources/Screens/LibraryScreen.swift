@@ -8,6 +8,8 @@ struct LibraryScreen: View {
     @AppStorage("librarySort") private var sort = "recent"
     /// Whether the library shows only the books that are on this phone.
     @AppStorage("onlyHere") private var onlyHere = false
+    /// Whether the listening card shows at the bottom.
+    @AppStorage("listeningCard") private var listeningCard = true
     @State private var query = ""
     @State private var picking = false
     @State private var settings = false
@@ -144,6 +146,7 @@ struct LibraryScreen: View {
                             }
                         }
                     }
+                    if listeningCard { ListeningCard(model: model).padding(.top, 34) }
                 } else {
                     results
                 }

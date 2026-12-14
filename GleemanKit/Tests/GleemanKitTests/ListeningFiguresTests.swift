@@ -65,6 +65,8 @@ struct ListeningFiguresTests {
         #expect(goals.yearLine(finished: 23, on: stamp("2026-12-11 09:00"), calendar: calendarUTC) == "7 to go, about one every 3 days")
         #expect(goals.yearLine(finished: 30, on: stamp("2026-12-11 09:00"), calendar: calendarUTC) == "Goal met")
         #expect(goals.yearLine(finished: 29, on: stamp("2026-12-31 09:00"), calendar: calendarUTC) == "1 to go, today")
+        #expect(goals.yearLine(finished: 6, on: stamp("2026-12-14 09:00"), calendar: calendarUTC) == "24 to go, more than one a day")
+        #expect(goals.yearLine(finished: 12, on: stamp("2026-12-14 09:00"), calendar: calendarUTC) == "18 to go, about one a day")
     }
 
     @Test func booksFinishedAreCountedByTheYearTheyWereFinished() {

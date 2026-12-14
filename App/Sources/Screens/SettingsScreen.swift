@@ -21,6 +21,9 @@ struct SettingsScreen: View {
     @AppStorage("nextTrackMarks") private var nextTrackMarks = false
     @AppStorage("markButton") private var markButton = "large"
     @AppStorage("appearance") private var appearance = "system"
+    @AppStorage("listeningCard") private var listeningCard = true
+    @AppStorage("quill") private var quill = true
+    @AppStorage("quillName") private var quillName = "Quill"
     @State private var allSound = Settings.sounds.all.preset
     @State private var query = ""
     @State private var advanced = false
@@ -55,6 +58,10 @@ struct SettingsScreen: View {
                     ("Louder", AnyView(toggle($louder).onChange(of: louder) { model.player.soundSettingsChanged() }), "For when full volume is not enough. The loudest moments are held back."),
                     ("Go back a little after a pause", AnyView(toggle($restartEarlier)), "A few seconds after a break, more after a day."),
                 ])
+                group("Listening stats", [
+                    ("Show the listening card", AnyView(toggle($listeningCard)), "Your time, goals and badges, at the bottom of the Library. Kept on this iPhone."),
+                    ("A raven called \(quillName.isEmpty ? "Quill" : quillName)", AnyView(toggle($quill)), "Says an odd fact each week."),
+                ] + (quill ? [("Name", AnyView(TextField("Quill", text: $quillName).multilineTextAlignment(.trailing).autocorrectionDisabled().frame(maxWidth: 160)), nil)] : []))
                 group("Marks", [
                     ("Mark button for new books", AnyView(choice($markButton, MarkButton.allCases.map(\.rawValue)) { MarkButton(saved: $0).name }), "Each book can have its own size, chosen at the top of its marks."),
                     ("A mark keeps the last", AnyView(choice($markLength, [15.0, 30, 45, 60]) { "\(Int($0)) s" }), nil),

@@ -5,21 +5,23 @@ public enum OddFacts {
     public enum Kind: CaseIterable, Sendable { case heart, blinks, hair, bamboo, earth, paint, birthday, eggs }
 
     /// The fact for a week, chosen by the week's number so it changes every week.
-    public static func week(seconds: Double, week: Int, name: String = "Quill") -> String {
-        guard seconds >= 60 else { return "Nothing yet this week. \(name) is saving a fact for you." }
+    /// `period` is how the line names the time, "this week" or "this month".
+    public static func week(seconds: Double, week: Int, name: String = "Quill", period: String = "this week") -> String {
+        guard seconds >= 60 else { return "Nothing yet \(period). \(name) is saving a fact for you." }
         let kinds = Kind.allCases
-        return line(kinds[((week % kinds.count) + kinds.count) % kinds.count], seconds: seconds)
+        return line(kinds[((week % kinds.count) + kinds.count) % kinds.count], seconds: seconds, period: period)
     }
 
     /// The fact for a year.
-    public static func year(seconds: Double) -> String {
-        "Your hair grew \(number(0.35 * seconds / 86_400)) mm this year. All of it to stories."
+    public static func year(seconds: Double, name: String = "Quill") -> String {
+        guard seconds >= 60 else { return "Nothing yet this year. \(name) is saving a fact for you." }
+        return "Your hair grew \(number(0.35 * seconds / 86_400)) mm this year. All of it to stories."
     }
 
-    public static func line(_ kind: Kind, seconds: Double) -> String {
+    public static func line(_ kind: Kind, seconds: Double, period: String = "this week") -> String {
         let minutes = seconds / 60, hours = seconds / 3600
         switch kind {
-        case .heart: return "Your heart beat about \(number(72 * minutes)) times to a story this week."
+        case .heart: return "Your heart beat about \(number(72 * minutes)) times to a story \(period)."
         case .blinks: return "You blinked around \(number(20 * minutes)) times and missed nothing."
         case .hair: return "Your hair grew \(number(0.35 * seconds / 86_400)) mm. Entirely to stories."
         case .bamboo: return "A bamboo plant grew \(number(91 * seconds / 86_400)) cm while you listened. Show-off."

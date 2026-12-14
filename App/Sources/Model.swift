@@ -7,7 +7,9 @@ import UIKit
     private static let saved = UserDefaults.standard
 
     static func register() {
-        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "sleepDefault": 30, "evenVolume": false, "louder": false, "markButton": "large", "keepStarted": true, "freeFinished": true])
+        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "sleepDefault": 30, "evenVolume": false, "louder": false, "markButton": "large", "keepStarted": true, "freeFinished": true,
+                                    "weekGoalHours": 7.0, "yearGoalBooks": 30, "showGoals": true, "showBadges": true, "goalNote": false,
+                                    "listeningCard": true, "quill": true, "quillName": "Quill"])
     }
 
     static var skipBack: Double { saved.double(forKey: "skipBack") }
@@ -48,6 +50,8 @@ import UIKit
     let log: EventLog
     let player: BookPlayer
     let activity = LiveActivity()
+    /// The time listened, goals and badges.
+    let stats: Stats
     /// What has been added to the app; nothing, in the open app.
     let extensions = AppExtensions()
     @ObservationIgnored private(set) var marking: Marking!
@@ -123,6 +127,7 @@ import UIKit
         marks = MarkStore(folder: root)
         log = EventLog(file: root.appending(path: "events.jsonl")) { await phoneState() }
         player = BookPlayer(library: library, places: places, log: log)
+        stats = Stats(folder: root)
         marking = Marking(model: self)
         readAlong = ReadAlong(model: self)
         installExtensions(into: extensions)
@@ -131,14 +136,21 @@ import UIKit
 
     func start() {
         MarkIntent.run = { [weak self] source, pressed in await self?.marking.mark(from: source, pressed: pressed) }
-        player.onPlay = { [weak self] in self?.justFinished = nil; Task { await self?.activity.show(why: "play") } }
-        player.onPause = { [weak self] in Task { await self?.activity.paused() } }
+        player.onPlay = { [weak self] in
+            self?.justFinished = nil
+            if let book = self?.player.book { self?.stats.started(book.id) }
+            Task { await self?.activity.show(why: "play") }
+        }
+        player.onPause = { [weak self] in self?.stats.stopped(); Task { await self?.activity.paused() } }
         player.onNextTrack = { [weak self] pressed in
             guard let self else { return }
             if Settings.nextTrackMarks { Task { await self.marking.mark(from: .headphones, pressed: pressed) } } else { self.player.nextChapter() }
         }
         player.onChange = { [weak self] in Task { await self?.refresh() } }
-        player.onFinish = { [weak self] book in self?.justFinished = book.id }
+        player.onFinish = { [weak self] book in
+            self?.justFinished = book.id
+            self?.stats.flush()
+        }
         player.onOpen = { [weak self] book in Task { await self?.readAlong.opened(book) } }
         Task {
             await log.write("launched")
@@ -148,6 +160,7 @@ import UIKit
             if let book = await library.latest(), library.hasAudio(book) { await player.open(book) }
             await syncFolders()
             await refreshMarks()
+            stats.celebrateIfDue(playing: player.isPlaying, covered: showingCover)
             try? await marks.emptyBin(now: .now)
             for start in extensions.onStart { start(self) }
             await marking.findMissingWords()
@@ -163,6 +176,7 @@ import UIKit
         folders = await library.folders()
         away = Set(all.filter { $0.link != nil && !library.hasAudio($0) }.map(\.id))
         loaded = true
+        await stats.refresh(books: all, marks: marks)
     }
 
     /// Books added before series were read are asked once what series they belong to.
