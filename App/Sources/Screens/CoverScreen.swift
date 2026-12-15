@@ -62,17 +62,6 @@ struct CoverScreen: View {
                     .ignoresSafeArea(edges: .top)
                     .accessibilityHidden(true)
                     .opacity(reading ? 0 : 1)
-                    // The way back to the library, always in the same place, dark and see-through so it reads on any cover.
-                    if !reading {
-                        HStack {
-                            Button { dismiss() } label: {
-                                Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44)
-                            }
-                            .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle).accessibilityLabel("Back to the library")
-                            Spacer()
-                        }
-                        .padding(.horizontal, 20).padding(.top, 6)
-                    }
                     VStack(spacing: 0) {
                         if reading {
                             ReadingView(model: model, book: book, tone: look.tone, close: { player.setText(book.text, readsAlong: false) }, leave: { dismiss() })
@@ -105,6 +94,18 @@ struct CoverScreen: View {
                     }
                     // Glass stays dark over the tone, even when a pale cover turns the clock dark.
                     .environment(\.colorScheme, .dark)
+                    // The way back to the library, always in the same place, dark and see-through so it reads on any cover.
+                    // Above the cover's tap-to-read layer, which would otherwise take its taps.
+                    if !reading {
+                        HStack {
+                            Button { dismiss() } label: {
+                                Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44)
+                            }
+                            .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle).accessibilityLabel("Back to the library")
+                            Spacer()
+                        }
+                        .padding(.horizontal, 20).padding(.top, 6)
+                    }
                     if let menu {
                         // The Sound panel leaves play, skip and Mark working beneath it; the other menus close on any touch outside.
                         Color.black.opacity(0.32).ignoresSafeArea().allowsHitTesting(menu != .sound).onTapGesture { self.menu = nil }
