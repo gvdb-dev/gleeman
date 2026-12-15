@@ -13,13 +13,12 @@ import SwiftUI
     @ObservationIgnored private var end = 0.0
     @ObservationIgnored private var resume = false
     @ObservationIgnored private weak var book: BookPlayer?
-    @ObservationIgnored private static weak var current: MarkPlayer?
 
     init() {
-        Self.current = self
-        player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { time in
+        // Each player hears only its own time, so two screens that play marks never stop each other's.
+        player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self] time in
             let seconds = time.seconds
-            MainActor.assumeIsolated { Self.current?.reached(seconds) }
+            MainActor.assumeIsolated { self?.reached(seconds) }
         }
     }
 
@@ -64,9 +63,13 @@ import SwiftUI
     }
 }
 
-/// The marks of the open book: new ones first, the rest by chapter.
+/// A book's marks: new ones first, the rest by chapter. The open book's unless another is given.
 struct MarksScreen: View {
     @Bindable var model: Model
+    /// A book other than the open one, from the list of all marks.
+    var other: Book? = nil
+    @State private var ownMarks: [Mark] = []
+    @State private var ownButton: MarkButton?
     @Environment(\.dismiss) private var dismiss
     @State private var replay = MarkPlayer()
     @State private var binned: [Mark] = []
@@ -78,13 +81,15 @@ struct MarksScreen: View {
     @State private var trimming: Mark?
 
     /// The size of the Mark button for this book. The chosen size is dark: yellow is for marks only.
-    private var size: some View {
-        let chosen = model.player.markButton
+    private var shown: Book? { other.flatMap { $0.id == model.player.book?.id ? nil : $0 } }
+
+    private func size(_ book: Book) -> some View {
+        let chosen = shown == nil ? model.player.markButton : ownButton ?? book.markButton(app: Settings.markButton)
         return VStack(alignment: .leading, spacing: 0) {
             Text("Mark button in this book").font(.system(size: 16, weight: .semibold))
             HStack(spacing: 0) {
                 ForEach(MarkButton.allCases, id: \.self) { each in
-                    Button { model.player.setMarkButton(each) } label: {
+                    Button { choose(each, for: book) } label: {
                         Text(each.name).font(.system(size: 15, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 36)
                             .background(each == chosen ? Color.primary : .clear, in: .rect(cornerRadius: 10))
                             .foregroundStyle(each == chosen ? Theme.paper : Color.primary)
@@ -102,9 +107,16 @@ struct MarksScreen: View {
         .animation(.snappy(duration: 0.15), value: chosen)
     }
 
+    /// The open book's button changes through the player; another book's is written to the library.
+    private func choose(_ size: MarkButton, for book: Book) {
+        guard shown != nil else { model.player.setMarkButton(size); return }
+        ownButton = size
+        Task { try? await model.library.update(book.id) { $0.markButton = size }; await model.refresh() }
+    }
+
     var body: some View {
-        if let book = model.player.book {
-            let marks = model.openMarks, new = marks.filter { !$0.reviewed }, kept = marks.filter(\.reviewed)
+        if let book = shown ?? model.player.book {
+            let marks = shown == nil ? model.openMarks : ownMarks, new = marks.filter { !$0.reviewed }, kept = marks.filter(\.reviewed)
             let chapters = Dictionary(grouping: kept) { chapterIndex(at: $0.pressed, in: book.chapters) }
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
@@ -125,7 +137,7 @@ struct MarksScreen: View {
                     .accessibilityLabel("Close")
                 }
                 .padding(.horizontal, 24).padding(.top, 26).padding(.bottom, 14)
-                size.padding(.horizontal, 24).padding(.bottom, 10)
+                size(book).padding(.horizontal, 24).padding(.bottom, 10)
                 if marks.isEmpty && binned.isEmpty {
                     VStack(spacing: 12) {
                         Text("Nothing marked yet.").font(.system(size: 26, design: .serif))
@@ -188,7 +200,7 @@ struct MarksScreen: View {
     private func row(_ mark: Mark, _ book: Book) -> some View {
         MarkRow(mark: mark, book: book, model: model, replay: replay) {
             // A mark is trimmed against its audio, so a book whose copy has been freed waits.
-            guard model.library.hasAudio(book), model.player.file(at: max(0, mark.pressed - 0.001)) != nil else { return }
+            guard model.library.hasAudio(book), model.file(of: book, at: max(0, mark.pressed - 0.001)) != nil else { return }
             replay.stop()
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             trimming = mark
@@ -229,6 +241,7 @@ struct MarksScreen: View {
 
     private func load(_ book: Book) async {
         await model.refreshMarks()
+        if shown != nil { ownMarks = (try? await model.marks.marks(for: book.id)) ?? [] }
         binned = (try? await model.marks.binned(for: book.id)) ?? []
         ready = await model.ready(book)
         for (index, action) in model.extensions.markActions.enumerated() { notes[index] = await action.note(model, book) }
@@ -328,7 +341,7 @@ private struct MarkRow: View {
             .contentShape(.rect)
             .onTapGesture {
                 // In a book of several files the mark is played from the file it was pressed in.
-                guard let file = model.player.file(at: max(0, mark.pressed - 0.001)) else { return }
+                guard let file = model.file(of: book, at: max(0, mark.pressed - 0.001)) else { return }
                 var inFile = mark
                 inFile.start = max(0, mark.start - file.start)
                 inFile.end = max(0, mark.end - file.start)

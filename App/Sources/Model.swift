@@ -62,6 +62,8 @@ import UIKit
     private(set) var loaded = false
     /// The marks of the open book, for the progress line and the count.
     private(set) var openMarks: [Mark] = []
+    /// Every book's marks, the newest made first: for the Library's Marks card and the list of all marks.
+    private(set) var allMarks: [Mark] = []
     /// When the last mark was made, so the button can say so for a moment.
     var justMarked: Date? {
         didSet {
@@ -289,8 +291,17 @@ import UIKit
     }
 
     func refreshMarks() async {
+        allMarks = await marks.all()
         guard let book = player.book else { openMarks = []; return }
         openMarks = (try? await marks.marks(for: book.id)) ?? []
+    }
+
+    /// The file a place in a book is in, and where that file starts: for the open book or any other one whose audio is here.
+    func file(of book: Book, at seconds: Double) -> (url: URL, start: Double)? {
+        if book.id == player.book?.id { return player.file(at: seconds) }
+        guard !book.files.isEmpty, library.hasAudio(book) else { return nil }
+        let index = book.locate(seconds).file
+        return (library.folder(for: book.id).appending(path: book.files[index].name), book.offset(ofFile: index))
     }
 
     /// Adds files to the library. Files that are parts of one book become one book. Says plainly why one was refused.

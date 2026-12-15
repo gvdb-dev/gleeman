@@ -31,6 +31,8 @@ struct SettingsSection {
     var customSound: (@MainActor (Model, @escaping () -> Void) -> AnyView)?
     /// More places a book's marks can go, shown in the menu on the marks screen after VoxCarrel.
     var markActions: [MarkAction] = []
+    /// More places every book's marks can go at once, shown on the sheet for sending all marks.
+    var allMarkActions: [AllMarkAction] = []
     /// Rows added to "Marks go to" in Settings, and rows added before the app's own under "Or by hand".
     var marksGoTo: [@MainActor (Model) -> [SettingsRow]] = []
     var marksByHand: [@MainActor (Model) -> [SettingsRow]] = []

@@ -298,7 +298,7 @@ struct TrimScreen: View {
         return "This iPhone cannot write out this book\u{2019}s words, so a mark is trimmed by the second."
     }
 
-    private var file: (url: URL, start: Double)? { model.player.file(at: max(0, mark.pressed - 0.001)) }
+    private var file: (url: URL, start: Double)? { model.file(of: book, at: max(0, mark.pressed - 0.001)) }
 
     private func play(from: Double, to: Double) {
         guard let file else { return }

@@ -134,6 +134,7 @@ struct LibraryScreen: View {
                 .padding(.top, 10).padding(.bottom, 22)
                 if query.trimmingCharacters(in: .whitespaces).isEmpty {
                     shelf
+                    MarksCard(model: model)
                     HStack(spacing: 8) {
                         Text("All books").font(.system(size: 20, weight: .bold))
                         Spacer(minLength: 0)

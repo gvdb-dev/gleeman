@@ -9,6 +9,15 @@ struct MarkAction {
     let run: @MainActor (Model, Book) async -> Void
 }
 
+/// One more place several books' marks can go at once, offered on the sheet for sending all marks.
+struct AllMarkAction {
+    let name: String
+    let note: String
+    /// Drawn with a PRO tag, for something not yet bought.
+    let pro: @MainActor () -> Bool
+    let run: @MainActor (Model, [Book]) async -> Void
+}
+
 /// What the share sheet is given for a book: a file for VoxCarrel and a Markdown note, made ahead so sharing is one tap.
 struct ReadyToSend: Equatable {
     var file: URL?
@@ -51,6 +60,17 @@ extension Model {
         let all = await marksToSend()
         guard !all.isEmpty, let data = try? Sending.data(Sending.file(all, now: .now)) else { return (nil, 0, 0) }
         return (write(data, as: Sending.fileName(titles: all.map(\.book.title))), all.reduce(0) { $0 + $1.marks.count }, all.count)
+    }
+
+    /// Several books' marks, ready for the share sheet: a Markdown note with a heading for each, plain text, and a file for VoxCarrel.
+    func ready(_ books: [(book: Book, marks: [Mark])]) -> ReadyToSend {
+        let out = books.filter { !Sending.marks($0.marks).isEmpty }
+        guard !out.isEmpty else { return ReadyToSend() }
+        let titles = out.map(\.book.title)
+        let file = (try? Sending.data(Sending.file(out, now: .now))).flatMap { write($0, as: Sending.fileName(titles: titles)) }
+        let name = titles.count == 1 ? Sending.noteName(titles[0]) : "Gleeman marks, \(titles.count) books.md"
+        let note = write(Data((titles.count == 1 ? Sending.markdown(out[0].book, out[0].marks) : Sending.markdown(all: out)).utf8), as: name)
+        return ReadyToSend(file: file, note: note, text: Sending.text(all: out), count: out.reduce(0) { $0 + Sending.marks($1.marks).count })
     }
 
     /// Tells whatever sends marks by itself that marks of this book were kept.

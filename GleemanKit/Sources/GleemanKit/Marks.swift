@@ -132,6 +132,8 @@ public actor MarkStore {
         return found.sorted { $0.made < $1.made }
     }
 
+    func allBooks() -> [UUID] { books() }
+
     private func books() -> [UUID] {
         ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).compactMap { UUID(uuidString: String($0.dropLast(5))) }
     }

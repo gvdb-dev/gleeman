@@ -6,6 +6,8 @@ import UserNotifications
 enum StatsPage: Hashable {
     case listening(StatsPeriod)
     case goals
+    /// Every book's marks.
+    case marks
     case badges
 }
 
