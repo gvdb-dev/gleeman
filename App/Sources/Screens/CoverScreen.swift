@@ -426,15 +426,24 @@ struct CoverScreen: View {
 struct ChapterList: View {
     let model: Model
     @Environment(\.dismiss) private var dismiss
+    /// Where you've been, in full, in place of the chapters.
+    @State private var all = false
 
     var body: some View {
         let player = model.player
-        if let book = player.book {
+        if let book = player.book, all {
+            AllPlaces(model: model, book: book, back: { all = false }, done: { dismiss() })
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.ground)
+                .presentationDragIndicator(.visible)
+        } else if let book = player.book {
             let now = player.chapter
             VStack(alignment: .leading, spacing: 0) {
                 Text("Chapters").font(.system(size: 22, weight: .bold)).padding(.horizontal, 24).padding(.top, 26)
                 Text("\(book.chapters.count) \(book.chapters.count == 1 ? "chapter" : "chapters"), \(Words.length((book.duration - player.place) / player.speed)) left")
                     .font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 12)
+                // Above the chapters, so scrolling to the one playing never hides it.
+                RecentPlaces(model: model, book: book, all: { all = true }, done: { dismiss() })
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 0) {
