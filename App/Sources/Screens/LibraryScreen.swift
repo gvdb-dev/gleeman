@@ -64,36 +64,15 @@ struct LibraryScreen: View {
             Spacer()
             if !model.books.isEmpty {
                 round("gearshape", "Settings") { settings = true }
-                Menu {
-                    Picker("Sort", selection: $sort) {
-                        Text("Recent").tag("recent")
-                        Text("Title").tag("title")
-                        Text("Author").tag("author")
-                    }
-                } label: { roundLabel("arrow.up.arrow.down") }
-                .accessibilityLabel("Sort")
+                SortMenu()
             } else {
                 round("gearshape", "Settings") { settings = true }
             }
-            Menu {
-                Button { linking = false; picking = true } label: {
-                    Text("Add files")
-                    Text("Copied into Gleeman.")
-                }
-                Divider()
-                Button { linking = true; picking = true } label: {
-                    Text("Link a folder")
-                    Text("Books stay in their own folder.")
-                }
-            } label: { roundLabel("plus") }
-            .accessibilityLabel("Add books")
+            AddMenu { folder in linking = folder; picking = true }.equatable()
         }
         .frame(height: 52)
     }
 
-    private func roundLabel(_ symbol: String) -> some View {
-        Image(systemName: symbol).font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).background(Theme.field, in: .circle).foregroundStyle(Color.primary)
-    }
 
     private func round(_ symbol: String, _ name: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { roundLabel(symbol) }.accessibilityLabel(name)
@@ -388,6 +367,52 @@ struct LibraryScreen: View {
 }
 
 /// What a long press on a book offers, wherever the book is shown.
+/// The library's round button label.
+private func roundLabel(_ symbol: String) -> some View {
+    Image(systemName: symbol).font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).background(Theme.field, in: .circle).foregroundStyle(Color.primary)
+}
+
+// The two header menus are views of their own: the library redraws twice a second while a book plays (the Continue
+// card's time left), and a menu rebuilt while it is open pulses.
+
+struct SortMenu: View {
+    @AppStorage("librarySort") private var sort = "recent"
+
+    var body: some View {
+        Menu {
+            Picker("Sort", selection: $sort) {
+                Text("Recent").tag("recent")
+                Text("Title").tag("title")
+                Text("Author").tag("author")
+            }
+        } label: { roundLabel("arrow.up.arrow.down") }
+        .accessibilityLabel("Sort")
+    }
+}
+
+/// Adding books: true for a folder to link, false for files to copy in.
+struct AddMenu: View, Equatable {
+    let choose: (Bool) -> Void
+
+    // The action only sets the library's own state, so a new one never needs a redraw.
+    nonisolated static func == (lhs: AddMenu, rhs: AddMenu) -> Bool { true }
+
+    var body: some View {
+        Menu {
+            Button { choose(false) } label: {
+                Text("Add files")
+                Text("Copied into Gleeman.")
+            }
+            Divider()
+            Button { choose(true) } label: {
+                Text("Link a folder")
+                Text("Books stay in their own folder.")
+            }
+        } label: { roundLabel("plus") }
+        .accessibilityLabel("Add books")
+    }
+}
+
 struct BookMenu: View {
     let model: Model
     let book: Book
