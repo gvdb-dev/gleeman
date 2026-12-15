@@ -25,6 +25,7 @@ struct Shortcuts: AppShortcutsProvider {
             return
         }
         let place = player.place
+        player.touched()
         do {
             let made = try await model.marks.press(book: book.id, place: place, at: pressed, length: Settings.markLength)
             await model.log.write(made.isNew ? "mark" : "mark joined", ["source": source.rawValue, "place": String(format: "%.1f", place)])

@@ -28,6 +28,8 @@ enum SleepLength: Equatable {
     private(set) var soundScope = SoundScope.all
     /// The place before the last big jump, while it is still on offer.
     private(set) var wayBack: WayBack?
+    /// Where the open book has been played, and its big jumps, for the last 30 days.
+    private(set) var playLog = PlayLog()
 
     @ObservationIgnored var onPlay: () -> Void = {}
     @ObservationIgnored var onPause: () -> Void = {}
@@ -43,6 +45,7 @@ enum SleepLength: Equatable {
 
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let places: PlaceStore
+    @ObservationIgnored private let playLogs: PlayLogStore
     @ObservationIgnored private let log: EventLog
     @ObservationIgnored private let player = AVPlayer()
     @ObservationIgnored private var watching: NSKeyValueObservation?
@@ -90,9 +93,10 @@ enum SleepLength: Equatable {
         return AVPlayerItem(asset: whole)
     }
 
-    init(library: Library, places: PlaceStore, log: EventLog) {
+    init(library: Library, places: PlaceStore, playLogs: PlayLogStore, log: EventLog) {
         self.library = library
         self.places = places
+        self.playLogs = playLogs
         self.log = log
         Self.current = self
         player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 2), queue: .main) { time in
@@ -109,6 +113,7 @@ enum SleepLength: Equatable {
     func open(_ book: Book) async {
         if self.book?.id == book.id { return }
         pause()
+        playLog.stopped(at: place, now: .now)
         await save()
         let saved = await places.place(for: book.id)
         self.book = book
@@ -117,6 +122,11 @@ enum SleepLength: Equatable {
         place = min(saved.seconds, max(0, book.duration - 1))
         heard = saved.heard
         pausedAt = saved.saved
+        var kept = await playLogs.log(for: book.id)
+        // A stretch left open when the app was last stopped ends where it was last seen.
+        if let open = kept.open { kept.stopped(at: open.to, now: open.ended) }
+        kept.prune(now: .now)
+        playLog = kept
         speed = book.speed ?? Settings.defaultSpeed
         sleep(nil)
         artwork = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path).map(Self.artwork)
@@ -246,6 +256,7 @@ enum SleepLength: Equatable {
     /// Stops and lets go of the book, as when it is removed.
     func close() async {
         pause()
+        playLog.stopped(at: place, now: .now)
         await save()
         book = nil
         place = 0
@@ -270,6 +281,9 @@ enum SleepLength: Equatable {
         if remember {
             jumps.moved(from: place, to: target, at: .now)
             offerChanged()
+            playLog.jumped(from: place, to: target, now: .now, playing: isPlaying, car: inCar)
+        } else {
+            touched()
         }
         move(to: target)
         Task { await save() }
@@ -282,6 +296,23 @@ enum SleepLength: Equatable {
         move(to: target)
         Task { await save() }
     }
+
+    /// Goes back to a place from the log. The move is logged too, and the way forward is offered for ten seconds.
+    func go(to visit: Visit) {
+        guard let book else { return }
+        let target = min(max(0, visit.target), max(0, book.duration - 1))
+        playLog.jumped(from: place, to: target, now: .now, playing: isPlaying, car: inCar)
+        jumps.went(from: place, to: target, at: .now)
+        offerChanged()
+        move(to: target)
+        Task { await save() }
+    }
+
+    /// The listener did something while the book played, so it was not left playing on its own.
+    func touched() { playLog.touched(at: place, now: .now) }
+
+    /// Playing through the car.
+    private var inCar: Bool { AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .carAudio } }
 
     private func offerChanged() {
         wayBack = jumps.offer(at: .now)
@@ -308,6 +339,7 @@ enum SleepLength: Equatable {
     func setSpeed(_ new: Double, forAllBooks: Bool) {
         guard let book else { return }
         speed = min(3.5, max(0.5, (new * 20).rounded() / 20))
+        touched()
         if isPlaying { player.rate = Float(speed) }
         if forAllBooks { Settings.defaultSpeed = speed }
         let speed = speed
@@ -320,6 +352,7 @@ enum SleepLength: Equatable {
 
     func sleep(_ length: SleepLength?) {
         sleepLength = length
+        touched()
         player.volume = 1
         switch length {
         case .minutes(let minutes): sleepEnds = .now.addingTimeInterval(Double(minutes) * 60)
@@ -340,6 +373,8 @@ enum SleepLength: Equatable {
     func save() async {
         guard let book else { return }
         try? await places.save(Place(seconds: place, heard: heard, saved: isPlaying ? .now : pausedAt), for: book.id)
+        playLog.prune(now: .now)
+        try? await playLogs.save(playLog, for: book.id)
     }
 
     private func move(to seconds: Double) {
@@ -353,6 +388,7 @@ enum SleepLength: Equatable {
         let chapterBefore = chapter
         place = seconds
         hear(seconds, in: &heard)
+        playLog.reached(seconds, now: .now)
         if Int(seconds * 2) % 10 == 0 { Task { await save() } }
         if chapter != chapterBefore {
             // The chapter-end timer stops at the join, not a moment into the next chapter.
@@ -390,9 +426,12 @@ enum SleepLength: Equatable {
         let now = player.timeControlStatus != .paused
         guard now != isPlaying else { return }
         isPlaying = now
-        if !now {
+        if now {
+            playLog.started(at: place, now: .now, car: inCar)
+        } else {
             stopped = .now
             pausedAt = .now
+            playLog.stopped(at: place, now: .now)
         }
         showNowPlaying()
         Task {

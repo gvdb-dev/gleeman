@@ -45,6 +45,11 @@ public struct Jumps: Sendable {
         return way.place
     }
 
+    /// The listener chose a place to go back to: the way forward to where they were is offered once, for ten seconds.
+    public mutating func went(from: Double, to: Double, at now: Date) {
+        kept = abs(to - from) > 0.5 ? (WayBack(place: from, forward: true), now) : nil
+    }
+
     public mutating func forget() { kept = nil }
 }
 

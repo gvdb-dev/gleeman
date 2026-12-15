@@ -108,3 +108,13 @@ private let noon = Date(timeIntervalSinceReferenceDate: 800_000_000)
         #expect(wayBackWords(WayBack(place: 3725, forward: false), chapters: chapters, bookTitle: "Walden") == "Back to 1:02:05")
     }
 }
+
+@Suite struct WentTests {
+    @Test func goingToALoggedPlaceOffersTheWayForward() {
+        var jumps = Jumps()
+        jumps.went(from: 5100, to: 3542, at: noon)
+        #expect(jumps.offer(at: noon) == WayBack(place: 5100, forward: true))
+        #expect(jumps.take(from: 3542, at: noon + 1) == 5100)
+        #expect(jumps.offer(at: noon + 2) == nil)
+    }
+}
