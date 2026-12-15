@@ -34,8 +34,9 @@ The name is from the Old English *gleoman*, a travelling minstrel who told stori
 - **Marks.** Press Mark on the screen, on the lock screen, or with the Action Button through the "Mark this" shortcut. Headphones' next track button can make a mark too, if you turn that on. Each mark keeps the words that were spoken, written out on the phone itself, and can be played back, given a note, or binned. Hold a mark to trim it to the line you wanted, a word at a time.
 - **Marks that leave the phone.** Send a book's marks as a file, as a Markdown note, or as plain text.
 - **Library.** Add files from the Files app, by sharing, or by AirDrop, or link a folder and leave the books where they are. Search by title, author, narrator or series. Books in a series sit together as a stack, in reading order, and the next one is offered when you finish. A folder of numbered files is one book.
-- **Listening.** Chapters, speed for one book or for all, a sleep timer that can stop at the end of a chapter, skip back and forward, and a place that is kept for every book. After a pause it starts a few seconds earlier, more after a day.
-- **Sound.** Six presets, for one book or for all, and a switch that evens out the volume.
+- **Listening.** Chapters, speed for one book or for all from 0.5x to 3.5x in 0.05x steps, without pitch distortion, skip back and forward, and a place that is kept for every book. Smart rewind: after a pause it starts a few seconds earlier, further back after a day, never before the chapter begins.
+- **Sleep.** A sleep timer that fades out gently, after the minutes you choose or at the end of the chapter. Press play within two minutes of it stopping and the same timer starts again.
+- **Sound.** Even out the volume brings quiet lines up and loud ones down, so a soft narrator carries over road noise. The "Car or noisy room" preset makes the voice clearer, and Louder adds more. Six presets in all, for one book or for all.
 - **CarPlay.**
 
 ## Gleeman and VoxCarrel
