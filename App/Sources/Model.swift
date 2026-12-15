@@ -46,6 +46,7 @@ import UIKit
 
     let library: Library
     let places: PlaceStore
+    let playLogs: PlayLogStore
     let marks: MarkStore
     let log: EventLog
     let player: BookPlayer
@@ -128,7 +129,8 @@ import UIKit
         places = PlaceStore(folder: root)
         marks = MarkStore(folder: root)
         log = EventLog(file: root.appending(path: "events.jsonl")) { await phoneState() }
-        player = BookPlayer(library: library, places: places, playLogs: PlayLogStore(folder: root), log: log)
+        playLogs = PlayLogStore(folder: root)
+        player = BookPlayer(library: library, places: places, playLogs: playLogs, log: log)
         stats = Stats(folder: root)
         marking = Marking(model: self)
         readAlong = ReadAlong(model: self)

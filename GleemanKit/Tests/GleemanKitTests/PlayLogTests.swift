@@ -114,8 +114,41 @@ private func at(_ hour: Int, _ minute: Int, day: Int = 15) -> Date {
     @Test func aBackwardClockIsClamped() {
         var log = PlayLog()
         log.started(at: 0, now: noon, car: false)
+        log.reached(100, now: noon + 30)
         log.stopped(at: 100, now: noon - 50)
+        #expect(log.visits.count == 1 && log.visits[0].ended == noon + 30)
         #expect(log.visits[0].began <= log.visits[0].ended)
+    }
+
+    @Test func aSkipBackDoesNotLoseTheStretch() {
+        var log = PlayLog()
+        log.started(at: 600, now: noon, car: false)
+        log.reached(620, now: noon + 20)
+        log.reached(592, now: noon + 22)
+        log.stopped(at: 598, now: noon + 28)
+        #expect(log.visits.count == 1)
+    }
+
+    @Test func aStaleTickAfterAJumpIsIgnored() {
+        var log = PlayLog()
+        log.started(at: 3500, now: noon, car: false)
+        log.jumped(from: 3542, to: 5100, now: noon + 42, playing: true, car: false)
+        log.reached(3542.5, now: noon + 42.4)
+        #expect(log.open?.to == 5100)
+        log.reached(5102, now: noon + 44)
+        #expect(log.open?.to == 5102)
+    }
+
+    @Test func joinedBooksKeepEveryPartsLog() {
+        var one = PlayLog(), two = PlayLog()
+        one.started(at: 0, now: noon, car: false)
+        one.stopped(at: 100, now: noon + 100)
+        two.started(at: 10, now: noon + 200, car: false)
+        two.stopped(at: 60, now: noon + 250)
+        let joined = PlayLog.joined([(one, 0), (two, 1000)])
+        #expect(joined.visits.map { $0.from } == [0, 1010])
+        #expect(joined.visits.map { $0.to } == [100, 1060])
+        #expect(joined.open == nil)
     }
 
     @Test func theStoreKeepsALogAcrossLaunches() async throws {

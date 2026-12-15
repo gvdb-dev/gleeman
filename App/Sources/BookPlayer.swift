@@ -282,10 +282,10 @@ enum SleepLength: Equatable {
             jumps.moved(from: place, to: target, at: .now)
             offerChanged()
             playLog.jumped(from: place, to: target, now: .now, playing: isPlaying, car: inCar)
-        } else {
-            touched()
         }
         move(to: target)
+        // After the move, so a stretch left playing on is gone back to from where it was last touched.
+        touched()
         Task { await save() }
     }
 
@@ -293,7 +293,9 @@ enum SleepLength: Equatable {
     func takeWayBack() {
         guard let target = jumps.take(from: place, at: .now) else { return offerChanged() }
         offerChanged()
+        playLog.jumped(from: place, to: target, now: .now, playing: isPlaying, car: inCar)
         move(to: target)
+        touched()
         Task { await save() }
     }
 
@@ -305,6 +307,7 @@ enum SleepLength: Equatable {
         jumps.went(from: place, to: target, at: .now)
         offerChanged()
         move(to: target)
+        touched()
         Task { await save() }
     }
 
@@ -372,9 +375,11 @@ enum SleepLength: Equatable {
 
     func save() async {
         guard let book else { return }
-        try? await places.save(Place(seconds: place, heard: heard, saved: isPlaying ? .now : pausedAt), for: book.id)
+        // Taken before the first wait, so a book opened meanwhile never gets this one's log.
         playLog.prune(now: .now)
-        try? await playLogs.save(playLog, for: book.id)
+        let kept = playLog
+        try? await places.save(Place(seconds: place, heard: heard, saved: isPlaying ? .now : pausedAt), for: book.id)
+        try? await playLogs.save(kept, for: book.id)
     }
 
     private func move(to seconds: Double) {

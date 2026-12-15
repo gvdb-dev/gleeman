@@ -60,6 +60,8 @@ public struct PlayLog: Codable, Equatable, Sendable {
 
     public mutating func reached(_ place: Double, now: Date) {
         guard var stretch = open else { return }
+        // Just after a jump the player can still report the place it left; that is not where the stretch went.
+        if now.timeIntervalSince(stretch.began) < 1.5, abs(place - stretch.from) > Jumps.big { return }
         stretch.to = place
         stretch.ended = max(now, stretch.began)
         open = stretch
@@ -76,9 +78,11 @@ public struct PlayLog: Codable, Equatable, Sendable {
         guard var stretch = open else { return }
         open = nil
         stretch.to = place
-        stretch.ended = max(now, stretch.began)
+        // A clock moved back keeps the last moment the stretch was seen playing.
+        stretch.ended = max(now, stretch.ended)
         defer { touchPlace = nil; touchTime = nil }
-        guard stretch.to - stretch.from >= Self.shortest else { return }
+        // Measured in time listened, so a skip back that ends behind the start does not lose the stretch.
+        guard stretch.ended.timeIntervalSince(stretch.began) >= Self.shortest else { return }
         if stretch.ended.timeIntervalSince(touchTime ?? stretch.began) >= Self.quietAfter { stretch.quietFrom = touchPlace ?? stretch.from }
         visits.append(stretch)
     }
@@ -95,6 +99,24 @@ public struct PlayLog: Codable, Equatable, Sendable {
     public func newest(_ count: Int?, now: Date) -> [Visit] {
         let all = (open.map { [$0] } ?? []) + visits.reversed().filter { now.timeIntervalSince($0.ended) <= Self.keepFor }
         return count.map { Array(all.prefix($0)) } ?? all
+    }
+
+    /// The logs of books joined into one, each moved on by where its part starts in the whole.
+    public static func joined(_ parts: [(log: PlayLog, offset: Double)]) -> PlayLog {
+        var whole = PlayLog()
+        for (log, offset) in parts {
+            var closed = log
+            if let open = closed.open { closed.stopped(at: open.to, now: open.ended) }
+            whole.visits += closed.visits.map { visit in
+                var moved = visit
+                moved.from += offset
+                moved.to += offset
+                moved.quietFrom = visit.quietFrom.map { $0 + offset }
+                return moved
+            }
+        }
+        whole.visits.sort { $0.ended < $1.ended }
+        return whole
     }
 
     public mutating func prune(now: Date) {
@@ -117,6 +139,11 @@ public actor PlayLogStore {
     public func save(_ log: PlayLog, for book: UUID) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try JSONEncoder().encode(log).write(to: file(book), options: .atomic)
+    }
+
+    /// A book removed or split: its log goes with it.
+    public func remove(for book: UUID) {
+        try? FileManager.default.removeItem(at: file(book))
     }
 
     private func file(_ book: UUID) -> URL { folder.appending(path: "\(book.uuidString).json") }

@@ -90,7 +90,8 @@ struct AllPlaces: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(days, id: \.key) { day, entries in
-                        Text(visitDay(day.addingTimeInterval(entries.first.map { $0.began.timeIntervalSince(day) } ?? 0), now: .now))
+                        // The day's earliest entry names it, so a day with a morning stretch is "Today", not "Tonight".
+                        Text(visitDay(entries.last?.began ?? day, now: .now))
                             .font(.system(size: 12.5, weight: .semibold)).tracking(1).textCase(.uppercase).foregroundStyle(.secondary).padding(.top, 14)
                         ForEach(entries) { visit in
                             PlaceRow(visit: visit, book: book) { player.go(to: visit); done() }
