@@ -56,7 +56,7 @@ struct SettingsScreen: View {
                     }), "A book can have its own, chosen on the player."),
                     ("Even out the volume", AnyView(toggle($evenVolume).onChange(of: evenVolume) { model.player.soundSettingsChanged() }), "Quiet parts are turned up and loud ones down. The file is not changed."),
                     ("Louder", AnyView(toggle($louder).onChange(of: louder) { model.player.soundSettingsChanged() }), "For when full volume is not enough. The loudest moments are held back."),
-                    ("Go back a little after a pause", AnyView(toggle($restartEarlier)), "A few seconds after a break, more after a day."),
+                    ("Smart rewind", AnyView(toggle($restartEarlier)), "After a pause, start a few seconds earlier, more after a day."),
                 ])
                 group("Listening stats", [
                     ("Show the listening card", AnyView(toggle($listeningCard)), "Your time, goals and badges, at the bottom of the Library. Kept on this iPhone."),
