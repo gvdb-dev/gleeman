@@ -100,6 +100,25 @@ private func at(_ hour: Int, _ minute: Int, day: Int = 15) -> Date {
         #expect(log.visits.map(\.from) == [200])
     }
 
+    @Test func pruningKeepsTheNewestPlayedStretchHoweverOld() {
+        var log = PlayLog()
+        let old = noon - 60 * 86_400
+        log.started(at: 0, now: old, car: false)
+        log.stopped(at: 100, now: old + 100)
+        log.started(at: 500, now: old + 200, car: false)
+        log.stopped(at: 900, now: old + 600)
+        log.jumped(from: 900, to: 4000, now: old + 700, playing: false, car: false)
+        log.prune(now: noon)
+        // The last session, two months ago, stays for the catch-up; the older stretch and the jump go.
+        #expect(log.visits.map(\.from) == [500])
+        #expect(log.visits.first?.kind == .played)
+        // A newer stretch within the 30 days takes its place as the one kept.
+        log.started(at: 4000, now: noon - 100, car: false)
+        log.stopped(at: 4100, now: noon)
+        log.prune(now: noon)
+        #expect(log.visits.map(\.from) == [4000])
+    }
+
     @Test func newestPutsThePlayingStretchFirst() {
         var log = PlayLog()
         log.started(at: 0, now: noon, car: false)
