@@ -90,6 +90,16 @@ struct StoryPeopleTests {
         #expect(!people.contains { $0.name.lowercased() == "von" })
     }
 
+    /// A short spelling that ends a longer one in the same chapter joins it, with no particle ("Renko" is "Bondarenko").
+    /// "Kuso" does not join "Mancuso": "mancuso" ends in "cuso", and the research leaves them apart too.
+    @Test func cutOffSpellingJoinsItsHost() {
+        let people = book(rep(6, Said("Bondarenko said no.", "Bondarenko")) + rep(2, Said("Renko nodded.", "Renko"))).people
+        #expect(people.count == 1)
+        #expect(people.first?.spellings == ["Bondarenko": 6, "Renko": 2])
+        let kuso = book(rep(6, Said("Mancuso said no.", "Mancuso")) + rep(2, Said("Kuso nodded.", "Kuso"))).people
+        #expect(kuso.map(\.name) == ["Mancuso", "Kuso"])
+    }
+
     @Test func patronymicIsSplit() {
         let people = book(rep(3, Said("Mikhail Semyonovich Filitov said no.", "Mikhail Semyonovich Filitov"))).people
         #expect(people.map(\.name) == ["Mikhail Filitov"])
@@ -156,6 +166,13 @@ struct StoryPeopleTests {
         let narrated = b.lines.filter { $0.text.contains("I walked") || $0.text.contains(" me ") }.map(\.start)
         #expect(charlie?.narrated == narrated)
         #expect(charlie?.mentions.count == 3)
+    }
+
+    /// Any length of title: the first 3 capitalised words after "Chapter N" are tried.
+    @Test func narratorFromALongTitle() {
+        let people = book([firstPerson("Chapter 3. Charlie Goes to Town", "Charlie")]).people
+        #expect(people.map(\.name) == ["Charlie"])
+        #expect(people.first?.narrator == true && people.first?.narrated.count == 12)
     }
 
     @Test func unnamedNarrator() {

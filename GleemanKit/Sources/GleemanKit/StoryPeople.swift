@@ -200,11 +200,11 @@ public enum StoryPeople {
         }
 
         // book_graph.py:206 to 214. The app reads the chapter title from the book's metadata ("Chapter 3. Charlie."), not the
-        // spoken heading: the words after "Chapter N" or a number, if at most 3, give the first that is a cast spelling.
+        // spoken heading: of the first 3 capitalised words after "Chapter N" or a number, the first that is a cast spelling.
         static let headRx = Rx(#"^\s*(?:part \w+\.\s*)?(?:chapter \S+|prologue|epilogue|\d+)[.,]?\s*(.*)$"#, ignoreCase: true)
         static let titleWord = Rx("[A-Z][a-z]+")
         static func titleName(_ title: String, _ clusters: [Cluster]) -> (Cluster, String)? {
-            guard let rest = headRx.groups(title).first?.first, Spelling.words(rest).count <= 3 else { return nil }
+            guard let rest = headRx.groups(title).first?.first else { return nil }
             for w in titleWord.found(rest).prefix(3) {
                 if let c = clusters.first(where: { $0.sp[w] > 0 }) { return (c, w) }
             }
@@ -213,6 +213,7 @@ public enum StoryPeople {
 
         func narrators(_ clusters: inout [Cluster]) {
             let fpChapters = told.filter { Book.firstPerson(parts[$0].lines) }
+            // Judged over chapters with lines on purpose: in a book heard in part, chapters not yet heard do not count.
             let mostlyFirst = Double(fpChapters.count) >= 0.5 * Double(told.count)
             var unnamed: Cluster?
             for p in fpChapters {
