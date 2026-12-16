@@ -30,6 +30,10 @@ enum SleepLength: Equatable {
     private(set) var wayBack: WayBack?
     /// Where the open book has been played, and its big jumps, for the last 30 days.
     private(set) var playLog = PlayLog()
+    /// The stretches of the open book that were played, never including what a jump or skip passed over.
+    private(set) var listened = Listened()
+    /// Where the stretch being played now began, or was last counted to.
+    @ObservationIgnored private var stretchStart: Double?
 
     @ObservationIgnored var onPlay: () -> Void = {}
     @ObservationIgnored var onPause: () -> Void = {}
@@ -115,6 +119,7 @@ enum SleepLength: Equatable {
         if self.book?.id == book.id { return }
         pause()
         playLog.stopped(at: place, now: .now)
+        endStretch()
         await save()
         let saved = await places.place(for: book.id)
         self.book = book
@@ -128,6 +133,14 @@ enum SleepLength: Equatable {
         if let open = kept.open { kept.stopped(at: open.to, now: open.ended) }
         kept.prune(now: .now)
         playLog = kept
+        let listenedFile = library.folder(for: book.id).appending(path: Listened.fileName)
+        if let record = Listened.read(listenedFile) {
+            listened = record
+        } else {
+            listened = Listened()
+            listened.firstOpen(at: place)
+        }
+        stretchStart = nil
         speed = book.speed ?? Settings.defaultSpeed
         sleep(nil)
         artwork = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path).map(Self.artwork)
@@ -258,6 +271,7 @@ enum SleepLength: Equatable {
     func close() async {
         pause()
         playLog.stopped(at: place, now: .now)
+        endStretch()
         await save()
         book = nil
         place = 0
@@ -379,12 +393,23 @@ enum SleepLength: Equatable {
         // Taken before the first wait, so a book opened meanwhile never gets this one's log.
         playLog.prune(now: .now)
         let kept = playLog
+        let record = listened
+        let listenedFile = library.folder(for: book.id).appending(path: Listened.fileName)
+        try? record.write(to: listenedFile)
         try? await places.save(Place(seconds: place, heard: heard, saved: isPlaying ? .now : pausedAt), for: book.id)
         try? await playLogs.save(kept, for: book.id)
     }
 
+    /// Counts the stretch played so far and ends it. A jump or skip ends one; what it passes over is never added.
+    private func endStretch() {
+        if let start = stretchStart { listened.add(from: start, to: place) }
+        stretchStart = nil
+    }
+
     private func move(to seconds: Double) {
+        endStretch()
         place = seconds
+        if isPlaying { stretchStart = seconds }
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         showNowPlaying()
     }
@@ -395,6 +420,8 @@ enum SleepLength: Equatable {
         place = seconds
         hear(seconds, in: &heard)
         playLog.reached(seconds, now: .now)
+        if let start = stretchStart { listened.add(from: start, to: seconds) }
+        stretchStart = seconds
         if Int(seconds * 2) % 10 == 0 { Task { await save() } }
         if chapter != chapterBefore {
             // The chapter-end timer stops at the join, not a moment into the next chapter.
@@ -434,10 +461,12 @@ enum SleepLength: Equatable {
         isPlaying = now
         if now {
             playLog.started(at: place, now: .now, car: inCar)
+            stretchStart = place
         } else {
             stopped = .now
             pausedAt = .now
             playLog.stopped(at: place, now: .now)
+            endStretch()
         }
         showNowPlaying()
         Task {
