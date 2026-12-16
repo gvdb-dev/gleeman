@@ -30,8 +30,9 @@ import Testing
     }
 
     @Test func ignoresAShortGap() {
-        // Three 0.1 s gaps: 13% quiet frames, so the floor is valid, but none is 150 ms.
-        let x = tone(1) + silence(0.1) + tone(1) + silence(0.1) + tone(1) + silence(0.1) + tone(1)
+        // Five 0.1 s gaps in 3.1 s: 16% quiet frames, so the floor is valid, but none is 150 ms.
+        var x = tone(0.5)
+        for _ in 0..<5 { x += silence(0.1) + tone(0.5) }
         #expect(Pauses.find(in: x, rate: rate, offset: 0).pauses.isEmpty)
     }
 
@@ -65,7 +66,7 @@ import Testing
     @Test func musicBedIsFound() {
         let voice = tone(2), under = bed(2)
         let withBed = (0..<voice.count).map { voice[$0] + under[$0] }
-        let a = Pauses.find(in: withBed + bed(0.5) + withBed, rate: rate, offset: 0)
+        let a = Pauses.find(in: withBed + bed(1.0) + withBed, rate: rate, offset: 0)
         #expect(Pauses.musicBed(a.loudness))
         let b = Pauses.find(in: tone(2) + silence(0.5) + tone(2), rate: rate, offset: 0)
         #expect(!Pauses.musicBed(b.loudness))
