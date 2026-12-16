@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     init() {
         guard let model = Model.shared else { return }
         WordsFromAudio.install(into: model.extensions)
+        WordsOnCharger.shared.install(into: model.extensions)
         model.start()
     }
 
@@ -42,10 +43,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                     model.stats.celebrateIfDue(playing: model.player.isPlaying, covered: model.showingCover)
                     await model.takeInDocuments()
                     await model.syncFolders()
+                    WordsOnCharger.shared.runWhileOpen(model)
                 }
                 if phase == .background {
                     model.stats.flush()
                     await model.player.save()
+                    WordsOnCharger.shared.schedule()
                 }
             }
         }

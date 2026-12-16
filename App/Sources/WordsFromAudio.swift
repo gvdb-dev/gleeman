@@ -169,17 +169,29 @@ import SwiftUI
         }
     }
 
-    private func make(_ model: Model, _ id: UUID) async {
+    /// Makes the words of a book that is not open, until they are done or `stop` says so. For the charger: the open book's own making is `run`.
+    /// Returns the seconds made and why it ended.
+    func makeAway(_ model: Model, _ book: Book, stop: @escaping @MainActor () -> Bool) async -> (seconds: Double, why: String) {
+        let before = seconds(model, book)
+        await make(model, book.id, stop: stop)
+        let why = Task.isCancelled || stop() ? "stopped" : (words(model, book.id)?.paused == true ? "paused" : "done or waiting")
+        let after = (await model.library.book(book.id)).map { seconds(model, $0) } ?? before
+        return (max(0, after - before), why)
+    }
+
+    /// With `stop` nil the book must be the open one, as when the listener is in it. With `stop` given the book need not be open, and the making ends when it says so.
+    private func make(_ model: Model, _ id: UUID, stop: (@MainActor () -> Bool)? = nil) async {
         let reading: ReadAlong = model.readAlong
-        while !Task.isCancelled, model.player.book?.id == id, let book = await model.library.book(id), !book.files.isEmpty, let kept = words(model, id) {
+        while !Task.isCancelled, stop.map({ !$0() }) ?? (model.player.book?.id == id), let book = await model.library.book(id), !book.files.isEmpty, let kept = words(model, id) {
             if kept.paused {
                 reading.say(held: nil, resting: "Paused. Carry on from the book\u{2019}s text in the library.", for: id)
                 return
             }
+            let place = stop == nil ? model.player.place : await model.places.place(for: id).seconds
             let marks = ((try? await model.marks.marks(for: id)) ?? []).map { $0.start...max($0.start, $0.end) }
             let listened = Listened.read(model.library.folder(for: id).appending(path: Listened.fileName)) ?? Listened()
             let made = kept.made(chapters: book.chapters, duration: book.duration) + (failed[id] ?? [])
-            guard let next = WordsOrder.next(duration: book.duration, chapters: book.chapters, made: made, marks: marks, listened: listened, place: model.player.place) else { return }
+            guard let next = WordsOrder.next(duration: book.duration, chapters: book.chapters, made: made, marks: marks, listened: listened, place: place) else { return }
             if let why = reading.waiting(for: book) {
                 reading.say(held: why, resting: nil, for: id)
                 try? await Task.sleep(for: .seconds(5))
