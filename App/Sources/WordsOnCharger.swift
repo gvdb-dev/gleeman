@@ -121,6 +121,7 @@ import SwiftUI
 
     private func go(_ model: Model, why: String, stop: @escaping @MainActor () -> Bool, began: Int) async {
         guard model.readAlong.canListen else { return }
+        var pending: Task<Void, Never>?
         for id in ChargerQueue.books(model.books) {
             if stop() || Task.isCancelled { break }
             guard let book = await model.library.book(id), id != model.player.book?.id else { continue }
@@ -128,10 +129,15 @@ import SwiftUI
             if let kept = words.kept(model, book), kept.paused { continue }
             await words.start(model, book, charging: true)
             let (seconds, ended) = await words.makeAway(model, book, stop: stop)
-            // Not waited for, so the next book is not held up: it is made once at most, however often it is asked.
-            Task { await StoryService.shared.rebuild(model, book) }
+            // Not waited for here, so the next book is not held up: it is made once at most, however often it is asked.
+            pending = Task { await StoryService.shared.rebuild(model, book) }
             let reason = stopping(model, began) ?? (Task.isCancelled ? "task ended" : ended)
             await model.log.write("words on charger", ["book": id.uuidString, "seconds": String(Int(seconds)), "started": why, "stopped": reason])
         }
+        // A run that ends of itself is over when the last story asked for is made, so the system does not stop it part way.
+        // One that was stopped (a book opened, the charger out, the time up) gives way at once.
+        guard !stop(), !Task.isCancelled else { return }
+        await pending?.value
+        await StoryService.shared.settled()
     }
 }

@@ -139,6 +139,63 @@ struct StoryTests {
         #expect(away.map(\.name) == ["Gerasimof"])
     }
 
+    /// Only the stretch heard without a hole from the first word counts: ten minutes at the start and ten at two hours decide nothing.
+    @Test func bookRuleSkipsHoles() {
+        func line(_ t: Double) -> StoryNames.Line { ("one two three four five six seven eight nine ten", t, t + 5) }
+        let people = [Person(id: 1, name: "Anna", spellings: ["Anna": 1], mentions: [], narrator: false, narrated: [])]
+        let early = (0..<60).map { line(Double($0) * 10) }, late = (0..<60).map { line(7200 + Double($0) * 10) }
+        let hits = (early + late).map { NameHit(name: "Anna", at: $0.start, kind: .person) }
+        let holed = Story.ruleInputs(lines: early + late, hits: hits, people: people)
+        #expect(holed.namesPerThousand == nil && holed.recurring == nil)
+        // An hour and a bit without a hole, then a hole: the first hour is judged, two hours are not yet.
+        let hour = (0..<370).map { line(Double($0) * 10) }
+        let first = Story.ruleInputs(lines: hour + late, hits: (hour + late).map { NameHit(name: "Anna", at: $0.start, kind: .person) }, people: people)
+        #expect(first.namesPerThousand == 100)
+        #expect(first.recurring == nil)
+        // A silence of a minute (55 s added to the 5 s between lines) is still a pause, not a hole.
+        let paused = (0..<370).map { line(Double($0) * 10 + ($0 >= 100 ? 55 : 0)) }
+        #expect(Story.ruleInputs(lines: paused, hits: [], people: people).namesPerThousand == 0)
+    }
+
+    @Test func musicNeedsFiveStretches() {
+        #expect(MusicMeasure.verdict([true, true, true, true]) == nil)
+        #expect(MusicMeasure.verdict([true, true, true, false, false]) == true)
+        #expect(MusicMeasure.verdict([true, true, false, false, false, false]) == false)
+        #expect(MusicMeasure.verdict([true, true, true, false, false, false]) == false)
+    }
+
+    /// Audio that could not be read leaves music unmeasured, and it is measured on a later build; once measured it is kept.
+    @Test func musicIsMeasuredUntilItIs() {
+        let unread = MusicMeasure.kept(old: nil) { MusicMeasure.verdict([true]) }
+        #expect(unread.music == false && unread.measured == false)
+        let first = Story.build(words: [], hits: [], chapters: [], music: unread.music, musicMeasured: unread.measured)
+        let later = MusicMeasure.kept(old: first) { MusicMeasure.verdict([true, true, true, true, false]) }
+        #expect(later.music == true && later.measured == true)
+        let second = Story.build(words: [], hits: [], chapters: [], music: later.music, musicMeasured: later.measured)
+        var asked = false
+        let kept = MusicMeasure.kept(old: second) { asked = true; return false }
+        #expect(kept.music == true && kept.measured == true && !asked)
+    }
+
+    @Test func storyWithoutMusicMeasuredReads() throws {
+        let story = Story(people: [], scenes: [], links: [], kind: .off, madeFrom: 3, music: true, musicMeasured: true)
+        var json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(story)) as? [String: Any])
+        json["musicMeasured"] = nil
+        let old = try JSONDecoder().decode(Story.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(old.musicMeasured == false && old.music == true)
+    }
+
+    /// The nearest word that sounds the same wins, and only a word written with a capital.
+    @Test func epubSpellingTakesTheNearestName() {
+        let text = BookText(text: "Garasimov came in and Gerasimov sat.")
+        let map = TextMap(anchors: [TextMap.Anchor(time: 10.0, word: 3)], seconds: 1)
+        #expect(Spelling.sameSpelling("Gerasimof", "Garasimov"))
+        #expect(correctSpellings([NameHit(name: "Gerasimof", at: 10.0, kind: .person)], text: text, map: map).map(\.name) == ["Gerasimov"])
+        let lower = BookText(text: "They met the gerasimov and Garasimov.")
+        let at = TextMap(anchors: [TextMap.Anchor(time: 10.0, word: 3)], seconds: 1)
+        #expect(correctSpellings([NameHit(name: "Gerasimof", at: 10.0, kind: .person)], text: lower, map: at).map(\.name) == ["Garasimov"])
+    }
+
     /// A library written before Cast still reads, with the rule left to decide.
     @Test func oldBookDecodesWithoutShowCast() throws {
         var book = sampleBook()

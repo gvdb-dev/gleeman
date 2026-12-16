@@ -61,27 +61,44 @@ public struct Story: Codable, Equatable, Sendable {
     public var kind: CastShown
     /// How many heard words it was made from.
     public var madeFrom: Int
-    /// Music or sound plays under the voice. Measured once for each book.
+    /// Music or sound plays under the voice. False until it has been measured.
     public var music: Bool
+    /// True once `music` has been measured, which is done once for each book. False in a file from before it was kept.
+    public var musicMeasured: Bool
 
-    public init(people: [Person], scenes: [Scene], links: [Link], kind: CastShown, madeFrom: Int, music: Bool) {
+    public init(people: [Person], scenes: [Scene], links: [Link], kind: CastShown, madeFrom: Int, music: Bool, musicMeasured: Bool = false) {
         self.people = people
         self.scenes = scenes
         self.links = links
         self.kind = kind
         self.madeFrom = madeFrom
         self.music = music
+        self.musicMeasured = musicMeasured
+    }
+
+    private enum CodingKeys: String, CodingKey { case people, scenes, links, kind, madeFrom, music, musicMeasured }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        people = try c.decode([Person].self, forKey: .people)
+        scenes = try c.decode([Scene].self, forKey: .scenes)
+        links = try c.decode([Link].self, forKey: .links)
+        kind = try c.decode(CastShown.self, forKey: .kind)
+        madeFrom = try c.decode(Int.self, forKey: .madeFrom)
+        music = try c.decode(Bool.self, forKey: .music)
+        musicMeasured = try c.decodeIfPresent(Bool.self, forKey: .musicMeasured) ?? false
     }
 
     /// The story of these words. `hits` are `StoryNames.hits` for the words' lines. Slow on a whole book: never on the main thread.
-    public static func build(words: [TimedWord], hits: [NameHit], chapters: [Chapter], music: Bool) -> Story {
+    /// `musicMeasured` says whether `music` was measured or is false for want of a measure.
+    public static func build(words: [TimedWord], hits: [NameHit], chapters: [Chapter], music: Bool, musicMeasured: Bool = false) -> Story {
         let words = words.sorted { $0.start < $1.start }
         let lines = StoryNames.lines(words)
         let people = StoryPeople.people(hits: hits, lines: lines, chapters: chapters)
         let scenes = scenes(words: words, chapters: chapters, music: music, people: people)
         let inputs = ruleInputs(lines: lines, hits: hits, people: people)
         return Story(people: people, scenes: scenes, links: links(scenes), kind: bookKind(namesPerThousand: inputs.namesPerThousand, recurringAtTwoHours: inputs.recurring),
-                     madeFrom: words.count, music: music)
+                     madeFrom: words.count, music: music, musicMeasured: musicMeasured)
     }
 
     /// Scenes break at silences of `sceneGap` or more; in a music book, where the music fills the silences, they are the chapters.
@@ -127,12 +144,17 @@ public struct Story: Codable, Equatable, Sendable {
 
     /// The book rule's inputs, as the research's `book_kind.py` counts them. A mention is a person hit whose spelling, lower case with
     /// anything but letters and digits as a space, is a spelling of one of `people` (not the unnamed narrator). Times count from the first line.
-    /// - namesPerThousand: mentions per 1,000 words in the lines that start in the first 3,600 s. Nil until the lines reach 3,600 s.
+    /// Only the stretch heard without a hole from the first line counts: it ends at the first silence longer than `longestHole`
+    /// (the listener skipped ahead, or words were made from the listener's place on), so a few minutes heard here and there decide nothing.
+    /// - namesPerThousand: mentions per 1,000 words in the lines that start in the first 3,600 s. Nil until the stretch reaches 3,600 s.
     /// - recurring: of people with 10 or more mentions in the lines that start in the first 7,200 s, how many are in 3 or more of its
-    ///   half-hour windows. Nil until the lines reach 7,200 s.
+    ///   half-hour windows. Nil until the stretch reaches 7,200 s.
     static func ruleInputs(lines: [StoryNames.Line], hits: [NameHit], people: [Person]) -> (namesPerThousand: Double?, recurring: Int?) {
-        guard let first = lines.first, let last = lines.last else { return (nil, nil) }
-        let t0 = first.start, reach = last.end - t0
+        guard let first = lines.first else { return (nil, nil) }
+        var count = 1
+        while count < lines.count, lines[count].start - lines[count - 1].end <= longestHole { count += 1 }
+        let lines = lines.prefix(count)
+        let t0 = first.start, reach = lines[lines.endIndex - 1].end - t0
         var index: [String: Int] = [:]
         for p in people where !(p.narrator && p.name == "The narrator") {
             for s in p.spellings.sorted(by: { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }) where index[norm(s.key)] == nil {
@@ -167,6 +189,9 @@ public struct Story: Codable, Equatable, Sendable {
         return (perThousand, recurring)
     }
 
+    /// A silence longer than this between two heard words is a hole: words not heard yet, not a pause in the reading.
+    static let longestHole = 60.0
+
     /// book_kind.py's `norm`: lower case, anything but a to z and 0 to 9 as a space, single spaces.
     static func norm(_ s: String) -> String { Spelling.norm(s) }
 
@@ -177,6 +202,45 @@ public struct Story: Codable, Equatable, Sendable {
 
     public func write(to url: URL) throws {
         try JSONEncoder().encode(self).write(to: url, options: .atomic)
+    }
+}
+
+/// Whether music or sound plays under a book's voice, measured on stretches spread evenly through it.
+public enum MusicMeasure {
+    public static let stretches = 10
+    public static let seconds = 60.0
+    /// With fewer stretches read than this, there is no verdict.
+    public static let fewest = 5
+
+    /// A majority of the stretches read, ties false. Nil when fewer than `fewest` could be read.
+    public static func verdict(_ votes: [Bool]) -> Bool? {
+        guard votes.count >= fewest else { return nil }
+        return votes.filter { $0 }.count * 2 > votes.count
+    }
+
+    /// What a new story keeps: the old story's music once it has been measured, without measuring again; else a new measure
+    /// when it gives a verdict; else false, not measured, to be measured again next time.
+    public static func kept(old: Story?, measure: () -> Bool?) -> (music: Bool, measured: Bool) {
+        if let old, old.musicMeasured { return (old.music, true) }
+        if let music = measure() { return (music, true) }
+        return (false, false)
+    }
+
+    /// One vote for each stretch whose audio could be read: each stretch's own quietest moments against its voice, with
+    /// `Pauses.find` given no speech level. A stretch across two files is read from the file holding more of it.
+    public static func votes(_ book: Book, folder: URL) -> [Bool] {
+        let duration = book.duration
+        guard duration > 0 else { return [] }
+        var votes: [Bool] = []
+        for i in 0..<stretches {
+            let middle = duration * (Double(i) + 0.5) / Double(stretches)
+            let range = max(0, middle - seconds / 2)...min(duration, middle + seconds / 2)
+            guard let part = book.stretches(of: range).max(by: { $0.to - $0.from < $1.to - $1.from }) else { continue }
+            let url = folder.appending(path: book.files[part.file].name)
+            guard let read = try? readSamples(url, from: part.from, to: part.to), !read.samples.isEmpty else { continue }
+            votes.append(Pauses.musicBed(Pauses.find(in: read.samples, rate: read.rate, offset: 0).loudness))
+        }
+        return votes
     }
 }
 
@@ -218,9 +282,9 @@ public enum Sentences {
 }
 
 /// For a book whose EPUB is lined up with the audio: each hit takes the EPUB's spelling where the text near the same moment has
-/// a word that differs from it only by spelling (`Spelling.sameSpelling`). A hit carries the start of its line, not of its word,
-/// so the words looked at run from a few before that moment to `ahead` after it. A word of the hit that the text has as it is
-/// stays, and so does every hit where the map knows nothing of the text.
+/// a word written with a capital that differs from it only by spelling (`Spelling.sameSpelling`), the nearest to that moment.
+/// A hit carries the start of its line, not of its word, so the words looked at run from a few before that moment to `ahead`
+/// after it. A word of the hit that the text has as it is stays, and so does every hit where the map knows nothing of the text.
 public func correctSpellings(_ hits: [NameHit], text: BookText, map: TextMap) -> [NameHit] {
     let behind = 3, ahead = 60
     let units = text.text.utf16
@@ -241,7 +305,9 @@ public func correctSpellings(_ hits: [NameHit], text: BookText, map: TextMap) ->
             while to < part.endIndex, part[to].isLetter { to = part.index(after: to) }
             let core = String(part[from..<to])
             if words.contains(core.lowercased()) { return String(part) }
-            guard let i = near.first(where: { Spelling.sameSpelling(core, text.words[$0]) }) else { return String(part) }
+            // The nearest word written with a capital, as a name is.
+            let found = near.filter { i in Spelling.sameSpelling(core, text.words[i]) && written(i).first?.isUppercase == true }
+            guard let i = found.min(by: { abs($0 - at) < abs($1 - at) }) else { return String(part) }
             return String(part[..<from]) + written(i) + String(part[to...])
         }.joined(separator: " ")
         return fixed
