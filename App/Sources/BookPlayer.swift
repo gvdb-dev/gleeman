@@ -32,6 +32,8 @@ enum SleepLength: Equatable {
     private(set) var playLog = PlayLog()
     /// The stretches of the open book that were played, never including what a jump or skip passed over.
     private(set) var listened = Listened()
+    /// The book `playLog`, `listened`, the place and `heard` belong to, set with them.
+    @ObservationIgnored private var recordsFor: UUID?
     /// Where the stretch being played now began, or was last counted to.
     @ObservationIgnored private var stretch = ListeningStretch()
 
@@ -132,26 +134,33 @@ enum SleepLength: Equatable {
         playLog.stopped(at: place, now: .now)
         endStretch()
         await save()
+        // Everything the new book needs is read before any of the player's state changes. A save that runs during these
+        // waits (a pause's, or the periodic one) then finds the old book with its own records and writes them to its own folder.
         let saved = await places.place(for: book.id)
-        self.book = book
-        replayStopped = nil
-        jumps.forget()
-        offerChanged()
-        place = min(saved.seconds, max(0, book.duration - 1))
-        heard = saved.heard
-        pausedAt = saved.saved
         var kept = await playLogs.log(for: book.id)
         // A stretch left open when the app was last stopped ends where it was last seen.
         if let open = kept.open { kept.stopped(at: open.to, now: open.ended) }
         kept.prune(now: .now)
-        playLog = kept
-        let listenedFile = library.folder(for: book.id).appending(path: Listened.fileName)
-        if let record = Listened.read(listenedFile) {
-            listened = record
+        let start = min(saved.seconds, max(0, book.duration - 1))
+        let record: Listened
+        if let read = Listened.read(library.folder(for: book.id).appending(path: Listened.fileName)) {
+            record = read
         } else {
-            listened = Listened()
-            listened.firstOpen(at: place)
+            var first = Listened()
+            first.firstOpen(at: start)
+            record = first
         }
+        // From here nothing waits until the book, its place and its records are all the new book's.
+        self.book = book
+        place = start
+        heard = saved.heard
+        pausedAt = saved.saved
+        playLog = kept
+        listened = record
+        recordsFor = book.id
+        replayStopped = nil
+        jumps.forget()
+        offerChanged()
         stretch = ListeningStretch()
         speed = book.speed ?? Settings.defaultSpeed
         sleep(nil)
@@ -412,7 +421,8 @@ enum SleepLength: Equatable {
     }
 
     func save() async {
-        guard let book else { return }
+        // Only the records that are this book's: never another book's, should a save come between a book and its records.
+        guard let book, recordsFor == book.id else { return }
         // Taken before the first wait, so a book opened meanwhile never gets this one's log.
         playLog.prune(now: .now)
         let kept = playLog
