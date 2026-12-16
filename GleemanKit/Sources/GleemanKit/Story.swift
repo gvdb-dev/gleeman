@@ -125,9 +125,13 @@ public struct Story: Codable, Equatable, Sendable {
         return groups.map { group in
             let end = group.words.last?.end ?? group.start
             let last = Sentences.split(Array(group.words)).last
-            let named = people.filter { p in p.mentions.contains { $0 >= group.start - 0.001 && $0 <= end + 0.001 } }.map(\.id).sorted()
-            return Scene(start: group.start, end: end, people: named, lastLine: last?.text ?? "", lastLineStart: last?.start ?? group.start)
+            return Scene(start: group.start, end: end, people: named(people, from: group.start, to: end), lastLine: last?.text ?? "", lastLineStart: last?.start ?? group.start)
         }
+    }
+
+    /// The ids of the people named from `start` to `end`, in order.
+    static func named(_ people: [Person], from start: Double, to end: Double) -> [Int] {
+        people.filter { p in p.mentions.contains { $0 >= start - 0.001 && $0 <= end + 0.001 } }.map(\.id).sorted()
     }
 
     /// Each pair of people named together in two or more scenes.

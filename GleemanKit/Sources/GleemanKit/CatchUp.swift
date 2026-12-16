@@ -128,8 +128,8 @@ public func catchUp(story: Story?, words: [TimedWord], listened: Listened, place
                    hereLines: here.map(\.text), sceneReplay: sceneReplay)
 }
 
-/// The stretches listened to before the place.
-private struct Heard {
+/// The stretches listened to before the place: what every story screen counts.
+struct Heard {
     let stretches: [ClosedRange<Double>]
     let place: Double
 
@@ -145,6 +145,17 @@ private struct Heard {
             group.append(word)
         }
         return out + Sentences.split(group)
+    }
+
+    /// The heard words as lines (`StoryNames.lines`), made in each stretch on its own so no line joins words across a gap.
+    func lines(_ words: [TimedWord]) -> [StoryNames.Line] {
+        var out: [StoryNames.Line] = [], group: [TimedWord] = [], stretch: Int?
+        for word in words.filter({ has($0.start) }).sorted(by: { $0.start < $1.start }) {
+            let i = stretches.firstIndex { $0.contains(word.start) }
+            if i != stretch { out += StoryNames.lines(group); group = []; stretch = i }
+            group.append(word)
+        }
+        return out + StoryNames.lines(group)
     }
 
     /// Where the last `seconds` listened before the place begin.

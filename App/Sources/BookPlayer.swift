@@ -209,6 +209,13 @@ enum SleepLength: Equatable {
     /// The size of the Mark button while the open book plays.
     var markButton: MarkButton { book?.markButton(app: Settings.markButton) ?? Settings.markButton }
 
+    /// The listener's Show Cast switch for the open book, kept on the copy the player holds. The library is changed by the caller.
+    func setShowCast(_ on: Bool?) {
+        guard var book else { return }
+        book.showCast = on
+        self.book = book
+    }
+
     /// The listener's choice of Mark button for the open book.
     func setMarkButton(_ size: MarkButton) {
         guard var book else { return }

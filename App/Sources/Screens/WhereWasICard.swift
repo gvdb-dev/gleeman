@@ -35,12 +35,13 @@ import UIKit
     }
 
     /// Makes the catch-up for the open book, unless the one held is for it and still right. The files are read off the main actor.
-    func prepare(_ model: Model, _ book: Book) async {
+    /// `again` makes it even when the card on show would keep it: after the cast was edited or Show Cast was changed.
+    func prepare(_ model: Model, _ book: Book, again: Bool = false) async {
         let player = model.player
         guard player.book?.id == book.id else { return }
         // A card on show keeps what it was made with, unless the place has moved: then it is made again at the new place,
         // still for the same break. Pressing play is what ends the break, not a move.
-        if cardDue(book.id), place == player.place { return }
+        if cardDue(book.id), place == player.place, !again { return }
         let paused = player.pausedAt, place = player.place
         asked += 1
         let ask = asked
@@ -95,9 +96,10 @@ import UIKit
     @concurrent private nonisolated static func make(folder: URL, listened: Listened, place: Double, log: PlayLog, chapters: [Chapter],
                                                      away: Double, showCast: Bool?) async -> (catchUp: CatchUp, hasWords: Bool, castOn: Bool, due: Bool) {
         let words = HeardWords.read(folder.appending(path: HeardWords.fileName))?.words ?? []
-        // Missing before the story is first made: the catch-up then has no names.
-        let story = Story.read(folder.appending(path: Story.fileName))
-        let castOn = showCast ?? (story?.kind == .on)
+        // Missing before the story is first made: the catch-up then has no names. The listener's cast edits are made first,
+        // so the names are the ones they gave.
+        let story = Story.read(folder.appending(path: Story.fileName))?.applying(CastEdits.read(folder.appending(path: CastEdits.fileName)))
+        let castOn = GleemanKit.castOn(showCast: showCast, kind: story?.kind)
         let catchUp = GleemanKit.catchUp(story: story, words: words, listened: listened, place: place, log: log, chapters: chapters, away: away, castOn: castOn)
         let due = GleemanKit.showsCard(away: away, words: words, place: place, listened: listened)
         return (catchUp, !words.isEmpty, castOn, due)

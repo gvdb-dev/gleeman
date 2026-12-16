@@ -109,6 +109,7 @@ import GleemanKit
         switch made {
         case .success(let (story, spellings)):
             doneSeen[book.id] = heard.done
+            model.storyMade(book.id, kind: story.kind)
             if epub != nil, !spellings { await model.log.write("spellings skipped", ["why": "the EPUB could not be read"]) }
             await model.log.write("story made", ["words": String(story.madeFrom), "people": String(story.people.count), "scenes": String(story.scenes.count),
                                                  "links": String(story.links.count), "kind": story.kind.rawValue, "music": String(story.music),

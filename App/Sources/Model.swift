@@ -107,6 +107,8 @@ import UIKit
     var textSheet: UUID?
     /// Whether the cover screen is up.
     var showingCover = false
+    /// Each book's book rule for Cast, from its story; a book with no story yet has nil. Read once, and again when a story is made.
+    private(set) var castKinds: [UUID: CastShown?] = [:]
     /// Seconds into each book, for the library's rings and shelf.
     private(set) var progress: [UUID: Double] = [:]
     /// The folders the listener linked.
@@ -207,6 +209,11 @@ import UIKit
         for book in all { seconds[book.id] = await places.place(for: book.id).seconds }
         books = all
         progress = seconds
+        let unread = all.filter { castKinds[$0.id] == nil }.map { ($0.id, library.folder(for: $0.id).appending(path: Story.fileName)) }
+        if !unread.isEmpty {
+            let read = await Task.detached { unread.map { ($0.0, Story.kind(at: $0.1)) } }.value
+            for (id, kind) in read { castKinds[id] = .some(kind) }
+        }
         folders = await library.folders()
         away = Set(all.filter { $0.link != nil && !library.hasAudio($0) }.map(\.id))
         loaded = true
@@ -284,6 +291,20 @@ import UIKit
         await log.write("book removed")
         await refresh()
         await refreshMarks()
+    }
+
+    /// A book's story was made: its book rule may have changed.
+    func storyMade(_ id: UUID, kind: CastShown) {
+        castKinds[id] = .some(kind)
+    }
+
+    /// The listener's Show Cast switch for a book: on or off, whatever its book rule says.
+    func setShowCast(_ book: Book, _ on: Bool) async {
+        try? await library.update(book.id) { $0.showCast = on }
+        if player.book?.id == book.id { player.setShowCast(on) }
+        await log.write("show cast", ["on": String(on)])
+        await refresh()
+        if let open = player.book, open.id == book.id { await comeback.prepare(self, open, again: true) }
     }
 
     func setFinished(_ book: Book, _ finished: Bool) async {

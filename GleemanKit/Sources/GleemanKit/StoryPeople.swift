@@ -12,14 +12,30 @@ public struct Person: Codable, Equatable, Sendable, Identifiable {
     public var narrator: Bool
     /// The start times of the lines this narrator says "I", "me" or "my" in.
     public var narrated: [Double]
+    /// The spelling said at each mention, beside `mentions`. Empty in a story file from before it was kept.
+    public var mentionSpellings: [String]
 
-    public init(id: Int, name: String, spellings: [String: Int], mentions: [Double], narrator: Bool, narrated: [Double]) {
+    public init(id: Int, name: String, spellings: [String: Int], mentions: [Double], narrator: Bool, narrated: [Double], mentionSpellings: [String] = []) {
         self.id = id
         self.name = name
         self.spellings = spellings
         self.mentions = mentions
         self.narrator = narrator
         self.narrated = narrated
+        self.mentionSpellings = mentionSpellings
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, spellings, mentions, narrator, narrated, mentionSpellings }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        spellings = try c.decode([String: Int].self, forKey: .spellings)
+        mentions = try c.decode([Double].self, forKey: .mentions)
+        narrator = try c.decode(Bool.self, forKey: .narrator)
+        narrated = try c.decode([Double].self, forKey: .narrated)
+        mentionSpellings = try c.decodeIfPresent([String].self, forKey: .mentionSpellings) ?? []
     }
 }
 
@@ -38,8 +54,10 @@ public enum StoryPeople {
         book.narrators(&clusters)
         clusters.sort { $0.rank > $1.rank }
         return clusters.enumerated().map { i, c in
-            Person(id: i + 1, name: display(c.sp, narrator: c.narrator), spellings: c.sp.counts, mentions: c.times.sorted(),
-                   narrator: c.narrator, narrated: c.narrated.sorted())
+            // Sorted by time, then spelling, so each mention keeps its spelling beside it.
+            let said = zip(c.times, c.said).sorted { ($0.0, $0.1) < ($1.0, $1.1) }
+            return Person(id: i + 1, name: display(c.sp, narrator: c.narrator), spellings: c.sp.counts, mentions: said.map(\.0),
+                          narrator: c.narrator, narrated: c.narrated.sorted(), mentionSpellings: said.map(\.1))
         }
     }
 
@@ -48,13 +66,16 @@ public enum StoryPeople {
         var sp: Tally
         var chapters: Set<Int>
         var times: [Double]
+        /// The spelling said at each of `times`.
+        var said: [String]
         var narrator = false
         var narrated: [Double] = []
 
-        init(sp: Tally, chapters: Set<Int>, times: [Double]) {
+        init(sp: Tally, chapters: Set<Int>, times: [Double], said: [String]) {
             self.sp = sp
             self.chapters = chapters
             self.times = times
+            self.said = said
         }
 
         var mentions: Int { sp.total }
@@ -65,6 +86,7 @@ public enum StoryPeople {
             b.sp.update(sp)
             b.chapters.formUnion(chapters)
             b.times += times
+            b.said += said
         }
     }
 
@@ -171,15 +193,16 @@ public enum StoryPeople {
                     let sound = clusters.filter { Spelling.sameSpelling(Spelling.core(lead).token, Spelling.core($0.sp.lead).token) }
                     let cands = (shared.isEmpty ? sound : shared).filter { !Spelling.familyClash(lead, $0.sp.mostCommon().map(\.0)) }
                     let gtimes = g.flatMap { times[$0] ?? [] }
+                    let gsaid = g.flatMap { n in (times[n] ?? []).map { _ in n } }
                     if let first = cands.first {
                         var best = first, bestScore = -1.0
                         for c in cands {
                             let score = Double(g.reduce(0) { $0 + c.sp[$1] }) + Double(c.sp.total) * 1e-6
                             if score > bestScore { best = c; bestScore = score }
                         }
-                        best.sp.update(gsp); best.chapters.insert(p); best.times += gtimes
+                        best.sp.update(gsp); best.chapters.insert(p); best.times += gtimes; best.said += gsaid
                     } else {
-                        clusters.append(Cluster(sp: gsp, chapters: [p], times: gtimes))
+                        clusters.append(Cluster(sp: gsp, chapters: [p], times: gtimes, said: gsaid))
                     }
                 }
                 history.read(part.lines)
@@ -224,7 +247,7 @@ public enum StoryPeople {
                 } else {
                     guard mostlyFirst else { continue }
                     if unnamed == nil {
-                        let u = Cluster(sp: Tally(), chapters: [], times: [])
+                        let u = Cluster(sp: Tally(), chapters: [], times: [], said: [])
                         unnamed = u
                         clusters.append(u)
                     }
@@ -237,6 +260,7 @@ public enum StoryPeople {
                     // so it has a name to be found by
                     c.sp.add("Narrator")
                     c.times.append(lines[0].start)
+                    c.said.append("Narrator")
                 }
             }
         }

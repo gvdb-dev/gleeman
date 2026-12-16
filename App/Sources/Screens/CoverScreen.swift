@@ -153,7 +153,7 @@ struct CoverScreen: View {
                     if which == .chapters {
                         ChapterList(model: model)
                     } else if which == .whereWasI {
-                        WhereWasIScreen(model: model, book: book, back: { sheet = nil }, done: { sheet = nil }).presentationDragIndicator(.visible)
+                        WhereWasIWithCast(model: model, book: book, back: { sheet = nil }, done: { sheet = nil }).presentationDragIndicator(.visible)
                     } else {
                         MarksScreen(model: model)
                     }
@@ -450,11 +450,18 @@ struct ChapterList: View {
     @State private var all = false
     /// Where Was I?, in place of the chapters.
     @State private var whereWasI = false
+    /// Cast, in place of the chapters.
+    @State private var cast = false
+    /// Whether the open book shows Cast, and how many people so far, for the Cast row.
+    @State private var castLoad: CastLoad?
 
     var body: some View {
         let player = model.player
         if let book = player.book, whereWasI {
-            WhereWasIScreen(model: model, book: book, back: { whereWasI = false }, done: { dismiss() })
+            WhereWasIWithCast(model: model, book: book, back: { whereWasI = false }, done: { dismiss() })
+                .presentationDragIndicator(.visible)
+        } else if let book = player.book, cast {
+            CastScreen(model: model, book: book, back: { cast = false }, done: { dismiss() })
                 .presentationDragIndicator(.visible)
         } else if let book = player.book, all {
             AllPlaces(model: model, book: book, back: { all = false }, done: { dismiss() })
@@ -475,6 +482,23 @@ struct ChapterList: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text("Where was I?").font(.system(size: 15.5, weight: .semibold))
                                 Text("Previously, what changed, the last lines").font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer(minLength: 6)
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 9).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).padding(.horizontal, 24).padding(.bottom, 10)
+                }
+                if let castLoad, castLoad.state != .hidden {
+                    Button { cast = true } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "person.2.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
+                                .frame(width: 30, height: 30).background(Theme.field, in: .rect(cornerRadius: 9))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Cast").font(.system(size: 15.5, weight: .semibold))
+                                Text(castLoad.state == .shown ? peopleSoFar(castLoad.members.count) : "Still reading this book")
+                                    .font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer(minLength: 6)
                             Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
@@ -522,6 +546,10 @@ struct ChapterList: View {
             }
             .background(Theme.ground)
             .presentationDragIndicator(.visible)
+            .task(id: "\(book.id) \(book.showCast.map(String.init) ?? "rule")") {
+                castLoad = await CastLoad.load(folder: model.library.folder(for: book.id), listened: player.listened, place: player.place,
+                                               showCast: book.showCast, lines: false)
+            }
         }
     }
 }

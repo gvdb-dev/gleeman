@@ -11,7 +11,7 @@ struct WhereWasIScreen: View {
     let back: () -> Void
     /// Closes the sheet, after a jump, so the way back shows on the cover.
     let done: () -> Void
-    /// Opens a person in Cast. Cast fills this in; until then a name opens nothing.
+    /// Opens a person in Cast, by name. `WhereWasIWithCast` fills it in.
     var openPerson: (String) -> Void = { _ in }
 
     private static let soft = Color.secondary
