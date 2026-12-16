@@ -119,8 +119,11 @@ public struct PlayLog: Codable, Equatable, Sendable {
         return whole
     }
 
+    /// Lets go of entries older than 30 days, all but the newest played stretch: that is the last session, which someone
+    /// coming back after a month or more is reminded of.
     public mutating func prune(now: Date) {
-        visits.removeAll { now.timeIntervalSince($0.ended) > Self.keepFor }
+        let newest = visits.lastIndex { $0.kind == .played }
+        visits = visits.indices.filter { $0 == newest || now.timeIntervalSince(visits[$0].ended) <= Self.keepFor }.map { visits[$0] }
     }
 }
 
