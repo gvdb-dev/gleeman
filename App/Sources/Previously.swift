@@ -19,6 +19,10 @@ import Observation
     private(set) var cut: ReplayCut?
     /// The book the replay is of.
     private(set) var book: UUID?
+    /// The stretch asked for, in book seconds, so whoever asked can tell their replay is the one playing.
+    private(set) var range: ClosedRange<Double>?
+    /// A replay was heard to its end: the book, and the stretch that was asked for.
+    @ObservationIgnored var onFinish: (UUID, ClosedRange<Double>) -> Void = { _, _ in }
 
     /// How long the replay is, in book seconds.
     var length: Double { cut?.length ?? 0 }
@@ -84,6 +88,7 @@ import Observation
         // A range that begins where listening began must not start before it: what came before was not heard.
         let startsAStretch = range.lowerBound <= 0 || model.player.listened.upTo(range.upperBound).contains { abs($0.lowerBound - range.lowerBound) < 0.01 }
         self.book = book.id
+        self.range = range
         preparing = true
         state = ReplayState(place: range.upperBound)
         Task {
@@ -92,6 +97,7 @@ import Observation
             guard let item = await Self.item(made.cut, book: book, folder: folder, log: log) else {
                 preparing = false
                 self.book = nil
+                self.range = nil
                 state = nil
                 await log.write("previously failed", ["why": "the audio could not be put together"])
                 return
@@ -143,7 +149,9 @@ import Observation
     private func finish() {
         guard playing else { return }
         _ = state?.finish()
+        let done = (book, range)
         clear()
+        if let id = done.0, let range = done.1 { onFinish(id, range) }
     }
 
     /// Lets the replay go. The place to go on from is the book's own, which was never moved.
@@ -161,6 +169,7 @@ import Observation
         preparing = false
         cut = nil
         book = nil
+        range = nil
         words = ""
         heard = []
         sentences = []

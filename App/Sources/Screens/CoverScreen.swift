@@ -21,7 +21,7 @@ struct CoverScreen: View {
 
     enum Popup { case speed, sleep, sound }
     enum Sheet: String, Identifiable {
-        case chapters, marks
+        case chapters, marks, whereWasI
         var id: String { rawValue }
     }
 
@@ -31,6 +31,8 @@ struct CoverScreen: View {
             let look = model.look(for: book)
             // The words take the cover's place when the listener has them open.
             let reading = book.readsAlong == true && book.text != nil && model.readAlong.text != nil && model.justFinished != book.id
+            // After a break, the card on the cover takes Read along's place until it goes.
+            let comeback = !reading && model.comeback.showsCard(model, book)
             GeometryReader { geo in
                 ZStack(alignment: .top) {
                     Color.clear.onAppear { fit = min(1, (geo.size.width - 56) / 384) }.onChange(of: geo.size.width) { fit = min(1, (geo.size.width - 56) / 384) }
@@ -70,7 +72,7 @@ struct CoverScreen: View {
                             // A tap on the cover opens the words, for a book that has them.
                             Color.clear.contentShape(.rect).onTapGesture { if book.text != nil, model.readAlong.text != nil { player.setText(book.text, readsAlong: true) } }
                                 .overlay(alignment: .bottomTrailing) {
-                                    if book.text != nil, model.readAlong.text != nil, model.justFinished != book.id {
+                                    if book.text != nil, model.readAlong.text != nil, model.justFinished != book.id, !comeback {
                                         Button { player.setText(book.text, readsAlong: true) } label: {
                                             Label("Read along", systemImage: "text.alignleft").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).frame(height: 40)
                                         }
@@ -80,7 +82,7 @@ struct CoverScreen: View {
                                 }
                         }
                         Group {
-                            if model.justFinished == book.id, let next = GleemanKit.next(after: book, in: model.books) { finished(book, next: next) } else { low(book) }
+                            if model.justFinished == book.id, let next = GleemanKit.next(after: book, in: model.books) { finished(book, next: next) } else { low(book, card: comeback, tone: look.tone) }
                         }
                             .padding(.horizontal, 28).padding(.bottom, 10)
                             .background(alignment: .top) {
@@ -122,6 +124,9 @@ struct CoverScreen: View {
             .foregroundStyle(.white)
             .animation(.snappy(duration: 0.22), value: menu)
             .animation(.snappy(duration: 0.25), value: reading)
+            .animation(.snappy(duration: 0.25), value: comeback)
+            // Made before anything new is played, so the last session is the one before this break.
+            .task(id: book.id) { await model.comeback.prepare(model, book) }
             .onDisappear { pull = 0 }
             .offset(y: pull)
             .gesture(DragGesture(minimumDistance: 20).onChanged { drag in
@@ -144,7 +149,13 @@ struct CoverScreen: View {
             .preferredColorScheme(look.pale && !reading ? .light : .dark)
             .sheet(item: $sheet) { which in
                 Group {
-                    if which == .chapters { ChapterList(model: model) } else { MarksScreen(model: model) }
+                    if which == .chapters {
+                        ChapterList(model: model)
+                    } else if which == .whereWasI {
+                        WhereWasIScreen(model: model, book: book, back: { sheet = nil }, done: { sheet = nil }).presentationDragIndicator(.visible)
+                    } else {
+                        MarksScreen(model: model)
+                    }
                 }
                 .preferredColorScheme(outer)
             }
@@ -185,7 +196,7 @@ struct CoverScreen: View {
         }
     }
 
-    private func low(_ book: Book) -> some View {
+    private func low(_ book: Book, card: Bool, tone: Color) -> some View {
         let player = model.player
         let length = max(1, player.chapterEnd - player.chapterStart)
         let fraction = scrub ?? min(1, max(0, (player.place - player.chapterStart) / length))
@@ -193,6 +204,12 @@ struct CoverScreen: View {
         let shown = player.chapterStart + fraction * length
         return VStack(alignment: .leading, spacing: 0) {
             if let card = model.extensions.playerCard?(model, book) { card.padding(.bottom, 16) }
+            VStack(alignment: .leading, spacing: 0) {
+            if card {
+                WhereWasICard(model: model, book: book, tone: tone, more: { sheet = .whereWasI })
+                    .padding(.horizontal, -14).padding(.bottom, 18)
+                    .transition(.opacity.combined(with: .offset(y: 8)))
+            }
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(book.title).font(.system(size: 26, weight: .bold)).tracking(-0.4).lineLimit(2)
@@ -224,6 +241,8 @@ struct CoverScreen: View {
                 .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .capsule).accessibilityLabel("Marks, \(model.openMarks.count)")
             }
             .padding(.bottom, 14)
+            }
+            // Above the card when it shows, so the way back never covers it.
             .overlay(alignment: .topLeading) { wayBack(book).offset(y: -58) }
             .sensoryFeedback(.impact(weight: .medium), trigger: chapterJumps)
             GeometryReader { geo in
@@ -428,10 +447,15 @@ struct ChapterList: View {
     @Environment(\.dismiss) private var dismiss
     /// Where you've been, in full, in place of the chapters.
     @State private var all = false
+    /// Where Was I?, in place of the chapters.
+    @State private var whereWasI = false
 
     var body: some View {
         let player = model.player
-        if let book = player.book, all {
+        if let book = player.book, whereWasI {
+            WhereWasIScreen(model: model, book: book, back: { whereWasI = false }, done: { dismiss() })
+                .presentationDragIndicator(.visible)
+        } else if let book = player.book, all {
             AllPlaces(model: model, book: book, back: { all = false }, done: { dismiss() })
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Theme.ground)
@@ -442,6 +466,22 @@ struct ChapterList: View {
                 Text("Chapters").font(.system(size: 22, weight: .bold)).padding(.horizontal, 24).padding(.top, 26)
                 Text("\(book.chapters.count) \(book.chapters.count == 1 ? "chapter" : "chapters"), \(Words.length((book.duration - player.place) / player.speed)) left")
                     .font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 12)
+                if model.comeback.book == book.id, model.comeback.hasWords {
+                    Button { whereWasI = true } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "arrow.counterclockwise").font(.system(size: 13, weight: .bold)).foregroundStyle(.secondary)
+                                .frame(width: 30, height: 30).background(Theme.field, in: .rect(cornerRadius: 9))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Where was I?").font(.system(size: 15.5, weight: .semibold))
+                                Text("Previously, what changed, the last lines").font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer(minLength: 6)
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 9).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).padding(.horizontal, 24).padding(.bottom, 10)
+                }
                 // Above the chapters, so scrolling to the one playing never hides it.
                 RecentPlaces(model: model, book: book, all: { all = true }, done: { dismiss() })
                 ScrollViewReader { proxy in

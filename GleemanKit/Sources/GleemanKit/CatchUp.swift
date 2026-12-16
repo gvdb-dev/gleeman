@@ -12,13 +12,21 @@ public struct CatchUp: Equatable, Sendable {
     public var changed: [Change]
     /// The stretch to play again before going on, nil when there is none.
     public var replay: ClosedRange<Double>?
+    /// The last two whole sentences heard before the place, word for word, for "You are here".
+    public var hereLines: [String]
+    /// From the start of the scene the place is in to the place, within the stretch the place was heard in: "Replay from the
+    /// start of this scene". Without a story, from the start of `hereLines`. Nil when there is nothing heard to play.
+    public var sceneReplay: ClosedRange<Double>?
 
-    public init(lastLines: [String], lastPeople: [String], cues: [Cue], changed: [Change], replay: ClosedRange<Double>?) {
+    public init(lastLines: [String], lastPeople: [String], cues: [Cue], changed: [Change], replay: ClosedRange<Double>?,
+                hereLines: [String] = [], sceneReplay: ClosedRange<Double>? = nil) {
         self.lastLines = lastLines
         self.lastPeople = lastPeople
         self.cues = cues
         self.changed = changed
         self.replay = replay
+        self.hereLines = hereLines
+        self.sceneReplay = sceneReplay
     }
 }
 
@@ -88,7 +96,13 @@ public func catchUp(story: Story?, words: [TimedWord], listened: Listened, place
     let heard = Heard(stretches: listened.upTo(place), place: place)
     let sentences = heard.sentences(words)
     let replay = heard.replay(length: replayLength(away: away))
-    guard let story else { return CatchUp(lastLines: lastLines(sentences), lastPeople: [], cues: [], changed: [], replay: replay) }
+    let here = hereLines(sentences)
+    let sceneStart = story?.scenes.last { $0.start < place }?.start ?? here.first?.start
+    let sceneReplay = sceneStart.flatMap { heard.from($0) }
+    guard let story else {
+        return CatchUp(lastLines: lastLines(sentences), lastPeople: [], cues: [], changed: [], replay: replay,
+                       hereLines: here.map(\.text), sceneReplay: sceneReplay)
+    }
 
     let mentions = Dictionary(story.people.map { ($0.id, $0.mentions.filter(heard.has).sorted()) }, uniquingKeysWith: { a, _ in a })
     let names = Dictionary(story.people.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
@@ -105,7 +119,8 @@ public func catchUp(story: Story?, words: [TimedWord], listened: Listened, place
         changed = changes(story: story, mentions: mentions, names: names, session: session, chapters: chapters, heard: heard)
     }
     let cues = cues(story: story, mentions: mentions, names: names, castOn: castOn, sentences: sentences, heard: heard)
-    return CatchUp(lastLines: lastLines(sentences), lastPeople: lastPeople, cues: cues, changed: changed, replay: replay)
+    return CatchUp(lastLines: lastLines(sentences), lastPeople: lastPeople, cues: cues, changed: changed, replay: replay,
+                   hereLines: here.map(\.text), sceneReplay: sceneReplay)
 }
 
 /// The stretches listened to before the place.
@@ -138,6 +153,13 @@ private struct Heard {
         return -.infinity
     }
 
+    /// From `start` to the place, within the one stretch the place sits in.
+    func from(_ start: Double) -> ClosedRange<Double>? {
+        guard let stretch = stretches.last(where: { $0.contains(place) }) else { return nil }
+        let from = max(stretch.lowerBound, start)
+        return from < place ? from...place : nil
+    }
+
     /// Up to `length` seconds before the place, within the one stretch the place sits in.
     func replay(length: Double) -> ClosedRange<Double>? {
         guard let stretch = stretches.last(where: { $0.contains(place) }) else { return nil }
@@ -157,6 +179,12 @@ private func lastLines(_ sentences: [(text: String, start: Double, end: Double)]
     guard let last = pool.last else { return [] }
     if wordCount(last.text) < CatchUpRule.shortLine, pool.count >= 2 { return [pool[pool.count - 2].text, last.text] }
     return [last.text]
+}
+
+/// The last two sentences heard, whole ones where there are any.
+private func hereLines(_ sentences: [(text: String, start: Double, end: Double)]) -> [(text: String, start: Double, end: Double)] {
+    let whole = sentences.filter { complete($0.text) }
+    return Array((whole.isEmpty ? sentences : whole).suffix(2))
 }
 
 private func changes(story: Story, mentions: [Int: [Double]], names: [Int: String], session: ClosedRange<Double>,

@@ -47,6 +47,11 @@ import UIKit
         get { saved.data(forKey: "sounds").flatMap { try? JSONDecoder().decode(SoundChoices.self, from: $0) } ?? SoundChoices() }
         set { saved.set(try? JSONEncoder().encode(newValue), forKey: "sounds") }
     }
+    /// When each book's comeback card was put away, so it stays away for the rest of that break.
+    static var cardDismissals: CardDismissals {
+        get { saved.data(forKey: "cardDismissedAt").flatMap { try? JSONDecoder().decode(CardDismissals.self, from: $0) } ?? CardDismissals() }
+        set { saved.set(try? JSONEncoder().encode(newValue), forKey: "cardDismissedAt") }
+    }
 }
 
 /// Everything the screens share: the library, the player and the marks.
@@ -64,6 +69,8 @@ import UIKit
     let activity = LiveActivity()
     /// The free replay of the end of the last session, on a playhead of its own.
     let previously = Previously()
+    /// What the open book's comeback card and Where Was I? show, made when its cover appears.
+    let comeback = Comeback()
     /// The time listened, goals and badges.
     let stats: Stats
     /// What has been added to the app; nothing, in the open app.
@@ -162,9 +169,10 @@ import UIKit
             previously.stop()
             return true
         }
+        previously.onFinish = { [weak self] book, range in self?.comeback.replayed(book, range) }
         player.onPlay = { [weak self] in
             self?.justFinished = nil
-            if let book = self?.player.book { self?.stats.started(book.id) }
+            if let book = self?.player.book { self?.stats.started(book.id); self?.comeback.played(book.id) }
             Task { await self?.activity.show(why: "play") }
         }
         player.onPause = { [weak self] in self?.stats.stopped(); Task { await self?.activity.paused() } }

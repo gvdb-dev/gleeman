@@ -66,7 +66,8 @@ enum SleepLength: Equatable {
     @ObservationIgnored private var heard: [ClosedRange<Double>] = []
     @ObservationIgnored private var jumps = Jumps()
     @ObservationIgnored private var fading: Task<Void, Never>?
-    @ObservationIgnored private var pausedAt = Date.distantPast
+    /// When the open book was last paused: the start of the break the comeback card measures.
+    @ObservationIgnored private(set) var pausedAt = Date.distantPast
     @ObservationIgnored private var wantsToPlay = false
     @ObservationIgnored private var cutOff = false
     @ObservationIgnored private var stopped = Date.distantPast
