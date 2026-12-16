@@ -8,6 +8,8 @@ public enum WordsOrder {
     public static let longest = 300.0
     /// Gaps shorter than this between made stretches are rounding, and are not made again.
     static let slack = 0.5
+    /// Off the charger, the least of a stretch still being listened to that is made in one go, unless it reaches its piece's end.
+    public static let followShortest = 60.0
 
     /// The next stretch to make words for: at most 300 s, inside one chapter, on the same grid of pieces a chapter is cut into,
     /// and overlapping nothing in `made`. Nil when every second of the book is made.
@@ -23,10 +25,19 @@ public enum WordsOrder {
         for mark in marks.sorted(by: { $0.lowerBound < $1.lowerBound }) {
             if let found = stretch(from: mark) { return found }
         }
+        let rest = charging || asked
         for heard in listened.stretches {
-            if let found = stretch(from: heard) { return found }
+            guard let found = stretch(from: heard) else { continue }
+            if rest { return found }
+            // Off the charger nothing outside what was heard is made: the piece is cut back to the stretch. The stretch still
+            // growing at the place waits until a minute of it is open, or it reaches the piece's end, so the pieces are not slivers.
+            let cut = max(found.lowerBound, heard.lowerBound)...max(max(found.lowerBound, heard.lowerBound), min(found.upperBound, heard.upperBound))
+            guard cut.upperBound - cut.lowerBound > slack else { continue }
+            let live = heard.upperBound >= place - slack, short = cut.upperBound < found.upperBound - slack
+            if live, short, cut.upperBound - cut.lowerBound < followShortest { continue }
+            return cut
         }
-        guard charging || asked else { return nil }
+        guard rest else { return nil }
         let at = min(max(0, place.isFinite ? place : 0), duration)
         return stretch(from: at...duration) ?? stretch(from: 0...at)
     }
