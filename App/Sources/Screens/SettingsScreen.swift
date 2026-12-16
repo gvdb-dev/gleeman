@@ -28,6 +28,7 @@ struct SettingsScreen: View {
     @State private var allSound = Settings.sounds.all.preset
     @State private var query = ""
     @State private var advanced = false
+    @State private var detailedLog = Settings.detailedLog
     @State private var bytes: Int64?
     @State private var all: (file: URL?, marks: Int, books: Int) = (nil, 0, 0)
 
@@ -96,7 +97,7 @@ struct SettingsScreen: View {
                     ("Keep the books I am listening to", AnyView(toggle($keepStarted).onChange(of: keepStarted) { tidy() }), "A linked book is copied to this iPhone when you start it."),
                     ("Free the space when I finish a book", AnyView(toggle($freeFinished).onChange(of: freeFinished) { tidy() }), "The book stays in your library and in its folder."),
                 ])
-                if shows("Advanced") || shows("Share the log") {
+                if shows("Advanced") || shows("Share the log") || (Self.developing && shows("Detailed log")) {
                     VStack(spacing: 0) {
                         Button { withAnimation(.snappy) { advanced.toggle() } } label: {
                             HStack {
@@ -108,6 +109,18 @@ struct SettingsScreen: View {
                         }
                         .buttonStyle(.plain)
                         if advanced || !query.isEmpty {
+                            if Self.developing {
+                                Divider().padding(.leading, 16)
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Detailed log").font(.system(size: 17))
+                                        Text(detailedLogNote).font(.system(size: 13)).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    toggle($detailedLog).onChange(of: detailedLog) { DetailedLog.shared.turn(detailedLog) }
+                                }
+                                .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 52)
+                            }
                             Divider().padding(.leading, 16)
                             ShareLink(item: Model.root.appending(path: "events.jsonl")) {
                                 HStack {
@@ -221,6 +234,18 @@ struct SettingsScreen: View {
             await model.tidyCopies()
             bytes = await model.storage()
         }
+    }
+
+    /// The detailed log's switch shows only in development builds, such as the ones installed from Xcode.
+    #if DEBUG
+    private static let developing = true
+    #else
+    private static let developing = false
+    #endif
+
+    private var detailedLogNote: String {
+        detailedLog ? "On in development builds. Notes stutters, the headphones, the sound, the network and the Mac. Play as usual, then share the log."
+            : "Notes stutters, the headphones, the sound, the network and the Mac, for finding a problem."
     }
 
     /// Shares every book's kept marks as one file. Nothing to press until there is a mark to send.

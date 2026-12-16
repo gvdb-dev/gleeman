@@ -57,6 +57,7 @@ extension Model {
                 fetchTasks[id] = nil
                 if Task.isCancelled { return }
                 // One that only could not be reached stays asked for, and is tried again.
+                if got != nil { fetchTries[id] = nil }
                 if got != nil || fetchWaits[id] == nil { finished(id, arrived: got != nil) }
                 pump()
             }

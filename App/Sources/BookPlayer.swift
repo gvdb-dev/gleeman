@@ -108,6 +108,7 @@ enum SleepLength: Equatable {
             Task { @MainActor in Self.current?.statusChanged() }
         }
         listenToTheSystem()
+        DetailedLog.shared.attach(player: player, log: log)
     }
 
     func open(_ book: Book) async {

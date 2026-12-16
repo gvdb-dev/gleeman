@@ -12,6 +12,19 @@ enum SoundTap {
 
     fileprivate static var now: UInt64 { wanted.load(ordering: .relaxed) }
 
+    /// For the detailed log: time spent on the chain and the time it was allowed, in nanoseconds, and the worst
+    /// block in thousandths of its allowance. Only counted while the detailed log is on.
+    fileprivate static let spent = Atomic<UInt64>(0)
+    fileprivate static let allowed = Atomic<UInt64>(0)
+    fileprivate static let worst = Atomic<UInt64>(0)
+
+    /// How hard the chain worked since last asked, as parts of the time it had: on average and in its worst block.
+    static func takeLoad() -> (average: Double, worst: Double)? {
+        let allowed = allowed.exchange(0, ordering: .relaxed), spent = spent.exchange(0, ordering: .relaxed), worst = worst.exchange(0, ordering: .relaxed)
+        guard allowed > 0 else { return nil }
+        return (Double(spent) / Double(allowed), Double(worst) / 1000)
+    }
+
     /// Called with each book's item before it plays.
     @MainActor static func prepare(_ item: AVPlayerItem, state: SoundState, log: EventLog) async {
         wanted.store(state.packed, ordering: .relaxed)
@@ -80,7 +93,20 @@ private func tapProcessed(
     _ framesOut: UnsafeMutablePointer<CMItemCount>, _ flagsOut: UnsafeMutablePointer<MTAudioProcessingTapFlags>
 ) {
     guard MTAudioProcessingTapGetSourceAudio(tap, frames, buffers, flagsOut, nil, framesOut) == noErr else { return }
-    kept(tap).process(UnsafeMutableAudioBufferListPointer(buffers), frames: framesOut.pointee, wanted: SoundTap.now)
+    let tapped = kept(tap)
+    guard DetailedLog.on.load(ordering: .relaxed), tapped.rate > 0 else {
+        tapped.process(UnsafeMutableAudioBufferListPointer(buffers), frames: framesOut.pointee, wanted: SoundTap.now)
+        return
+    }
+    let began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+    tapped.process(UnsafeMutableAudioBufferListPointer(buffers), frames: framesOut.pointee, wanted: SoundTap.now)
+    let spent = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - began
+    let allowed = UInt64(Double(framesOut.pointee) / tapped.rate * 1e9)
+    guard allowed > 0 else { return }
+    SoundTap.spent.add(spent, ordering: .relaxed)
+    SoundTap.allowed.add(allowed, ordering: .relaxed)
+    let share = spent * 1000 / allowed
+    if share > SoundTap.worst.load(ordering: .relaxed) { SoundTap.worst.store(share, ordering: .relaxed) }
 }
 
 /// What one book's tap keeps. Only the sound thread touches the chain.
@@ -92,12 +118,15 @@ private final class Tap: @unchecked Sendable {
     /// How many samples make a frame in each buffer: more than one when the channels come woven together.
     private var woven = 1
     private var set: UInt64?
+    /// Frames a second, once known. Read by the detailed log's measuring.
+    private(set) var rate = 0.0
 
     init(log: EventLog) { self.log = log }
 
     func prepare(largest: CMItemCount, format: AudioStreamBasicDescription) {
         let float = format.mFormatID == kAudioFormatLinearPCM && format.mFormatFlags & kAudioFormatFlagIsFloat != 0 && format.mBitsPerChannel == 32
         woven = format.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0 ? 1 : Int(format.mChannelsPerFrame)
+        rate = format.mSampleRate
         if float {
             // Woven channels are followed as one stream running that many times faster, which comes to the same
             // for loudness. The sliders need the channels apart, so woven sound with more than one goes without.

@@ -24,6 +24,15 @@ import UIKit
     static var nextTrackMarks: Bool { saved.bool(forKey: "nextTrackMarks") }
     /// Gleeman's panel, with Mark, on the lock screen and in the Dynamic Island.
     static var lockScreenMark: Bool { saved.bool(forKey: "lockScreenMark") }
+    /// The detailed log: on in development builds unless switched off, and never in an App Store build.
+    #if DEBUG
+    static var detailedLog: Bool {
+        get { !saved.bool(forKey: "detailedLogOff") }
+        set { saved.set(!newValue, forKey: "detailedLogOff") }
+    }
+    #else
+    static let detailedLog = false
+    #endif
     static var sleepDefault: Int { saved.integer(forKey: "sleepDefault") }
     static var evenVolume: Bool { saved.bool(forKey: "evenVolume") }
     static var louder: Bool { saved.bool(forKey: "louder") }
@@ -108,6 +117,8 @@ import UIKit
     @ObservationIgnored var fetchTasks: [UUID: Task<Void, Never>] = [:]
     /// Books that could not be fetched just now, with why, and when to try again.
     @ObservationIgnored var fetchWaits: [UUID: (why: String, until: Date)] = [:]
+    /// How many times running a book could not be reached, so each wait before trying again is longer.
+    @ObservationIgnored var fetchTries: [UUID: Int] = [:]
     @ObservationIgnored var retrying: Task<Void, Never>?
     /// Books being fetched without having been asked for, which say nothing if they fail.
     @ObservationIgnored var quietFetches: Set<UUID> = []
