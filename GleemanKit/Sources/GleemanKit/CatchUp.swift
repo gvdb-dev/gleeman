@@ -69,6 +69,8 @@ enum CatchUpRule {
     static let fewestNamings = 4
     /// Back means this many whole chapters or more without a mention.
     static let backChapters = 3
+    /// A scene joins a storyline this close to it, by cosine.
+    static let together = 0.5
 }
 
 /// How much to play again, in book seconds, after being away this long: a minute after a day or less, two after a week,
@@ -220,6 +222,34 @@ private func changes(story: Story, mentions: [Int: [Double]], names: [Int: Strin
     return [new, back, together].flatMap { $0.sorted { $0.0 < $1.0 }.map(\.1) }
 }
 
+/// Scenes grouped by who is in them, as indices, from each scene's count of mentions per person (the research's
+/// `storylines`). Someone in many scenes counts for little: a count weighs `(1 + ln count) * ln(1 + scenes / scenes they are in)`.
+/// In order, each scene joins the group it is closest to, by cosine of the weights against the group's summed counts, if that
+/// is 0.5 or more, and otherwise starts a group. Scenes with nobody in them are in no group.
+func storylines(_ scenes: [[Int: Int]]) -> [[Int]] {
+    var appearances: [Int: Int] = [:]
+    for scene in scenes { for id in scene.keys { appearances[id, default: 0] += 1 } }
+    func weights(_ counts: [Int: Int]) -> [Int: Double] {
+        counts.reduce(into: [:]) { $0[$1.key] = (1 + log(Double($1.value))) * log(1 + Double(scenes.count) / Double(appearances[$1.key] ?? 1)) }
+    }
+    func closeness(_ a: [Int: Double], _ b: [Int: Double]) -> Double {
+        let size = { (v: [Int: Double]) in sqrt(v.values.reduce(0) { $0 + $1 * $1 }) }
+        let sizes = size(a) * size(b)
+        return sizes > 0 ? a.reduce(0) { $0 + $1.value * (b[$1.key] ?? 0) } / sizes : 0
+    }
+    var groups: [(members: [Int], counts: [Int: Int])] = []
+    for (i, scene) in scenes.enumerated() where !scene.isEmpty {
+        let mine = weights(scene), near = groups.map { closeness(mine, weights($0.counts)) }
+        if let best = near.indices.max(by: { near[$0] < near[$1] }), near[best] >= CatchUpRule.together {
+            groups[best].members.append(i)
+            groups[best].counts.merge(scene, uniquingKeysWith: +)
+        } else {
+            groups.append(([i], scene))
+        }
+    }
+    return groups.map(\.members)
+}
+
 private func cues(story: Story, mentions: [Int: [Double]], names: [Int: String], castOn: Bool,
                   sentences: [(text: String, start: Double, end: Double)], heard: Heard) -> [Cue] {
     let from = heard.start(ofLast: CatchUpRule.cueSpan)
@@ -233,20 +263,12 @@ private func cues(story: Story, mentions: [Int: [Double]], names: [Int: String],
     }
     guard scenes.count >= CatchUpRule.fewestScenes else { return [] }
 
-    // Storylines: scenes joined through the people they share.
-    var parent = Array(scenes.indices)
-    func root(_ i: Int) -> Int {
-        var i = i
-        while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }
-        return i
+    // Storylines: scenes grouped by who is heard in them, as the research did. A scene with nobody in it gives no cue.
+    let counts: [[Int: Int]] = scenes.map { scene in
+        Dictionary(scene.people.map { id in (id, mentions[id, default: []].filter { $0 >= scene.start && $0 <= scene.end }.count) }, uniquingKeysWith: { a, _ in a })
+            .filter { $0.value > 0 }
     }
-    var seen: [Int: Int] = [:]
-    for (i, scene) in scenes.enumerated() {
-        for id in scene.people {
-            if let j = seen[id] { parent[root(i)] = root(j) } else { seen[id] = i }
-        }
-    }
-    let lastOfEach = Set(scenes.indices.map(root)).map { r in scenes.indices.last { root($0) == r }! }.sorted()
+    let lastOfEach = storylines(counts).compactMap(\.last).sorted()
 
     let namings = mentions.mapValues { $0.filter { $0 >= from }.count }
     let made: [Cue] = lastOfEach.compactMap { i in

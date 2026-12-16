@@ -251,25 +251,45 @@ private func changesStory() -> (Story, [Chapter]) {
     }
 
     @Test func cuesFollowStorylines() {
-        let people = [person(1, "Ana", [1, 201]), person(2, "Bo", [101]), person(3, "Cy", [201, 202, 203, 401]), person(4, "Di", [301])]
-        // Ana and Cy share a storyline through the scene at 200; Bo and Di each have their own.
-        let scenes = [scene(0, [1]), scene(100, [2]), scene(200, [1, 3]), scene(300, [4]), scene(400, [3])]
-        let c = catchUp(story: story(people, scenes), words: [], listened: listened([0...500]), place: 500, log: played(0, 500), chapters: [], away: 86_400, castOn: true)
-        #expect(c.cues.map(\.scene.start) == [100, 300, 400])
-        #expect(c.cues.map(\.line) == ["Line of 100.", "Line of 300.", "Line of 400."])
-        // Only Cy is named four times in the span.
-        #expect(c.cues.map(\.names) == [[], [], ["Cy"]])
+        // The research's own test: Anna and Boris, Clara, Anna and Boris, Clara.
+        let people = [person(1, "Anna", [1, 2, 201, 202]), person(2, "Boris", [3, 203]), person(3, "Clara", [101, 301, 302, 303])]
+        let scenes = [scene(0, [1, 2]), scene(100, [3]), scene(200, [1, 2]), scene(300, [3])]
+        #expect(storylines([[1: 2, 2: 1], [3: 1], [1: 2, 2: 1], [3: 3]]) == [[0, 2], [1, 3]])
+        let c = catchUp(story: story(people, scenes), words: [], listened: listened([0...400]), place: 400, log: played(0, 400), chapters: [], away: 86_400, castOn: true)
+        #expect(c.cues.map(\.scene.start) == [200, 300])
+        #expect(c.cues.map(\.line) == ["Line of 200.", "Line of 300."])
+        // Anna and Clara are named four times in the span; Boris only twice.
+        #expect(c.cues.map(\.names) == [["Anna"], ["Clara"]])
+    }
+
+    @Test func someoneInEveryScenePullsNothingTogether() {
+        // The lead is in every scene; Bo and Cy alternate with Di and Ed. Joined through the lead, it would be one storyline.
+        let lead = [1: 2]
+        let one: [Int: Int] = lead.merging([2: 2, 3: 1]) { a, _ in a }, other: [Int: Int] = lead.merging([4: 2, 5: 1]) { a, _ in a }
+        #expect(storylines([one, other, one, other, one, other]) == [[0, 2, 4], [1, 3, 5]])
+        let even: [Double] = [0, 200, 400], odd: [Double] = [100, 300, 500]
+        let leadAt: [Double] = (even + odd).sorted().flatMap { [$0 + 1, $0 + 2] }
+        let people: [Person] = [person(1, "Lead", leadAt),
+                                person(2, "Bo", even.flatMap { [$0 + 3, $0 + 4] }), person(3, "Cy", even.map { $0 + 5 }),
+                                person(4, "Di", odd.flatMap { [$0 + 3, $0 + 4] }), person(5, "Ed", odd.map { $0 + 5 })]
+        let scenes: [Scene] = (even + odd).sorted().map { scene($0, even.contains($0) ? [1, 2, 3] : [1, 4, 5]) }
+        let c = catchUp(story: story(people, scenes), words: [], listened: listened([0...600]), place: 600, log: played(0, 600), chapters: [], away: 86_400, castOn: true)
+        #expect(c.cues.map(\.scene.start) == [400, 500])
+    }
+
+    @Test func aSceneWithNobodyGivesNoCue() {
+        #expect(storylines([[1: 1], [:], [2: 1]]) == [[0], [2]])
     }
 
     @Test func cuesKeepTheLatestSeven() {
-        let people = (1...9).map { person($0, "P\($0)", []) }
+        let people = (1...9).map { person($0, "P\($0)", [Double($0) * 100 + 1]) }
         let scenes = (1...9).map { scene(Double($0) * 100, [$0]) }
         let c = catchUp(story: story(people, scenes), words: [], listened: listened([0...1000]), place: 1000, log: played(0, 1000), chapters: [], away: 86_400, castOn: true)
         #expect(c.cues.map(\.scene.start) == (3...9).map { Double($0) * 100 })
     }
 
     @Test func cuesLookBackFiveThousandFourHundredListenedSeconds() {
-        let people = [person(1, "Ana", []), person(2, "Bo", []), person(3, "Cy", []), person(4, "Di", [])]
+        let people = [person(1, "Ana", [301]), person(2, "Bo", [501]), person(3, "Cy", [7_001]), person(4, "Di", [10_001])]
         // Listened 0 to 1,000 and 6,000 to 10,800: the span reaches back 600 s into the first stretch, to 400.
         let scenes = [scene(300, [1]), scene(500, [2]), scene(7_000, [3]), scene(10_000, [4])]
         let c = catchUp(story: story(people, scenes), words: [], listened: listened([0...1000, 6_000...10_800]), place: 10_800, log: played(6_000, 10_800), chapters: [], away: 86_400, castOn: true)
