@@ -14,8 +14,11 @@ public enum Pauses {
     }
     private static func db(_ x: Float) -> Float { 20 * log10(max(x, 1e-7)) }
 
-    /// Frames are 10 ms. A frame is quiet when it is below both 35 dB under the speech and 8 dB over the floor.
-    /// A pause is 150 ms or more of quiet frames. `offset` is added to every time, so they are book seconds.
+    /// Frames are 10 ms. A frame is quiet when its level is at or below
+    /// max(floor + 8, min(speech - 35, floor + 29.5)) dB: 35 dB under the speech, but never less than 8 dB over
+    /// the floor and never more than about 30 dB over it (the research script's rule, so a noisy floor still
+    /// finds its pauses). One addition: never above 25 dB under the speech, so a file whose
+    /// 10th percentile is itself voice (under 10% quiet) does not count the voice as quiet. A pause is 150 ms or more of quiet frames. `offset` is added to every time, so they are book seconds.
     /// Speech is the median of the 50 ms frame levels, and the floor is the 10th percentile of the 10 ms frame
     /// levels, as in the research script. A file with no quiet frames has no pauses, but still has a loudness.
     public static func find(in samples: [Float], rate: Double, offset: Double) -> (pauses: [ClosedRange<Double>], loudness: Loudness) {
@@ -27,7 +30,7 @@ public enum Pauses {
         while i + w <= samples.count { wide.append(rms(samples[i..<i + w])); i += w }
         guard !frames.isEmpty, !wide.isEmpty else { return ([], Loudness(speech: -140, floor: -140)) }
         let speech = db(wide.sorted()[wide.count / 2]), floor = db(frames.sorted()[frames.count / 10])
-        let limit = min(speech - 35, floor + 8)
+        let limit = min(speech - 25, max(floor + 8, min(speech - 35, floor + 29.5)))
         var pauses: [ClosedRange<Double>] = [], start = -1
         func close(_ end: Int) {
             if start >= 0, end - start >= 15 {
@@ -36,7 +39,7 @@ public enum Pauses {
             start = -1
         }
         for (k, v) in frames.enumerated() {
-            if db(v) < limit { if start < 0 { start = k } } else { close(k) }
+            if db(v) <= limit { if start < 0 { start = k } } else { close(k) }
         }
         close(frames.count)
         return (pauses, Loudness(speech: speech, floor: floor))
@@ -46,21 +49,34 @@ public enum Pauses {
     public static func musicBed(_ l: Loudness) -> Bool { l.floor - l.speech > -38 }
 }
 
-/// Mono samples of an audio file between two times (seconds), and their sample rate.
+/// Mono samples of an audio file between two times (seconds), and their sample rate. The range is clamped to the
+/// file. It is read about a second at a time and mixed down as it goes, so only the result is held in memory.
 public func readSamples(_ url: URL, from: Double, to: Double) throws -> (samples: [Float], rate: Double) {
     let file = try AVAudioFile(forReading: url)
     let format = file.processingFormat, rate = format.sampleRate
-    let a = min(file.length, max(0, AVAudioFramePosition(from * rate)))
-    let b = min(file.length, max(a, AVAudioFramePosition(to * rate)))
+    let a = min(file.length, max(0, AVAudioFramePosition(max(0, from) * rate)))
+    let b = min(file.length, max(a, AVAudioFramePosition(max(0, to) * rate)))
     guard b > a else { return ([], rate) }
     file.framePosition = a
-    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(b - a))!
-    try file.read(into: buffer, frameCount: AVAudioFrameCount(b - a))
-    let n = Int(buffer.frameLength), channels = Int(format.channelCount)
-    var out = [Float](repeating: 0, count: n)
-    for c in 0..<channels {
-        let p = buffer.floatChannelData![c]
-        for i in 0..<n { out[i] += p[i] / Float(channels) }
+    let chunk = AVAudioFrameCount(max(1, rate))
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunk) else {
+        throw CocoaError(.fileReadUnknown)
+    }
+    let channels = Int(format.channelCount)
+    var out = [Float](), left = b - a
+    out.reserveCapacity(Int(left))
+    while left > 0 {
+        let want = AVAudioFrameCount(min(Int64(chunk), left))
+        try file.read(into: buffer, frameCount: want)
+        let n = Int(buffer.frameLength)
+        if n == 0 { break }
+        guard let data = buffer.floatChannelData else { throw CocoaError(.fileReadUnknown) }
+        for i in 0..<n {
+            var sum: Float = 0
+            for c in 0..<channels { sum += data[c][i] }
+            out.append(sum / Float(channels))
+        }
+        left -= Int64(n)
     }
     return (out, rate)
 }
