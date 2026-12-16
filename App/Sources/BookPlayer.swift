@@ -41,8 +41,10 @@ enum SleepLength: Equatable {
     /// A play or play/pause press from headphones, the lock screen or the car. True when it was taken (Previously stopped),
     /// and the book is not started.
     @ObservationIgnored var onRemotePlay: () -> Bool = { false }
-    /// Set when Previously has just played: the next play goes on from the place itself, without going back a little.
-    @ObservationIgnored var skipRestartOnce = false
+    /// When Previously last stopped or finished after being heard. A play within 10 minutes of it goes on from the place
+    /// itself, without going back a little; it is used once.
+    @ObservationIgnored var replayStopped: Date?
+    static let replayKeepsPlace: TimeInterval = 600
     @ObservationIgnored var onPlay: () -> Void = {}
     @ObservationIgnored var onPause: () -> Void = {}
     @ObservationIgnored var onNextTrack: (Date) -> Void = { _ in }
@@ -131,7 +133,7 @@ enum SleepLength: Equatable {
         await save()
         let saved = await places.place(for: book.id)
         self.book = book
-        skipRestartOnce = false
+        replayStopped = nil
         jumps.forget()
         offerChanged()
         place = min(saved.seconds, max(0, book.duration - 1))
@@ -253,8 +255,8 @@ enum SleepLength: Equatable {
             Task { await log.write("audio session failed", ["why": "\(error)"]) }
         }
         if !isPlaying, !wantsToPlay {
-            let skipRestart = skipRestartOnce
-            skipRestartOnce = false
+            let skipRestart = replayStopped.map { Date.now.timeIntervalSince($0) < Self.replayKeepsPlace } ?? false
+            replayStopped = nil
             if Settings.restartEarlier, !skipRestart {
                 let back = restartPlace(from: place, pausedFor: Date.now.timeIntervalSince(pausedAt), chapters: book.chapters)
                 if back < place { move(to: back) }

@@ -43,7 +43,8 @@ public enum ReplayRule {
 /// Moves the replay's ends to real pauses and splits it into the book's files. `pauses` are in book seconds, as found
 /// around the two ends (a stretch of 20 ms stands for the quietest moment where no pause was found). The start is the
 /// middle of the last pause before `range.lowerBound + 0.5`, and the end the middle of the first pause after the place
-/// less 0.2 s, never later than the place and 2 s; without a pause the range's own end is used. When `startsAStretch`,
+/// less 0.2 s that starts no later than 0.3 s past the place (its middle may be later, never past the place and 2 s), so
+/// nothing after the place plays; without a pause the range's own end is used. When `startsAStretch`,
 /// the range begins where listening began, and the cut never starts before it.
 ///
 /// Plain narration: each fade (40 ms in, 120 ms out at most) fits in the part of its pause on the replay's side.
@@ -79,7 +80,9 @@ public func replayCut(_ range: ClosedRange<Double>, pauses: [ClosedRange<Double>
         roomBefore = 0
     }
     var end = place, roomOut = 0.0, roomAfter = 0.0
-    if let pause = sorted.compactMap({ clipped($0, to: endWindow) }).first {
+    // Nothing after the place plays: only a pause that starts by 0.3 s past the place can end the replay.
+    let byThePlace = sorted.filter { $0.lowerBound <= place + ReplayRule.latestEndPause }
+    if let pause = byThePlace.compactMap({ clipped($0, to: endWindow) }).first {
         end = (pause.lowerBound + pause.upperBound) / 2
         roomOut = end - pause.lowerBound
         roomAfter = pause.upperBound - end
@@ -156,7 +159,7 @@ public struct ReplayState: Equatable, Sendable {
     for window in windows {
         guard let w = read(window.from, window.to, at: window.at) else { continue }
         found += replayPauses(in: w.samples, rate: w.rate, offset: w.offset, speech: speech,
-                              latest: window.end ? place + ReplayRule.fallbackPast : nil)
+                              latest: window.end ? place + ReplayRule.latestEndPause : nil)
     }
     return found.sorted { $0.lowerBound < $1.lowerBound }
 }
@@ -164,14 +167,17 @@ public struct ReplayState: Equatable, Sendable {
 extension ReplayRule {
     /// Seconds of the replay's body measured for the level of its speech.
     public static let speechSample = 6.0
-    /// With no pause near the place, the end is looked for no later than this past it, so no unheard words play.
-    public static let fallbackPast = 0.3
+    /// The end of a replay is in a pause that starts no later than this past the place, or, with none, at the quietest
+    /// moment no later than this past it, so no unheard words play.
+    public static let latestEndPause = 0.3
 }
 
-/// The pauses in one window of audio, in book seconds (`offset` is the book time of the first sample). With none, the
-/// window's quietest 20 ms stands in for one, looked for no later than `latest` when it is given.
+/// The pauses in one window of audio, in book seconds (`offset` is the book time of the first sample). The whole window
+/// gives the floor. With `latest`, only pauses that start by then count; with none that do, the quietest 20 ms up to
+/// `latest` stands in for one. Without `latest`, the quietest 20 ms of the whole window stands in when there is no pause.
 func replayPauses(in samples: [Float], rate: Double, offset: Double, speech: Float?, latest: Double?) -> [ClosedRange<Double>] {
-    let pauses = Pauses.find(in: samples, rate: rate, offset: offset, speech: speech).pauses
+    let all = Pauses.find(in: samples, rate: rate, offset: offset, speech: speech).pauses
+    let pauses = latest.map { latest in all.filter { $0.lowerBound <= latest } } ?? all
     guard pauses.isEmpty, !samples.isEmpty else { return pauses }
     let count = latest.map { min(samples.count, max(0, Int((($0 - offset) * rate).rounded(.down)))) } ?? samples.count
     guard count > 0 else { return [] }

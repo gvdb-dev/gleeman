@@ -25,6 +25,20 @@ import Testing
         #expect(cut.start <= 100.5)
     }
 
+    @Test func aPauseStartingLateIsNotUsed() {
+        // Nothing after the place plays: a pause starting more than 0.3 s past the place is not the end.
+        let cut = replayCut(100...160, pauses: [161.0...161.4], files: [file(600)], music: false)
+        #expect(cut.end <= 160.3)
+        let music = replayCut(100...160, pauses: [161.0...161.4], files: [file(600)], music: true)
+        #expect(music.end <= 160.3)
+    }
+
+    @Test func aPauseStartingByThePlaceMayRunOn() {
+        // A pause that starts by 0.3 s past the place is cut in its middle, even when that is later.
+        let cut = replayCut(100...160, pauses: [160.2...161.0], files: [file(600)], music: false)
+        #expect(abs(cut.end - 160.6) < 1e-9)
+    }
+
     @Test func noPauseCutsAtTheRange() {
         let cut = replayCut(100...160, pauses: [], files: [file(600)], music: false)
         #expect(cut.pieces == [ReplayCut.Piece(file: 0, from: 100, to: 160)])
@@ -79,6 +93,18 @@ import Testing
         var (samples, rate) = try readSamples(url, from: 0.2, to: 1.8)
         for i in Int(0.385 * rate)..<Int(0.415 * rate) { samples[i] = 0 }
         #expect(abs(quietest(samples, rate: rate) - 0.4) < 0.015)
+    }
+
+    @Test func aLatePauseInTheAudioFallsBackToThePlace() throws {
+        // A real pause from 1.0 to 1.4 s past the place and none before: the end is the quietest moment by place + 0.3.
+        let url = try makeTone(seconds: 3, in: try emptyFolder())
+        var (samples, rate) = try readSamples(url, from: 0.3, to: 2.5)
+        let place = 100.2, offset = place - 0.2
+        for i in Int(1.2 * rate)..<Int(1.6 * rate) { samples[i] = 0 }
+        let found = replayPauses(in: samples, rate: rate, offset: offset, speech: nil, latest: place + 0.3)
+        #expect(!found.isEmpty)
+        let cut = replayCut((place - 60)...place, pauses: found, files: [file(600)], music: false)
+        #expect(cut.end <= place + 0.3 + 1e-9)
     }
 
     @Test func fallbackEndIsNotPastThePlace() throws {

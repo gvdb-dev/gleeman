@@ -148,8 +148,8 @@ import Observation
 
     /// Lets the replay go. The place to go on from is the book's own, which was never moved.
     private func clear() {
-        // Heard at all: the book's next play goes on from its place, not from a little before it (its pause was long ago).
-        if heardAny, let model, model.player.book?.id == book { model.player.skipRestartOnce = true }
+        // Heard at all: a play in the next 10 minutes goes on from the book's place, not from a little before it (its pause was long ago).
+        if heardAny, let model, model.player.book?.id == book { model.player.replayStopped = .now }
         heardAny = false
         _ = state?.stop()
         state = nil
