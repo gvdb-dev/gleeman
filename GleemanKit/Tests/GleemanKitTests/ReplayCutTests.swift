@@ -79,6 +79,16 @@ import Testing
         #expect(cut.end - cut.fadeOut >= 160 - 0.3 - 1e-9)
     }
 
+    @Test func musicWithNoRoomBeforeStillFadesIn() {
+        // No pause at all, or a stretch's start that cannot be reached back past: a short fade forward from the start.
+        let bare = replayCut(100...160, pauses: [], files: [file(600)], music: true)
+        #expect(bare.fadeIn >= 0.005)
+        #expect(bare.start == 100)
+        let kept = replayCut(100...160, pauses: [99.0...100.4], files: [file(600)], music: true, startsAStretch: true)
+        #expect(kept.fadeIn >= 0.005)
+        #expect(kept.start >= 100)
+    }
+
     @Test func startOfAStretchIsKept() {
         // What came before the stretch was not listened to, so the cut never starts before it.
         let cut = replayCut(100...160, pauses: [99.6...99.9], files: [file(600)], music: false, startsAStretch: true)

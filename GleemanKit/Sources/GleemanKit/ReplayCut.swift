@@ -98,7 +98,8 @@ public func replayCut(_ range: ClosedRange<Double>, pauses: [ClosedRange<Double>
         let before = min(ReplayRule.musicIn, max(0, end - (place - ReplayRule.musicIn)), end - start)
         start -= head
         end += tail
-        fadeIn = head
+        // Over the lead-in; with little or none, a short fade forward from the start, so the music never clicks in.
+        fadeIn = max(head, min(ReplayRule.shortestIn, end - start))
         fadeOut = tail + before
     } else {
         let length = end - start
