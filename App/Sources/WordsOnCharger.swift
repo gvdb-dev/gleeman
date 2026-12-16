@@ -15,6 +15,8 @@ import SwiftUI
 
     /// Registers the background task, and gives way when a book is opened.
     func install(into extensions: AppExtensions) {
+        // Early, so the state is known by the time it is asked.
+        UIDevice.current.isBatteryMonitoringEnabled = true
         extensions.onOpen.append { _, book in
             guard book != nil else { return }
             WordsOnCharger.shared.opens += 1
@@ -41,7 +43,12 @@ import SwiftUI
     /// The book being played already has its own making, so nothing starts beside it.
     func runWhileOpen(_ model: Model) {
         UIDevice.current.isBatteryMonitoringEnabled = true
-        guard task == nil, Self.charging, !model.player.isPlaying, WordsFromAudio.shared.working == nil else { return }
+        guard task == nil else { return }
+        if Self.power == .unknown {
+            Task { await model.log.write("words on charger", ["stopped": "power not known yet"]) }
+            return
+        }
+        guard ChargerGate.mayStart(power: Self.power, playing: model.player.isPlaying, openBookMaking: WordsFromAudio.shared.isMaking) else { return }
         task = Task {
             await work(model, why: "app open")
             task = nil
@@ -56,6 +63,15 @@ import SwiftUI
             return
         }
         let work = Task {
+            // The state may take a moment to be known.
+            for _ in 0..<5 where Self.power == .unknown { try? await Task.sleep(for: .seconds(1)) }
+            guard ChargerGate.mayStart(power: Self.power, playing: model.player.isPlaying, openBookMaking: WordsFromAudio.shared.isMaking) else {
+                await model.log.write("words on charger", ["started": "background task", "stopped": Self.power == .unknown ? "power not known yet" : "not able to start"])
+                self.task = nil
+                self.failed = true
+                return
+            }
+            self.failed = false
             await self.work(model, why: "background task")
             self.task = nil
         }
@@ -65,18 +81,32 @@ import SwiftUI
         }
         Task {
             await work.value
-            background.setTaskCompleted(success: !work.isCancelled)
+            background.setTaskCompleted(success: !work.isCancelled && !failed)
         }
     }
 
-    private static var charging: Bool {
-        let state = UIDevice.current.batteryState
-        return state == .charging || state == .full
+    @ObservationIgnored private var failed = false
+
+    private static var power: ChargerPower {
+        switch UIDevice.current.batteryState {
+        case .charging: .charging
+        case .full: .full
+        case .unplugged: .unplugged
+        default: .unknown
+        }
+    }
+
+    /// Waits for a run in hand to finish, which is at once when there is none.
+    func settled() async { await task?.value }
+
+    private func stopping(_ model: Model, _ began: Int) -> String? {
+        if opens != began { return "book opened" }
+        return ChargerGate.stopReason(power: Self.power, playing: model.player.isPlaying, openBookMaking: WordsFromAudio.shared.isMaking)
     }
 
     private func work(_ model: Model, why: String) async {
         let began = opens
-        let stop: @MainActor () -> Bool = { [self] in !Self.charging || model.player.isPlaying || opens != began }
+        let stop: @MainActor () -> Bool = { [self] in stopping(model, began) != nil }
         let worker = Task { await self.go(model, why: why, stop: stop, began: began) }
         // A watcher, because hearing a piece takes minutes and the making only looks between pieces.
         let watcher = Task {
@@ -98,7 +128,7 @@ import SwiftUI
             if let kept = words.kept(model, book), kept.paused { continue }
             await words.start(model, book, charging: true)
             let (seconds, ended) = await words.makeAway(model, book, stop: stop)
-            let reason = !Self.charging ? "power removed" : opens != began || model.player.isPlaying ? "book opened" : Task.isCancelled ? "task ended" : ended
+            let reason = stopping(model, began) ?? (Task.isCancelled ? "task ended" : ended)
             await model.log.write("words on charger", ["book": id.uuidString, "seconds": String(Int(seconds)), "started": why, "stopped": reason])
         }
     }
