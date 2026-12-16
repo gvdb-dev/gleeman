@@ -204,7 +204,8 @@ import UIKit
         guard let book, let file = book.text else { return }
         if file.made {
             made = true
-            if let heard = HeardWords.read(model.library.folder(for: book.id).appending(path: file.name)) { await show(heard, of: book) }
+            let url = model.library.folder(for: book.id).appending(path: file.name)
+            if let heard = await Task.detached(operation: { HeardWords.read(url) }).value { await show(heard, of: book) }
             return
         }
         let url = model.library.folder(for: book.id).appending(path: file.name)
