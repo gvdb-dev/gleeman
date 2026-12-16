@@ -39,7 +39,11 @@ struct CoverScreen: View {
                         if reading { Color.clear } else if let image = model.cover(for: book) {
                             // The whole width, from the top. A tall cover runs on under the controls and fades there.
                             let height = min(geo.size.width * image.size.height / max(1, image.size.width), geo.size.height * 0.78)
+                            #if DEBUG
+                            DepthCover(image: image, id: book.id).frame(width: geo.size.width, height: height, alignment: .top).clipped()
+                            #else
                             Image(uiImage: image).resizable().scaledToFill().frame(width: geo.size.width, height: height, alignment: .top).clipped()
+                            #endif
                         } else {
                             // A cover drawn from the title keeps its words clear of the clock.
                             let c = Look.ink(for: book.title)
