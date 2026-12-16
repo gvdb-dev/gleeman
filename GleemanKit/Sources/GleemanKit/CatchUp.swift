@@ -1,0 +1,228 @@
+import Foundation
+
+/// What Where Was I? and the comeback card show someone coming back to a book. Everything in it was listened to, before the place.
+public struct CatchUp: Equatable, Sendable {
+    /// The book's own last sentence before the place, or its last two when the last is short. Word for word.
+    public var lastLines: [String]
+    /// The people most named in the last session, at most 3. Empty with Cast off.
+    public var lastPeople: [String]
+    /// Short reminders of the latest storylines, in book order.
+    public var cues: [Cue]
+    /// Who is new, who is back and who met, in the last session. Empty with Cast off.
+    public var changed: [Change]
+    /// The stretch to play again before going on, nil when there is none.
+    public var replay: ClosedRange<Double>?
+
+    public init(lastLines: [String], lastPeople: [String], cues: [Cue], changed: [Change], replay: ClosedRange<Double>?) {
+        self.lastLines = lastLines
+        self.lastPeople = lastPeople
+        self.cues = cues
+        self.changed = changed
+        self.replay = replay
+    }
+}
+
+/// The last scene of one storyline: its last heard line, and the people named often enough lately to be worth naming.
+public struct Cue: Equatable, Sendable {
+    /// The scene as heard: cut at the place, with only the people heard in it and its last heard line.
+    public var scene: Scene
+    public var names: [String]
+    public var line: String
+
+    public init(scene: Scene, names: [String], line: String) {
+        self.scene = scene
+        self.names = names
+        self.line = line
+    }
+}
+
+/// Something that changed in the last session.
+public enum Change: Equatable, Sendable {
+    /// First named in the last session.
+    case new(String)
+    /// Named in the last session after this many whole chapters without.
+    case back(String, chapters: Int)
+    /// Two people who first share a scene in the last session.
+    case together(String, String)
+}
+
+enum CatchUpRule {
+    /// The card shows after this long away.
+    static let cardAway = 86_400.0
+    /// A last line with fewer words than this takes the one before it too.
+    static let shortLine = 6
+    static let mostPeople = 3
+    /// Cues look back over this many seconds listened.
+    static let cueSpan = 5_400.0
+    static let mostCues = 7
+    /// With fewer scenes than this in the span there are no cues.
+    static let fewestScenes = 3
+    /// A cue names only people named this often in the span.
+    static let fewestNamings = 4
+    /// Back means this many whole chapters or more without a mention.
+    static let backChapters = 3
+}
+
+/// How much to play again, in book seconds, after being away this long.
+public func replayLength(away: Double) -> Double {
+    if away >= 30 * 86_400 { return 180 }
+    if away >= 7 * 86_400 { return 120 }
+    return 60
+}
+
+/// Whether to show the comeback card: away a day or more, with at least one word heard before the place.
+/// Without `listened`, every word before the place counts as heard.
+public func showsCard(away: Double, words: [TimedWord], place: Double, listened: Listened? = nil) -> Bool {
+    guard away >= CatchUpRule.cardAway else { return false }
+    let heard = Heard(stretches: listened?.upTo(place) ?? [0...place], place: place)
+    return words.contains { heard.has($0.start) }
+}
+
+/// What to show someone coming back to a book at `place`. The story is made from every heard word, some of them made on the
+/// charger for stretches not yet played, so words, mentions, scenes and links all count only where listened, before the place.
+/// The last session is the newest played stretch in the log, the open one first.
+public func catchUp(story: Story?, words: [TimedWord], listened: Listened, place: Double, log: PlayLog, chapters: [Chapter],
+                    away: Double, castOn: Bool) -> CatchUp {
+    let heard = Heard(stretches: listened.upTo(place), place: place)
+    let sentences = heard.sentences(words)
+    let replay = heard.replay(length: replayLength(away: away))
+    guard let story else { return CatchUp(lastLines: lastLines(sentences), lastPeople: [], cues: [], changed: [], replay: replay) }
+
+    let mentions = Dictionary(story.people.map { ($0.id, $0.mentions.filter(heard.has).sorted()) }, uniquingKeysWith: { a, _ in a })
+    let names = Dictionary(story.people.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+    let lastPlayed = log.open.flatMap { $0.kind == .played ? $0 : nil } ?? log.visits.last { $0.kind == .played }
+    let session = lastPlayed.map { min($0.from, $0.to)...max($0.from, $0.to) }
+
+    var lastPeople: [String] = [], changed: [Change] = []
+    if castOn, let session {
+        lastPeople = story.people
+            .map { (person: $0, count: mentions[$0.id, default: []].filter(session.contains).count) }
+            .filter { $0.count > 0 }
+            .sorted { ($0.count, -$0.person.id) > ($1.count, -$1.person.id) }
+            .prefix(CatchUpRule.mostPeople).map(\.person.name)
+        changed = changes(story: story, mentions: mentions, names: names, session: session, chapters: chapters, heard: heard)
+    }
+    let cues = cues(story: story, mentions: mentions, names: castOn ? names : [:], sentences: sentences, heard: heard)
+    return CatchUp(lastLines: lastLines(sentences), lastPeople: lastPeople, cues: cues, changed: changed, replay: replay)
+}
+
+/// The stretches listened to before the place.
+private struct Heard {
+    let stretches: [ClosedRange<Double>]
+    let place: Double
+
+    func listened(_ t: Double) -> Bool { stretches.contains { $0.contains(t) } }
+    func has(_ t: Double) -> Bool { t < place && listened(t) }
+
+    /// The heard words as sentences, split in each stretch on its own so no sentence joins words across a gap.
+    func sentences(_ words: [TimedWord]) -> [(text: String, start: Double, end: Double)] {
+        var out: [(text: String, start: Double, end: Double)] = [], group: [TimedWord] = [], stretch: Int?
+        for word in words.filter({ has($0.start) }).sorted(by: { $0.start < $1.start }) {
+            let i = stretches.firstIndex { $0.contains(word.start) }
+            if i != stretch { out += Sentences.split(group); group = []; stretch = i }
+            group.append(word)
+        }
+        return out + Sentences.split(group)
+    }
+
+    /// Where the last `seconds` listened before the place begin.
+    func start(ofLast seconds: Double) -> Double {
+        var left = seconds
+        for stretch in stretches.reversed() {
+            let length = stretch.upperBound - stretch.lowerBound
+            if length >= left { return stretch.upperBound - left }
+            left -= length
+        }
+        return -.infinity
+    }
+
+    /// Up to `length` seconds before the place, within the one stretch the place sits in.
+    func replay(length: Double) -> ClosedRange<Double>? {
+        guard let stretch = stretches.last(where: { $0.contains(place) }) else { return nil }
+        let from = max(stretch.lowerBound, max(0, place - length))
+        return from < place ? from...place : nil
+    }
+}
+
+private func wordCount(_ text: String) -> Int { text.split(separator: " ").count }
+
+/// A sentence that ends as a sentence does, not one cut off by the place or a gap.
+private func complete(_ text: String) -> Bool { text.split(separator: " ").last.map { Sentences.ends(String($0)) } ?? false }
+
+private func lastLines(_ sentences: [(text: String, start: Double, end: Double)]) -> [String] {
+    let whole = sentences.filter { complete($0.text) }
+    let pool = whole.isEmpty ? sentences : whole
+    guard let last = pool.last else { return [] }
+    if wordCount(last.text) < CatchUpRule.shortLine, pool.count >= 2 { return [pool[pool.count - 2].text, last.text] }
+    return [last.text]
+}
+
+private func changes(story: Story, mentions: [Int: [Double]], names: [Int: String], session: ClosedRange<Double>,
+                     chapters: [Chapter], heard: Heard) -> [Change] {
+    let starts = chapters.map(\.start).sorted()
+    /// Whole chapters that begin after `from` and end by `to`.
+    func wholeChapters(after from: Double, by to: Double) -> Int {
+        starts.indices.dropLast().filter { starts[$0] > from && starts[$0 + 1] <= to }.count
+    }
+    var new: [(Double, Change)] = [], back: [(Double, Change)] = [], together: [(Double, Change)] = []
+    for person in story.people {
+        let times = mentions[person.id, default: []]
+        guard let first = times.first(where: session.contains) else { continue }
+        if let before = times.last(where: { $0 < session.lowerBound }) {
+            let gap = wholeChapters(after: before, by: session.lowerBound)
+            if gap >= CatchUpRule.backChapters { back.append((first, .back(person.name, chapters: gap))) }
+        } else {
+            new.append((first, .new(person.name)))
+        }
+    }
+    for link in story.links {
+        guard let first = link.scenes.filter(heard.has).min(), session.contains(first),
+              let a = names[link.a], let b = names[link.b] else { continue }
+        together.append((first, .together(a, b)))
+    }
+    return [new, back, together].flatMap { $0.sorted { $0.0 < $1.0 }.map(\.1) }
+}
+
+private func cues(story: Story, mentions: [Int: [Double]], names: [Int: String],
+                  sentences: [(text: String, start: Double, end: Double)], heard: Heard) -> [Cue] {
+    let from = heard.start(ofLast: CatchUpRule.cueSpan)
+    let kept = story.scenes.filter { heard.has($0.start) && $0.start >= from }.sorted { $0.start < $1.start }
+    // Each scene as heard: cut at the place, with only the people named in what was heard of it.
+    let scenes: [Scene] = kept.map { scene in
+        var cut = scene
+        cut.end = min(scene.end, heard.place)
+        cut.people = scene.people.filter { id in mentions[id, default: []].contains { $0 >= scene.start && $0 <= cut.end } }
+        return cut
+    }
+    guard scenes.count >= CatchUpRule.fewestScenes else { return [] }
+
+    // Storylines: scenes joined through the people they share.
+    var parent = Array(scenes.indices)
+    func root(_ i: Int) -> Int {
+        var i = i
+        while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }
+        return i
+    }
+    var seen: [Int: Int] = [:]
+    for (i, scene) in scenes.enumerated() {
+        for id in scene.people {
+            if let j = seen[id] { parent[root(i)] = root(j) } else { seen[id] = i }
+        }
+    }
+    let lastOfEach = Set(scenes.indices.map(root)).map { r in scenes.indices.last { root($0) == r }! }.sorted()
+
+    let namings = mentions.mapValues { $0.filter { $0 >= from }.count }
+    let made: [Cue] = lastOfEach.compactMap { i in
+        var scene = scenes[i]
+        let original = kept[i]
+        if !(original.end <= heard.place && heard.listened(original.lastLineStart) && heard.listened(original.end)) {
+            // Its last line was not all heard: use the last whole sentence heard in it, or leave the scene out.
+            guard let line = sentences.last(where: { $0.start >= scene.start && $0.start < scene.end && complete($0.text) }) else { return nil }
+            scene.lastLine = line.text
+            scene.lastLineStart = line.start
+        }
+        let shown = scene.people.filter { namings[$0, default: 0] >= CatchUpRule.fewestNamings }.compactMap { names[$0] }
+        return Cue(scene: scene, names: shown, line: scene.lastLine)
+    }
+    return Array(made.suffix(CatchUpRule.mostCues))
+}
