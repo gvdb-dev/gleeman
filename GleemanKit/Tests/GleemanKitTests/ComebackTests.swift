@@ -55,6 +55,16 @@ private func listened(_ stretches: [ClosedRange<Double>]) -> Listened {
         #expect(d.at.isEmpty)
     }
 
+    @Test func aPauseNotKnownIsNoBreak() {
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        #expect(comebackAway(pausedAt: .distantPast, now: now, playing: false) == nil)
+        #expect(awayWords(comebackAway(pausedAt: .distantPast, now: now, playing: false)) == nil)
+        #expect(abs((comebackAway(pausedAt: now - 3 * 86_400, now: now, playing: false) ?? 0) - 3 * 86_400) < 0.001)
+        #expect(comebackAway(pausedAt: .distantPast, now: now, playing: true) == 0)
+        // A clock moved back is no break, not a negative one.
+        #expect(comebackAway(pausedAt: now + 60, now: now, playing: false) == 0)
+    }
+
     @Test func daysAway() {
         #expect(awayWords(3_600) == nil)
         #expect(awayWords(86_400) == "1 day away")

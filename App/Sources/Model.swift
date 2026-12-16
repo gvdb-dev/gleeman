@@ -209,6 +209,7 @@ import UIKit
         for book in all { seconds[book.id] = await places.place(for: book.id).seconds }
         books = all
         progress = seconds
+        comeback.keep(only: Set(all.map(\.id)))
         let unread = all.filter { castKinds[$0.id] == nil }.map { ($0.id, library.folder(for: $0.id).appending(path: Story.fileName)) }
         if !unread.isEmpty {
             let read = await Task.detached { unread.map { ($0.0, Story.kind(at: $0.1)) } }.value

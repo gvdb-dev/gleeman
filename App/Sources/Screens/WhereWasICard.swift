@@ -9,8 +9,8 @@ import UIKit
     private(set) var book: UUID?
     /// The catch-up, nil until it has been made.
     private(set) var catchUp: CatchUp?
-    /// Seconds since the pause that started the break; 0 while the book plays.
-    private(set) var away = 0.0
+    /// Seconds since the pause that started the break; 0 while the book plays, nil when that pause is not known.
+    private(set) var away: Double? = 0
     /// The book has heard words, so Where Was I? has something to show.
     private(set) var hasWords = false
     /// Names are shown: the book's Show Cast, or else its book rule.
@@ -45,7 +45,7 @@ import UIKit
         let paused = player.pausedAt, place = player.place
         asked += 1
         let ask = asked
-        let away = player.isPlaying ? 0 : max(0, Self.now.timeIntervalSince(paused))
+        let away = comebackAway(pausedAt: paused, now: Self.now, playing: player.isPlaying)
         let made = await Self.make(folder: model.library.folder(for: book.id), listened: player.listened, place: place, log: player.playLog,
                                    chapters: book.chapters, away: away, showCast: book.showCast)
         // A newer one was asked for meanwhile (a second move, or coming back to the app): it is the one to keep.
@@ -64,7 +64,7 @@ import UIKit
             dismissals.dismiss(book.id, now: paused)
             Settings.cardDismissals = dismissals
         }
-        await model.log.write("catch-up made", ["away": String(Int(away)), "card": String(made.due), "cues": String(made.catchUp.cues.count),
+        await model.log.write("catch-up made", ["away": away.map { String(Int($0)) } ?? "not known", "card": String(made.due), "cues": String(made.catchUp.cues.count),
                                                 "changed": String(made.catchUp.changed.count), "cast": String(made.castOn)])
     }
 
@@ -85,6 +85,15 @@ import UIKit
         Settings.cardDismissals = dismissals
     }
 
+    /// Books that are gone are let go of, so the record of cards put away stays small.
+    func keep(only books: Set<UUID>) {
+        var kept = dismissals
+        kept.keep(only: books)
+        guard kept != dismissals else { return }
+        dismissals = kept
+        Settings.cardDismissals = kept
+    }
+
     /// The book was played: the card goes.
     func played(_ id: UUID) { dismiss(id) }
 
@@ -94,15 +103,16 @@ import UIKit
     }
 
     @concurrent private nonisolated static func make(folder: URL, listened: Listened, place: Double, log: PlayLog, chapters: [Chapter],
-                                                     away: Double, showCast: Bool?) async -> (catchUp: CatchUp, hasWords: Bool, castOn: Bool, due: Bool) {
+                                                     away: Double?, showCast: Bool?) async -> (catchUp: CatchUp, hasWords: Bool, castOn: Bool, due: Bool) {
         let words = HeardWords.read(folder.appending(path: HeardWords.fileName))?.words ?? []
         // Missing before the story is first made: the catch-up then has no names. The listener's cast edits are made first,
         // so the names are the ones they gave.
         let story = Story.read(folder.appending(path: Story.fileName)), edits = CastEdits.read(folder.appending(path: CastEdits.fileName))
         let castOn = GleemanKit.castOn(showCast: showCast, kind: story?.kind)
-        let catchUp = GleemanKit.catchUp(story: story, words: words, listened: listened, place: place, log: log, chapters: chapters, away: away,
+        let catchUp = GleemanKit.catchUp(story: story, words: words, listened: listened, place: place, log: log, chapters: chapters, away: away ?? 0,
                                          castOn: castOn, edits: edits)
-        let due = GleemanKit.showsCard(away: away, words: words, place: place, listened: listened)
+        // With no pause known there is no break to come back from, so no card.
+        let due = away.map { GleemanKit.showsCard(away: $0, words: words, place: place, listened: listened) } ?? false
         return (catchUp, !words.isEmpty, castOn, due)
     }
 }

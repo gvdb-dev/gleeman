@@ -25,11 +25,20 @@ public struct CardDismissals: Codable, Equatable, Sendable {
     }
 }
 
-/// "3 days away", for someone away a day or more. Nil under a day.
-public func awayWords(_ away: Double) -> String? {
+/// "3 days away", for someone away a day or more. Nil under a day, and when how long is not known.
+public func awayWords(_ away: Double?) -> String? {
+    guard let away else { return nil }
     let days = Int(away / 86_400)
     guard days >= 1 else { return nil }
     return days == 1 ? "1 day away" : "\(days) days away"
+}
+
+/// How long since the pause that began a break: 0 while playing, nil when that pause is not known. A book whose place was
+/// never saved with a time has the distant past for its pause, which is not a break of 739,000 days.
+public func comebackAway(pausedAt: Date, now: Date, playing: Bool) -> Double? {
+    if playing { return 0 }
+    guard pausedAt > Date(timeIntervalSinceReferenceDate: 0) else { return nil }
+    return max(0, now.timeIntervalSince(pausedAt))
 }
 
 /// A line cut from the front, so its end shows: the whole line when it fits, or "…" and as many of its last words as fit.
