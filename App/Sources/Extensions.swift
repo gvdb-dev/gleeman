@@ -75,6 +75,4 @@ struct FetchProblem: Error {
 extension Feature {
     /// Choosing a sound for every book read by one narrator.
     static let narratorSound = Feature("narrator sound")
-    /// Words for a book with no EPUB, written down from its audio.
-    static let wordsFromAudio = Feature("words from audio")
 }

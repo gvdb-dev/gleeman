@@ -316,12 +316,12 @@ import UIKit
     // MARK: - Lining up
 
     /// Why lining up should wait. The words a listener is looking at are worth some battery; a whole book at 5% is not.
-    /// `charging` says whether the phone is on its charger, when that is known; otherwise the phone is asked.
-    func waiting(for book: Book, charging: Bool? = nil) -> String? {
+    /// The phone is asked each time whether it is on its charger, so a later unplugging is noticed.
+    func waiting(for book: Book) -> String? {
         if !canListen { return "Waiting for the phone to be ready" }
         if !model.library.hasAudio(book) { return "Waiting for the book" }
         let device = UIDevice.current
-        if !(charging ?? (device.batteryState != .unplugged)), device.batteryLevel >= 0, device.batteryLevel < 0.2 { return "Waiting for more battery" }
+        if device.batteryState == .unplugged, device.batteryLevel >= 0, device.batteryLevel < 0.2 { return "Waiting for more battery" }
         if ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue { return "Waiting for the phone to cool" }
         return nil
     }
