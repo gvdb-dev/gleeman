@@ -10,6 +10,9 @@ public struct HeardWords: Codable, Equatable, Sendable {
     public var done: Set<Int>
     /// True when the listener asked for the making to wait.
     public var paused: Bool
+    /// True when the listener pressed "Make the words", so the whole book is made, off the charger too. Nil when the making
+    /// was started for them (on the charger, or for the book they are listening to): then only what they heard is made on battery.
+    public var asked: Bool?
     /// The Mac the words were made on, when they came from VoxCarrel; nil for words made on this phone.
     public var from: String?
     /// The stretches heard so far, one for each piece finished, whether or not it held a word. Nil in a file from before they were kept.

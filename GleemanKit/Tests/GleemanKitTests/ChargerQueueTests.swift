@@ -23,19 +23,23 @@ struct ChargerQueueTests {
 }
 
 struct ChargerGateTests {
-    @Test func startsOnlyOnAKnownChargerWithNothingElseMaking() {
-        #expect(ChargerGate.mayStart(power: .charging, playing: false, openBookMaking: false))
-        #expect(ChargerGate.mayStart(power: .full, playing: false, openBookMaking: false))
-        #expect(!ChargerGate.mayStart(power: .unknown, playing: false, openBookMaking: false))
-        #expect(!ChargerGate.mayStart(power: .unplugged, playing: false, openBookMaking: false))
-        #expect(!ChargerGate.mayStart(power: .charging, playing: true, openBookMaking: false))
-        #expect(!ChargerGate.mayStart(power: .charging, playing: false, openBookMaking: true))
+    @Test func startsOnlyOnAKnownChargerWithNothingPlaying() {
+        #expect(ChargerGate.mayStart(power: .charging, playing: false))
+        #expect(ChargerGate.mayStart(power: .full, playing: false))
+        #expect(!ChargerGate.mayStart(power: .unknown, playing: false))
+        #expect(!ChargerGate.mayStart(power: .unplugged, playing: false))
+        #expect(!ChargerGate.mayStart(power: .charging, playing: true))
     }
 
     @Test func unknownPowerIsNotAReasonToStop() {
-        #expect(ChargerGate.stopReason(power: .unknown, playing: false, openBookMaking: false) == nil)
-        #expect(ChargerGate.stopReason(power: .unplugged, playing: false, openBookMaking: false) == "power removed")
-        #expect(ChargerGate.stopReason(power: .full, playing: true, openBookMaking: false) == "book opened")
-        #expect(ChargerGate.stopReason(power: .charging, playing: false, openBookMaking: true) == "book opened")
+        #expect(ChargerGate.stopReason(power: .unknown, playing: false, openedSince: false) == nil)
+        #expect(ChargerGate.stopReason(power: .unplugged, playing: false, openedSince: false) == "power removed")
+    }
+
+    @Test func onlyPlayingOrABookOpenedSinceStopsIt() {
+        // A book open and not playing, whose own words are being made, is the charger's to wait for: no reason to stop.
+        #expect(ChargerGate.stopReason(power: .charging, playing: false, openedSince: false) == nil)
+        #expect(ChargerGate.stopReason(power: .full, playing: true, openedSince: false) == "book playing")
+        #expect(ChargerGate.stopReason(power: .charging, playing: false, openedSince: true) == "book opened")
     }
 }

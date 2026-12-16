@@ -107,6 +107,10 @@ import UIKit
     var textSheet: UUID?
     /// Whether the cover screen is up.
     var showingCover = false
+    /// True once the app has opened the last book played for itself at launch.
+    private(set) var launched = false
+    /// The book the app opens for itself at launch, until that opening has been told of: it is not the listener's doing.
+    @ObservationIgnored var launchOpen: UUID?
     /// Each book's book rule for Cast, from its story; a book with no story yet has nil. Read once, and again when a story is made.
     private(set) var castKinds: [UUID: CastShown?] = [:]
     /// Seconds into each book, for the library's rings and shelf.
@@ -193,7 +197,11 @@ import UIKit
             await refresh()
             await takeInDocuments()
             await readSeries()
-            if let book = await library.latest(), library.hasAudio(book) { await player.open(book) }
+            if let book = await library.latest(), library.hasAudio(book) {
+                launchOpen = book.id
+                await player.open(book)
+            }
+            launched = true
             await syncFolders()
             await refreshMarks()
             stats.celebrateIfDue(playing: player.isPlaying, covered: showingCover)

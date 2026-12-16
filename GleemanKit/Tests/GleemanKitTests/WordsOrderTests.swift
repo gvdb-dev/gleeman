@@ -8,8 +8,31 @@ struct WordsOrderTests {
     let duration = 10 * hour
     let chapters = (0..<10).map { Chapter(title: "Chapter \($0 + 1)", start: Double($0) * hour) }
 
-    func next(made: [ClosedRange<Double>] = [], marks: [ClosedRange<Double>] = [], listened: Listened = Listened(), place: Double = 0) -> ClosedRange<Double>? {
-        WordsOrder.next(duration: duration, chapters: chapters, made: made, marks: marks, listened: listened, place: place)
+    func next(made: [ClosedRange<Double>] = [], marks: [ClosedRange<Double>] = [], listened: Listened = Listened(), place: Double = 0,
+              charging: Bool = true, asked: Bool = false) -> ClosedRange<Double>? {
+        WordsOrder.next(duration: duration, chapters: chapters, made: made, marks: marks, listened: listened, place: place, charging: charging, asked: asked)
+    }
+
+    @Test func offTheChargerOnlyMarksAndWhatWasListenedAreMade() throws {
+        let one = Self.hour, five = 5 * Self.hour, listened = heard(one, one + 2400)
+        // The marks and the listened stretch still come, on battery.
+        #expect(try #require(next(marks: [five...(five + 30)], listened: listened, place: 7 * Self.hour, charging: false)).contains(five))
+        let markMade = [(five - 300)...(five + 300)]
+        #expect(try #require(next(made: markMade, marks: [five...(five + 30)], listened: listened, place: 7 * Self.hour, charging: false)).lowerBound == one)
+        // With both made, the rest waits for the charger.
+        let both = markMade + [one...(one + 2400)]
+        #expect(next(made: both, marks: [five...(five + 30)], listened: listened, place: 7 * Self.hour, charging: false) == nil)
+        // On the charger, or when the listener asked for the whole book, the rest is made from the place.
+        #expect(next(made: both, marks: [five...(five + 30)], listened: listened, place: 7 * Self.hour, charging: true)?.lowerBound == 7 * Self.hour)
+        #expect(next(made: both, marks: [five...(five + 30)], listened: listened, place: 7 * Self.hour, charging: false, asked: true)?.lowerBound == 7 * Self.hour)
+        // A book never listened to, off the charger and not asked for, has nothing to make.
+        #expect(next(place: 0, charging: false) == nil)
+    }
+
+    @Test func aFileFromBeforeTheAskWasKeptIsNotAsked() throws {
+        let old = #"{"words":[],"done":[],"paused":false}"#
+        let read = try JSONDecoder().decode(HeardWords.self, from: Data(old.utf8))
+        #expect(read.asked == nil)
     }
 
     func heard(_ from: Double, _ to: Double) -> Listened {

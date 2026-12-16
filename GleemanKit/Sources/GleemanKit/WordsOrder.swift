@@ -1,7 +1,8 @@
 import Foundation
 
 /// In what order the words of a book are made from its audio: what the listener marked, then what was listened to,
-/// then the rest from where the book is up to, wrapping round to the start.
+/// then the rest from where the book is up to, wrapping round to the start. Off the charger only the first two are made:
+/// the rest waits for the charger, unless the listener asked for the whole book.
 public enum WordsOrder {
     /// The most seconds of a book made in one go.
     public static let longest = 300.0
@@ -10,8 +11,10 @@ public enum WordsOrder {
 
     /// The next stretch to make words for: at most 300 s, inside one chapter, on the same grid of pieces a chapter is cut into,
     /// and overlapping nothing in `made`. Nil when every second of the book is made.
-    /// `marks` and `listened` are in book seconds; `place` is where the book is now.
-    public static func next(duration: Double, chapters: [Chapter], made: [ClosedRange<Double>], marks: [ClosedRange<Double>], listened: Listened, place: Double) -> ClosedRange<Double>? {
+    /// `marks` and `listened` are in book seconds; `place` is where the book is now. `charging` says the phone is on its charger,
+    /// and `asked` that the listener pressed "Make the words": with neither, nil once the marks and what was listened to are made.
+    public static func next(duration: Double, chapters: [Chapter], made: [ClosedRange<Double>], marks: [ClosedRange<Double>], listened: Listened, place: Double,
+                            charging: Bool = true, asked: Bool = false) -> ClosedRange<Double>? {
         guard duration.isFinite, duration > 0 else { return nil }
         let done = merged(made, slack: slack), grid = grid(chapters: chapters, duration: duration)
         func stretch(from range: ClosedRange<Double>) -> ClosedRange<Double>? {
@@ -23,6 +26,7 @@ public enum WordsOrder {
         for heard in listened.stretches {
             if let found = stretch(from: heard) { return found }
         }
+        guard charging || asked else { return nil }
         let at = min(max(0, place.isFinite ? place : 0), duration)
         return stretch(from: at...duration) ?? stretch(from: 0...at)
     }
