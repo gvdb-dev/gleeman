@@ -54,6 +54,7 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
+        NSLocalNetworkUsageDescription: Lets a computer on your Wi-Fi send books to Gleeman.
         NSSpeechRecognitionUsageDescription: Turns the passages you mark into words, on this iPhone.
         CFBundleDocumentTypes:
           - CFBundleTypeName: Audiobook

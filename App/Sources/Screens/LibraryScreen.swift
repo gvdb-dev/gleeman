@@ -13,13 +13,11 @@ struct LibraryScreen: View {
     /// Whether the listening card shows at the bottom.
     @AppStorage("listeningCard") private var listeningCard = true
     @State private var query = ""
-    @State private var picking = false
     @State private var settings = false
     @State private var removing: Book?
     /// The series whose list is open, by its name.
     @State private var opened: String?
-    /// Whether the picker is choosing a folder to link, not files to add.
-    @State private var linking = false
+    @State private var adding = false
     @FocusState private var searching: Bool
 
     var body: some View {
@@ -38,11 +36,8 @@ struct LibraryScreen: View {
             }
             .animation(.snappy(duration: 0.25), value: model.queue.isEmpty)
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: linking ? [.folder] : [.audio, .data], allowsMultipleSelection: !linking) { result in
-            guard case .success(let urls) = result else { return }
-            if linking { if let folder = urls.first { Task { await model.link(folder) } } } else { Task { await model.add(urls, move: false) } }
-        }
         .sheet(isPresented: $settings) { SettingsScreen(model: model) }
+        .sheet(isPresented: $adding) { AddBooksScreen(model: model) }
         .sheet(isPresented: .init(get: { model.textSheet != nil && !model.showingCover }, set: { if !$0 { model.textSheet = nil } })) {
             if let book = model.books.first(where: { $0.id == model.textSheet }) { TextSheet(model: model, book: book) }
         }
@@ -68,7 +63,7 @@ struct LibraryScreen: View {
             } else {
                 round("gearshape", "Settings") { settings = true }
             }
-            AddMenu { folder in linking = folder; picking = true }.equatable()
+            round("plus", "Add books") { adding = true }
         }
         .frame(height: 52)
     }
@@ -84,12 +79,10 @@ struct LibraryScreen: View {
             Spacer()
             Text("Your books will be here.").font(.system(size: 30, design: .serif)).multilineTextAlignment(.center).padding(.bottom, 12)
             Text("Add audiobook files you own: M4B, M4A or MP3.").font(.system(size: 17)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.bottom, 26)
-            Button { linking = false; picking = true } label: {
+            Button { adding = true } label: {
                 Label("Add books", systemImage: "plus").font(.system(size: 17, weight: .semibold)).padding(.horizontal, 26).frame(height: 54)
                     .background(Color.primary, in: .capsule).foregroundStyle(Theme.ground)
             }
-            Button("Or link a folder, and its books stay where they are") { linking = true; picking = true }
-                .font(.system(size: 15, weight: .medium)).tint(.primary).padding(.top, 18)
             Text("You can also share a file to Gleeman from Files, or send one by AirDrop.").font(.system(size: 14)).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).padding(.top, 22)
             Spacer()
@@ -387,29 +380,6 @@ struct SortMenu: View {
             }
         } label: { roundLabel("arrow.up.arrow.down") }
         .accessibilityLabel("Sort")
-    }
-}
-
-/// Adding books: true for a folder to link, false for files to copy in.
-struct AddMenu: View, Equatable {
-    let choose: (Bool) -> Void
-
-    // The action only sets the library's own state, so a new one never needs a redraw.
-    nonisolated static func == (lhs: AddMenu, rhs: AddMenu) -> Bool { true }
-
-    var body: some View {
-        Menu {
-            Button { choose(false) } label: {
-                Text("Add files")
-                Text("Copied into Gleeman.")
-            }
-            Divider()
-            Button { choose(true) } label: {
-                Text("Link a folder")
-                Text("Books stay in their own folder.")
-            }
-        } label: { roundLabel("plus") }
-        .accessibilityLabel("Add books")
     }
 }
 

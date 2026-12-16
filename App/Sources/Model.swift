@@ -308,8 +308,11 @@ import UIKit
         return (library.folder(for: book.id).appending(path: book.files[index].name), book.offset(ofFile: index))
     }
 
-    /// Adds files to the library. Files that are parts of one book become one book. Says plainly why one was refused.
-    func add(_ urls: [URL], move: Bool) async {
+    /// Adds files to the library. Files that are parts of one book become one book. Says plainly why one was refused,
+    /// in an alert unless `quietly`, when the last refusal is only answered.
+    @discardableResult func add(_ urls: [URL], move: Bool, quietly: Bool = false) async -> (title: String, message: String)? {
+        var refusal: (title: String, message: String)?
+        func refuse(_ why: (title: String, message: String)) { refusal = why; if !quietly { importProblem = why } }
         let open = urls.filter { $0.startAccessingSecurityScopedResource() }
         defer { for url in open { url.stopAccessingSecurityScopedResource() } }
         for group in await books(in: urls) {
@@ -319,20 +322,22 @@ import UIKit
                     : try await Importer(library: library, reader: AVBookReader(precise: true)).add(together: group, move: move)
                 await log.write("book added", ["chapters": String(book.chapters.count), "files": String(book.files.count), "hours": String(format: "%.1f", book.duration / 3600)])
             } catch ImportError.protected {
-                importProblem = ("This file is protected", "\u{201C}\(name)\u{201D} has copy protection, so Gleeman cannot play it. Gleeman plays files without it, such as M4B and MP3.")
+                refuse(("This file is protected", "\u{201C}\(name)\u{201D} has copy protection, so Gleeman cannot play it. Gleeman plays files without it, such as M4B and MP3."))
                 await log.write("book refused", ["why": "protected"])
             } catch ImportError.notAudio {
-                importProblem = ("This file could not be added", "\u{201C}\(name)\u{201D} is not an audio file Gleeman can play.")
+                refuse(("This file could not be added", "\u{201C}\(name)\u{201D} is not an audio file Gleeman can play."))
                 await log.write("book refused", ["why": "not audio"])
             } catch ImportError.alreadyHere {
+                refusal = ("Already in your library", "")
                 await log.write("book refused", ["why": "already here"])
                 if move { for url in group { try? FileManager.default.removeItem(at: url) } }
             } catch {
-                importProblem = ("This file could not be added", "\u{201C}\(name)\u{201D}: \(error.localizedDescription)")
+                refuse(("This file could not be added", "\u{201C}\(name)\u{201D}: \(error.localizedDescription)"))
                 await log.write("book refused", ["why": "\(error)"])
             }
         }
         await refresh()
+        return refusal
     }
 
     /// Sorts files into books: files in one folder that are numbered parts of the same thing are one book, in order.

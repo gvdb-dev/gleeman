@@ -57,6 +57,8 @@ struct SettingsSection {
     var onLink: [@MainActor (Model, URL) -> Bool] = []
     /// Something that sits behind the whole app, to ask about what arrived from outside.
     var behind: (@MainActor (Model) -> AnyView)?
+    /// Ways in on the Add books sheet, such as VoxCarrel on a Mac or an Audiobookshelf server.
+    var addSources: [@MainActor (Model) -> [AddSource]] = []
     /// Called with each book's player item before it plays, for anything that works on the sound itself.
     var onItem: [(AVPlayerItem, Book) async -> Void] = []
 }
