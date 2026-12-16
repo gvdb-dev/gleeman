@@ -15,13 +15,17 @@ public enum Pauses {
     private static func db(_ x: Float) -> Float { 20 * log10(max(x, 1e-7)) }
 
     /// Frames are 10 ms. A frame is quiet when its level is at or below
-    /// max(floor + 8, min(speech - 35, floor + 29.5)) dB: 35 dB under the speech, but never less than 8 dB over
-    /// the floor and never more than about 30 dB over it (the research script's rule, so a noisy floor still
-    /// finds its pauses). One addition: never above 25 dB under the speech, so a file whose
-    /// 10th percentile is itself voice (under 10% quiet) does not count the voice as quiet. A pause is 150 ms or more of quiet frames. `offset` is added to every time, so they are book seconds.
-    /// Speech is the median of the 50 ms frame levels, and the floor is the 10th percentile of the 10 ms frame
-    /// levels, as in the research script. A file with no quiet frames has no pauses, but still has a loudness.
-    public static func find(in samples: [Float], rate: Double, offset: Double) -> (pauses: [ClosedRange<Double>], loudness: Loudness) {
+    /// max(floor + 8, min(speech - 35, floor + 29.5)) dB (the research script's rule): 35 dB under the speech,
+    /// but never less than 8 dB over the floor and never more than about 30 dB over it. A pause is 150 ms or more
+    /// of quiet frames. `offset` is added to every time, so they are book seconds.
+    ///
+    /// The floor is the 10th percentile of the 10 ms frame levels in `samples`, so `samples` must hold at least
+    /// 10% quiet frames for it to be valid. The research called this on a window of about 1.3 s around each cut
+    /// point (0.8 s before to 0.5 s after the first word, 0.2 s before to 1.0 s after the last), with `speech`
+    /// the clip body's level in dB (median of its 50 ms frames). Do the same: pass `speech`, and a window.
+    /// Without `speech` it is the median of the 50 ms frame levels in `samples`. If the floor is within 8 dB of
+    /// the speech there is nothing quiet to find, and there are no pauses (the loudness is still returned).
+    public static func find(in samples: [Float], rate: Double, offset: Double, speech given: Float? = nil) -> (pauses: [ClosedRange<Double>], loudness: Loudness) {
         let f = max(1, Int(0.01 * rate)), w = max(1, Int(0.05 * rate))
         var frames: [Float] = [], i = 0
         while i + f <= samples.count { frames.append(rms(samples[i..<i + f])); i += f }
@@ -29,8 +33,9 @@ public enum Pauses {
         i = 0
         while i + w <= samples.count { wide.append(rms(samples[i..<i + w])); i += w }
         guard !frames.isEmpty, !wide.isEmpty else { return ([], Loudness(speech: -140, floor: -140)) }
-        let speech = db(wide.sorted()[wide.count / 2]), floor = db(frames.sorted()[frames.count / 10])
-        let limit = min(speech - 25, max(floor + 8, min(speech - 35, floor + 29.5)))
+        let speech = given ?? db(wide.sorted()[wide.count / 2]), floor = db(frames.sorted()[frames.count / 10])
+        guard floor < speech - 8 else { return ([], Loudness(speech: speech, floor: floor)) }
+        let limit = max(floor + 8, min(speech - 35, floor + 29.5))
         var pauses: [ClosedRange<Double>] = [], start = -1
         func close(_ end: Int) {
             if start >= 0, end - start >= 15 {

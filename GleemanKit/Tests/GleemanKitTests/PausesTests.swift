@@ -15,21 +15,45 @@ import Testing
         (0..<Int(seconds * rate)).map { Float(sin(2 * Double.pi * 110 * Double($0) / rate)) * 0.02 }
     }
 
+    /// The research way: a window around the gap, and the clip's speech level (dB) passed in.
+    private func window(_ x: [Float], _ from: Double, _ to: Double) -> [Float] {
+        Array(x[Int(from * rate)..<Int(to * rate)])
+    }
+    private let voiceDB: Float = -17   // a 0.2 sine
+
     @Test func findsAPause() {
-        let r = Pauses.find(in: tone(2) + silence(0.4) + tone(2), rate: rate, offset: 0)
+        let x = tone(2) + silence(0.4) + tone(2)
+        let r = Pauses.find(in: window(x, 1.2, 3.2), rate: rate, offset: 1.2, speech: voiceDB)
         #expect(r.pauses.count == 1)
         #expect(abs(r.pauses[0].lowerBound - 2.0) <= 0.02)
         #expect(abs(r.pauses[0].upperBound - 2.4) <= 0.02)
     }
 
     @Test func ignoresAShortGap() {
-        let r = Pauses.find(in: tone(2) + silence(0.1) + tone(2), rate: rate, offset: 0)
-        #expect(r.pauses.isEmpty)
+        // Three 0.1 s gaps: 13% quiet frames, so the floor is valid, but none is 150 ms.
+        let x = tone(1) + silence(0.1) + tone(1) + silence(0.1) + tone(1) + silence(0.1) + tone(1)
+        #expect(Pauses.find(in: x, rate: rate, offset: 0).pauses.isEmpty)
     }
 
     @Test func offsetMakesBookSeconds() {
-        let r = Pauses.find(in: tone(2) + silence(0.4) + tone(2), rate: rate, offset: 100)
+        let x = tone(2) + silence(0.4) + tone(2)
+        let r = Pauses.find(in: window(x, 1.2, 3.2), rate: rate, offset: 100 + 1.2, speech: voiceDB)
         #expect(abs(r.pauses[0].lowerBound - 102.0) <= 0.02)
+    }
+
+    @Test func pausesInAMusicBedAreFound() {
+        // Voice over a bed 20 dB down; the gaps hold the bed alone. Called as the research did.
+        let total = 4.0, under = bed(total), voice = tone(total)
+        var x = under
+        for i in 0..<x.count {
+            let t = Double(i) / rate
+            if t < 2.0 || t >= 2.4 { x[i] += voice[i] }
+        }
+        let r = Pauses.find(in: window(x, 1.4, 2.9), rate: rate, offset: 1.4, speech: voiceDB)
+        #expect(Pauses.musicBed(r.loudness))
+        #expect(r.pauses.count == 1)
+        #expect(abs(r.pauses[0].lowerBound - 2.0) <= 0.02)
+        #expect(abs(r.pauses[0].upperBound - 2.4) <= 0.02)
     }
 
     @Test func noQuietFramesGivesNoPausesButALoudness() {
