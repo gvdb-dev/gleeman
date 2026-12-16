@@ -200,6 +200,8 @@ import SwiftUI
             // A run resting until the charger looks again at once.
             if phase == .resting { stopRun() }
             run(model, book.id, afterCharger: !byCharger)
+            // Asked by the listener while the charger is on another book: it gives way at its next piece.
+            if asked, !byCharger { WordsOnCharger.shared.listenerAsked() }
         }
     }
 
@@ -245,6 +247,7 @@ import SwiftUI
             // A run resting until the charger looks again at once, now that what failed may be tried again.
             if phase == .resting { stopRun() }
             run(model, book.id)
+            WordsOnCharger.shared.listenerAsked()
         }
     }
 

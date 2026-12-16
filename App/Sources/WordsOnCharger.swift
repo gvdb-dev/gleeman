@@ -13,6 +13,8 @@ import SwiftUI
     @ObservationIgnored private var task: Task<Void, Never>?
     /// Goes up each time the listener opens a book, so a run that began before knows to give way.
     @ObservationIgnored private var opens = 0
+    /// The listener asked for the open book's words while this run was on another book.
+    @ObservationIgnored private var yieldAsked = false
 
     /// Registers the background task, and gives way when the listener opens a book. The book the app opens for itself at launch,
     /// the last one played, is not the listener's doing: a run on the charger goes on through it, and takes it as the open book.
@@ -126,39 +128,64 @@ import SwiftUI
     }
 
     private func go(_ model: Model, why: String, stop: @escaping @MainActor () -> Bool, began: Int) async {
+        // At launch the phone is asked whether it can turn speech into words: the run waits for the answer, a minute at most.
+        for _ in 0..<120 where !model.transcriberKnown && !stop() && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(500)) }
         guard model.readAlong.canListen else { return }
         let words = WordsFromAudio.shared
-        // The open book first, while it is not playing. Its own making is handed it, beginning at once, and waited for, so two never listen at once.
-        if let open = model.player.book, ChargerQueue.books(model.books).contains(open.id), !stop(), !Task.isCancelled,
-           await words.load(model, open.id)?.paused != true {
-            let before = await words.measure(model, open)
-            await words.start(model, open, charging: true, byCharger: true)
-            while words.making(model, open.id), !stop(), !Task.isCancelled {
-                // Begun again meanwhile to wait for the charger, as when the book's opening is told of late: handed back at once.
-                if words.phase == .waiting { words.handOver(model, open.id) }
-                try? await Task.sleep(for: .seconds(1))
-            }
-            let after = await words.measure(model, open)
-            let reason = stopping(model, began) ?? (Task.isCancelled ? "task ended" : "done or waiting")
-            await model.log.write("words on charger", ["book": open.id.uuidString, "open": "true", "seconds": String(Int(max(0, after - before))), "started": why, "stopped": reason])
+        // The open book first, while it is not playing.
+        yieldAsked = false
+        if let open = model.player.book, ChargerQueue.books(model.books).contains(open.id) {
+            await take(open, model, why: why, stop: stop, began: began)
         }
+        yieldAsked = false
         var pending: Task<Void, Never>?
         for id in ChargerQueue.books(model.books) {
             if stop() || Task.isCancelled { break }
             guard let book = await model.library.book(id), id != model.player.book?.id else { continue }
             if let kept = await words.load(model, book.id), kept.paused { continue }
             await words.start(model, book, charging: true)
-            let (seconds, ended) = await words.makeAway(model, book, stop: stop)
-            // Not waited for here, so the next book is not held up: it is made once at most, however often it is asked.
-            // The making of this book has ended, so any new words at all are put in its story.
-            pending = StoryService.shared.ask(model, book, .ended)
-            let reason = stopping(model, began) ?? (Task.isCancelled ? "task ended" : ended)
-            await model.log.write("words on charger", ["book": id.uuidString, "seconds": String(Int(seconds)), "started": why, "stopped": reason])
+            while true {
+                // The listener asking for the open book's words ends this book's turn at the piece in hand.
+                let (seconds, ended) = await words.makeAway(model, book, stop: { [self] in stop() || yieldAsked })
+                // Not waited for here, so the next book is not held up: it is made once at most, however often it is asked.
+                // The making of this book has ended, so any new words at all are put in its story.
+                pending = StoryService.shared.ask(model, book, .ended)
+                let reason = stopping(model, began) ?? (Task.isCancelled ? "task ended" : yieldAsked ? "gave way to the open book" : ended)
+                await model.log.write("words on charger", ["book": id.uuidString, "seconds": String(Int(seconds)), "started": why, "stopped": reason])
+                guard yieldAsked, !stop(), !Task.isCancelled else { break }
+                // The open book's own making goes first, then this book carries on.
+                yieldAsked = false
+                if let open = model.player.book { await take(open, model, why: why, stop: stop, began: began) }
+                yieldAsked = false
+                if stop() || Task.isCancelled { break }
+            }
         }
         // A run that ends of itself is over when the last story asked for is made, so the system does not stop it part way.
         // One that was stopped (a book opened or played, the charger out, the time up) gives way at once.
         guard !stop(), !Task.isCancelled else { return }
         await pending?.value
         await StoryService.shared.settled()
+    }
+
+    /// The open book's own making is handed it, beginning at once, and waited for, so two never listen at once.
+    private func take(_ open: Book, _ model: Model, why: String, stop: @escaping @MainActor () -> Bool, began: Int) async {
+        let words = WordsFromAudio.shared
+        guard !stop(), !Task.isCancelled, await words.load(model, open.id)?.paused != true else { return }
+        let before = await words.measure(model, open)
+        await words.start(model, open, charging: true, byCharger: true)
+        while words.making(model, open.id), !stop(), !Task.isCancelled {
+            // Begun again meanwhile to wait for the charger, as when the book's opening is told of late: handed back at once.
+            if words.phase == .waiting { words.handOver(model, open.id) }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        let after = await words.measure(model, open)
+        let reason = stopping(model, began) ?? (Task.isCancelled ? "task ended" : "done or waiting")
+        await model.log.write("words on charger", ["book": open.id.uuidString, "open": "true", "seconds": String(Int(max(0, after - before))), "started": why, "stopped": reason])
+    }
+
+    /// The listener asked for the open book's words (Make the words, Make the rest now, Carry on) while a run is going:
+    /// it finishes the piece in hand for the book it is on, gives way to the open book, and then carries on.
+    func listenerAsked() {
+        if task != nil { yieldAsked = true }
     }
 }
