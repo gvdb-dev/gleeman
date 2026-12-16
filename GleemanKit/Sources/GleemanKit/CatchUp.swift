@@ -114,8 +114,10 @@ public func catchUp(story: Story?, words: [TimedWord], listened: Listened, place
                        hereLines: here.map(\.text), sceneReplay: sceneReplay)
     }
 
-    let mentions = Dictionary(story.people.map { ($0.id, $0.mentions.filter(heard.has).sorted()) }, uniquingKeysWith: { a, _ in a })
-    let names = heardNames(story.people, heard: heard)
+    // A mention counts where its name was heard, not only its line's start.
+    let book = HeardBook(words: words.isEmpty ? nil : words, listened: listened, place: place)
+    let mentions = Dictionary(story.people.map { ($0.id, book.mentions($0).map(\.t).sorted()) }, uniquingKeysWith: { a, _ in a })
+    let names = heardNames(story.people, book: book)
     let lastPlayed = log.open.flatMap { $0.kind == .played ? $0 : nil } ?? log.visits.last { $0.kind == .played }
     let session = lastPlayed.map { min($0.from, $0.to)...max($0.from, $0.to) }
 

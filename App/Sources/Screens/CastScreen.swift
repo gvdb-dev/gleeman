@@ -376,7 +376,7 @@ private struct SplitSheet: View {
     let book: Book
     let member: CastEntry
     let load: CastLoad
-    let split: ([String], String) -> Void
+    let split: ([String], String?) -> Void
     @State private var ticked: Set<String> = []
     @State private var name = ""
     /// Set once the listener types a name, so ticking no longer changes it.
@@ -433,7 +433,8 @@ private struct SplitSheet: View {
                 .background(Theme.card, in: .rect(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hair))
                 .padding(.top, 6)
                 pill("Split off \(n) \(n == 1 ? "spelling" : "spellings")", enabled: n > 0 && n < spellings.count && !name.trimmingCharacters(in: .whitespaces).isEmpty) {
-                    split(spellings.map(\.spelling).filter(ticked.contains), name)
+                    // A name made up here is not kept: the person is named from their heard spellings as they come.
+                    split(spellings.map(\.spelling).filter(ticked.contains), typed ? name : nil)
                 }
                 .padding(.top, 16)
                 Text("Kept with this book. Merge them again to undo.").font(.system(size: 12.5)).foregroundStyle(.secondary)

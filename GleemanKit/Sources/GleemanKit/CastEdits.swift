@@ -13,11 +13,25 @@ public struct CastEdits: Codable, Equatable, Sendable {
     public var merged: [[String]]
     /// Spellings taken out of whoever holds them into a person of their own, after the merges.
     public var split: [[String]]
+    /// Spellings that name whoever holds the first of them, when not all of that person's do: a person picked in a merge made
+    /// as a split keeps being named from its own spellings.
+    public var namedFrom: [[String]]
 
-    public init(names: [String: String] = [:], merged: [[String]] = [], split: [[String]] = []) {
+    public init(names: [String: String] = [:], merged: [[String]] = [], split: [[String]] = [], namedFrom: [[String]] = []) {
         self.names = names
         self.merged = merged
         self.split = split
+        self.namedFrom = namedFrom
+    }
+
+    private enum CodingKeys: String, CodingKey { case names, merged, split, namedFrom }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        names = try c.decodeIfPresent([String: String].self, forKey: .names) ?? [:]
+        merged = try c.decodeIfPresent([[String]].self, forKey: .merged) ?? []
+        split = try c.decodeIfPresent([[String]].self, forKey: .split) ?? []
+        namedFrom = try c.decodeIfPresent([[String]].self, forKey: .namedFrom) ?? []
     }
 
     /// The people with the edits made: merges first, then splits, then names. In rank order, as the story has them.
@@ -64,6 +78,10 @@ public struct CastEdits: Codable, Equatable, Sendable {
             person.name = displayName(person.spellings)
             out = out.indices.filter { !gone.contains($0) }.map { out[$0] }
             out.append(person)
+        }
+        for from in namedFrom {
+            guard let first = from.first, let i = out.firstIndex(where: { $0.spellings[first] != nil }) else { continue }
+            out[i].nameFrom = from.filter { out[i].spellings[$0] != nil }
         }
         for i in out.indices {
             if let name = Self.ordered(out[i]).lazy.compactMap({ names[$0] }).first {
@@ -163,8 +181,18 @@ public struct CastEdits: Codable, Equatable, Sendable {
         func exact(_ e: CastEdits) -> Bool {
             e.apply(to: people).first { $0.spellings[lead] != nil }.map { Set($0.spellings.keys) == all } ?? false
         }
-        // Only names the listener typed are kept: the one picked is named from its own spellings, as heard.
-        self = [base, joined].first(where: exact) ?? own
+        base.namedFrom = base.namedFrom.map { $0.filter { !mine.contains($0) } }.filter { !$0.isEmpty }
+        joined.namedFrom = base.namedFrom
+        own.namedFrom = base.namedFrom
+        // Only names the listener typed are kept: the one picked is named from its own spellings, as heard. Made as a split,
+        // that is written down, since a split person is otherwise named from all its spellings.
+        if let found = [base, joined].first(where: exact) {
+            self = found
+        } else {
+            own.namedFrom.removeAll { $0.first.map(Set(into.spellings.keys).contains) == true }
+            own.namedFrom.append(Self.ordered(into))
+            self = own
+        }
     }
 
     /// Takes these spellings out of `from` into a person of their own, called `named` when the listener gave a name (from the
@@ -178,6 +206,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
         let restLead = Self.ordered(from).first { !moving.contains($0) }!
         var base = self
         base.split = base.split.map { $0.filter { !moving.contains($0) } }.filter { !$0.isEmpty }
+        base.namedFrom = base.namedFrom.map { $0.filter { !moving.contains($0) } }.filter { !$0.isEmpty }
         for s in moving { base.names[s] = nil }
         var unmerged = base
         unmerged.merged = unmerged.merged.map { $0.filter { !moving.contains($0) } }.filter { $0.count >= 2 }
@@ -324,7 +353,8 @@ struct HeardBook {
     func has(_ t: Double, _ spelling: String) -> Bool {
         guard heard.has(t) else { return false }
         guard hasWords else { return true }
-        guard let line = line(at: t) else { return false }
+        // Where the words have no line there is nothing to tell by: its start was heard.
+        guard let line = line(at: t) else { return Self.find(t, in: whole) == nil }
         if spelling.isEmpty || Self.names(line.text, spelling) { return true }
         // A spelling the words never had: count it only when the whole line was heard.
         guard let full = Self.find(t, in: whole) else { return false }
@@ -355,13 +385,31 @@ struct HeardBook {
         let said = CastEdits.said(p)
         return zip(p.mentions, said).filter { has($0.0, $0.1) }.map { ($0.0, $0.1) }
     }
+
+    /// For a story file that did not keep the spelling of each mention: the person's spelling found in the words heard of
+    /// the mention's line, the longest where several are, nil where none is or no words were given.
+    func found(_ t: Double, of p: Person) -> String? {
+        guard hasWords, let line = line(at: t) else { return nil }
+        return CastEdits.ordered(p).filter { Self.names(line.text, $0) }
+            .max { a, b in a.count != b.count ? a.count < b.count : a > b }
+    }
 }
 
 /// The name to show for a person from these heard mentions: a name the listener typed; else the book's name rule over the
-/// spellings heard (those that name the person, where a merge says which); else, for a story file without spellings, the
-/// person's most said single-word spelling.
-func heardName(_ p: Person, _ said: [(t: Double, spelling: String)]) -> String {
+/// spellings heard (those that name the person, where a merge says which); else, for a story file without spellings, the most
+/// said single-word spelling in the words heard at their mentions, or the first found there, or the person's most said
+/// single-word spelling when no words were given.
+func heardName(_ p: Person, _ said: [(t: Double, spelling: String)], book: HeardBook? = nil) -> String {
     if p.typedName { return p.name }
+    if let book, !said.isEmpty, said.allSatisfy({ $0.spelling.isEmpty }) {
+        let found = said.sorted { $0.t < $1.t }.compactMap { book.found($0.t, of: p) }
+        if !found.isEmpty {
+            var counts: [String: Int] = [:]
+            for f in found where Spelling.words(f).count == 1 { counts[f, default: 0] += 1 }
+            let first = Dictionary(found.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+            return counts.max { a, b in a.value != b.value ? a.value < b.value : first[a.key]! > first[b.key]! }?.key ?? found[0]
+        }
+    }
     var counts: [String: Int] = [:]
     for s in said where !s.spelling.isEmpty { counts[s.spelling, default: 0] += 1 }
     if let from = p.nameFrom {
@@ -387,7 +435,7 @@ public func castEntries(_ story: Story, listened: Listened, place: Double, edits
     let book = HeardBook(words: words, listened: listened, place: place)
     var people = edited.people
     let said = people.map { book.mentions($0) }
-    for i in people.indices { people[i].name = heardName(people[i], said[i]) }
+    for i in people.indices { people[i].name = heardName(people[i], said[i], book: book) }
     let times = said.map { $0.map(\.t) }
     var shared = [[Int: Int]](repeating: [:], count: people.count)
     for scene in edited.scenes {
@@ -449,11 +497,8 @@ public func heardSpellings(_ person: Person, listened: Listened, place: Double, 
 }
 
 /// The name each person is shown by in what was heard before the place, by id: as Cast shows them.
-func heardNames(_ people: [Person], heard: Heard) -> [Int: String] {
-    Dictionary(people.map { p in
-        let said = zip(p.mentions, CastEdits.said(p)).filter { heard.has($0.0) }.map { (t: $0.0, spelling: $0.1) }
-        return (p.id, heardName(p, said))
-    }, uniquingKeysWith: { a, _ in a })
+func heardNames(_ people: [Person], book: HeardBook) -> [Int: String] {
+    Dictionary(people.map { p in (p.id, heardName(p, book.mentions(p), book: book)) }, uniquingKeysWith: { a, _ in a })
 }
 
 extension Story {
