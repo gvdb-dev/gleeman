@@ -62,6 +62,8 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     public var readsAlong: Bool?
     /// A sound VoxCarrel suggests for this book. Shown in the Sound panel, and never played until the listener picks it.
     public var suggested: Sound?
+    /// The listener's own choice to show Cast for this book, or not. Nil means the book rule decides.
+    public var showCast: Bool?
 
     public init(id: UUID = UUID(), title: String, author: String, narrator: String, series: String? = nil, seriesNumber: Double? = nil,
                 files: [BookFile], chapters: [Chapter], hasCover: Bool, added: Date = .now, lastPlayed: Date? = nil,

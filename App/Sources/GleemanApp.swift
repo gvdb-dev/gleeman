@@ -22,7 +22,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         model.start()
     }
 
-    var body: some Scene {
+    // SwiftUI's, not GleemanKit's story scene.
+    var body: some SwiftUI.Scene {
         WindowGroup {
             if let model = Model.shared {
                 Root(model: model)

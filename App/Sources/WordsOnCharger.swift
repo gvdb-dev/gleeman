@@ -128,6 +128,8 @@ import SwiftUI
             if let kept = words.kept(model, book), kept.paused { continue }
             await words.start(model, book, charging: true)
             let (seconds, ended) = await words.makeAway(model, book, stop: stop)
+            // Not waited for, so the next book is not held up: it is made once at most, however often it is asked.
+            Task { await StoryService.shared.rebuild(model, book) }
             let reason = stopping(model, began) ?? (Task.isCancelled ? "task ended" : ended)
             await model.log.write("words on charger", ["book": id.uuidString, "seconds": String(Int(seconds)), "started": why, "stopped": reason])
         }

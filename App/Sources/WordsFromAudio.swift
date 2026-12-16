@@ -120,6 +120,7 @@ import SwiftUI
         }
         failed[book.id] = nil
         changes += 1
+        Task { await StoryService.shared.rebuild(model, book) }
         return true
     }
 
@@ -238,6 +239,8 @@ import SwiftUI
             try Task.checkCancellation()
             await model.readAlong.show(kept, of: book, working: kept.paused ? nil : chapter, resting: kept.paused ? "Paused. Carry on from the book\u{2019}s text in the library." : nil)
             await model.log.write("words made", ["from": String(Int(stretch.lowerBound)), "seconds": String(Int(stretch.upperBound - stretch.lowerBound)), "took": String(format: "%.1f", Date.now.timeIntervalSince(began))])
+            // Not waited for: the story is made beside the words, and the next piece need not wait for it.
+            Task { await StoryService.shared.rebuild(model, book) }
             return true
         } catch is CancellationError {
             return nil

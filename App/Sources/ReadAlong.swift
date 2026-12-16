@@ -258,6 +258,9 @@ import UIKit
         return text.sentences(markedBy: marks.map { $0.start...max($0.start, $0.end) }, map: map)
     }
 
+    /// A book's map between its voice and its EPUB as far as it is kept, whether or not the book is open. Nil for one with nothing lined up.
+    func savedMap(_ book: UUID) async -> TextMap? { await store.map(book) }
+
     // MARK: - Words made from the audio
 
     /// Says a book's words are the ones heard in its audio, kept beside it. Making them is not done here.
