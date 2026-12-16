@@ -33,7 +33,7 @@ enum SleepLength: Equatable {
     /// The stretches of the open book that were played, never including what a jump or skip passed over.
     private(set) var listened = Listened()
     /// Where the stretch being played now began, or was last counted to.
-    @ObservationIgnored private var stretchStart: Double?
+    @ObservationIgnored private var stretch = ListeningStretch()
 
     @ObservationIgnored var onPlay: () -> Void = {}
     @ObservationIgnored var onPause: () -> Void = {}
@@ -140,7 +140,7 @@ enum SleepLength: Equatable {
             listened = Listened()
             listened.firstOpen(at: place)
         }
-        stretchStart = nil
+        stretch = ListeningStretch()
         speed = book.speed ?? Settings.defaultSpeed
         sleep(nil)
         artwork = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path).map(Self.artwork)
@@ -402,14 +402,13 @@ enum SleepLength: Equatable {
 
     /// Counts the stretch played so far and ends it. A jump or skip ends one; what it passes over is never added.
     private func endStretch() {
-        if let start = stretchStart { listened.add(from: start, to: place) }
-        stretchStart = nil
+        if let span = stretch.end(at: place, speed: speed) { listened.add(from: span.lowerBound, to: span.upperBound) }
     }
 
     private func move(to seconds: Double) {
         endStretch()
         place = seconds
-        if isPlaying { stretchStart = seconds }
+        if isPlaying { stretch.begin(at: seconds) }
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         showNowPlaying()
     }
@@ -420,8 +419,7 @@ enum SleepLength: Equatable {
         place = seconds
         hear(seconds, in: &heard)
         playLog.reached(seconds, now: .now)
-        if let start = stretchStart { listened.add(from: start, to: seconds) }
-        stretchStart = seconds
+        if let span = stretch.reached(seconds, speed: speed) { listened.add(from: span.lowerBound, to: span.upperBound) }
         if Int(seconds * 2) % 10 == 0 { Task { await save() } }
         if chapter != chapterBefore {
             // The chapter-end timer stops at the join, not a moment into the next chapter.
@@ -461,7 +459,7 @@ enum SleepLength: Equatable {
         isPlaying = now
         if now {
             playLog.started(at: place, now: .now, car: inCar)
-            stretchStart = place
+            stretch.begin(at: place)
         } else {
             stopped = .now
             pausedAt = .now

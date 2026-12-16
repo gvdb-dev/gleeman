@@ -55,3 +55,33 @@ public struct Listened: Codable, Equatable, Sendable {
         try JSONEncoder().encode(self).write(to: url, options: .atomic)
     }
 }
+
+/// Follows one run of playing and says which spans were really played.
+/// A time that is not one step on from the last is a jump, or a stale time from before one: it restarts the run and adds nothing.
+public struct ListeningStretch: Equatable, Sendable {
+    /// The most book seconds one tick may move, per second of playing speed.
+    public static let stepPerSpeed = 1.5
+
+    /// Where the run began or was last counted to; nil when no run is going.
+    public private(set) var last: Double?
+
+    public init() {}
+
+    /// A run begins at `place`.
+    public mutating func begin(at place: Double) { last = place }
+
+    /// The player reached `time`. Returns the span just played, or nil when there is none to add.
+    public mutating func reached(_ time: Double, speed: Double) -> ClosedRange<Double>? {
+        guard let from = last else { return nil }
+        last = time
+        guard time.isFinite, from.isFinite, time > from, time - from <= Self.stepPerSpeed * max(speed, 1) else { return nil }
+        return from...time
+    }
+
+    /// The run ends at `place`. Returns the span not yet counted, or nil.
+    public mutating func end(at place: Double, speed: Double) -> ClosedRange<Double>? {
+        let span = reached(place, speed: speed)
+        last = nil
+        return span
+    }
+}
