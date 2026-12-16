@@ -62,7 +62,9 @@ import GleemanKit
         doneSeen[book.id] = seen
         let chapterDone = !heard.done.subtracting(seen).isEmpty
         let madeFrom = old?.madeFrom ?? 0
-        guard heard.words.count - madeFrom >= Self.newWords || heard.words.count < madeFrom || chapterDone else { return }
+        // A story made the old way, without the spelling of each mention, is made again.
+        let older = (old?.version ?? Story.currentVersion) < Story.currentVersion
+        guard heard.words.count - madeFrom >= Self.newWords || heard.words.count < madeFrom || chapterDone || older else { return }
         if !namesReady { namesReady = await prepareNames() }
         guard namesReady else {
             await model.log.write("story waits", ["why": "name model not ready"])

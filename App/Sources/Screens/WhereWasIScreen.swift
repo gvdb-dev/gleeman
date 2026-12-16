@@ -11,7 +11,7 @@ struct WhereWasIScreen: View {
     let back: () -> Void
     /// Closes the sheet, after a jump, so the way back shows on the cover.
     let done: () -> Void
-    /// Opens a person in Cast, by name. `WhereWasIWithCast` fills it in.
+    /// Opens a person in Cast, by one of their spellings. `WhereWasIWithCast` fills it in.
     var openPerson: (String) -> Void = { _ in }
 
     private static let soft = Color.secondary
@@ -73,7 +73,7 @@ struct WhereWasIScreen: View {
                     .padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 4)
                 VStack(spacing: 0) {
                     ForEach(Array(catchUp.changed.enumerated()), id: \.offset) { index, change in
-                        changeRow(change)
+                        changeRow(change, spelling: index < catchUp.changedPeople.count ? catchUp.changedPeople[index] : nil)
                         if index < catchUp.changed.count - 1 { Divider() }
                     }
                 }
@@ -83,13 +83,13 @@ struct WhereWasIScreen: View {
         }
     }
 
-    @ViewBuilder private func changeRow(_ change: Change) -> some View {
+    @ViewBuilder private func changeRow(_ change: Change, spelling: String?) -> some View {
         switch change {
         case .new(let name):
-            changeLine("plus", Color(red: 0.890, green: 0.937, blue: 0.902), Color(red: 0.184, green: 0.416, blue: 0.247), "New: ", name, person: name)
+            changeLine("plus", Color(red: 0.890, green: 0.937, blue: 0.902), Color(red: 0.184, green: 0.416, blue: 0.247), "New: ", name, person: spelling)
         case .back(let name, let chapters):
             changeLine("arrow.uturn.backward", Color(red: 0.902, green: 0.925, blue: 0.953), Color(red: 0.212, green: 0.341, blue: 0.478),
-                       "Back after \(chapters) \(chapters == 1 ? "chapter" : "chapters"): ", name, person: name)
+                       "Back after \(chapters) \(chapters == 1 ? "chapter" : "chapters"): ", name, person: spelling)
         case .together(let a, let b):
             changeLine("arrow.left.arrow.right", Color(red: 0.937, green: 0.914, blue: 0.953), Color(red: 0.369, green: 0.247, blue: 0.471),
                        "First scenes together: ", "\(a) and \(b)", person: nil)

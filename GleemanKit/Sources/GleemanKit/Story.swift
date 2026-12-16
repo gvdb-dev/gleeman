@@ -55,6 +55,9 @@ public struct Story: Codable, Equatable, Sendable {
     /// A silence this long or longer between two words starts a new scene.
     static let sceneGap = 2.5
 
+    /// How the story was made. A story file from an older way is made again: version 2 keeps the spelling of each mention.
+    public static let currentVersion = 2
+    public var version: Int
     public var people: [Person]
     public var scenes: [Scene]
     public var links: [Link]
@@ -66,7 +69,9 @@ public struct Story: Codable, Equatable, Sendable {
     /// True once `music` has been measured, which is done once for each book. False in a file from before it was kept.
     public var musicMeasured: Bool
 
-    public init(people: [Person], scenes: [Scene], links: [Link], kind: CastShown, madeFrom: Int, music: Bool, musicMeasured: Bool = false) {
+    public init(people: [Person], scenes: [Scene], links: [Link], kind: CastShown, madeFrom: Int, music: Bool, musicMeasured: Bool = false,
+                version: Int = Story.currentVersion) {
+        self.version = version
         self.people = people
         self.scenes = scenes
         self.links = links
@@ -76,7 +81,7 @@ public struct Story: Codable, Equatable, Sendable {
         self.musicMeasured = musicMeasured
     }
 
-    private enum CodingKeys: String, CodingKey { case people, scenes, links, kind, madeFrom, music, musicMeasured }
+    private enum CodingKeys: String, CodingKey { case version, people, scenes, links, kind, madeFrom, music, musicMeasured }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -87,6 +92,7 @@ public struct Story: Codable, Equatable, Sendable {
         madeFrom = try c.decode(Int.self, forKey: .madeFrom)
         music = try c.decode(Bool.self, forKey: .music)
         musicMeasured = try c.decodeIfPresent(Bool.self, forKey: .musicMeasured) ?? false
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
     }
 
     /// The story of these words. `hits` are `StoryNames.hits` for the words' lines. Slow on a whole book: never on the main thread.

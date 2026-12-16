@@ -548,7 +548,7 @@ struct ChapterList: View {
             .presentationDragIndicator(.visible)
             .task(id: "\(book.id) \(book.showCast.map(String.init) ?? "rule")") {
                 castLoad = await CastLoad.load(folder: model.library.folder(for: book.id), listened: player.listened, place: player.place,
-                                               showCast: book.showCast, lines: false)
+                                               showCast: book.showCast, passages: false)
             }
         }
     }

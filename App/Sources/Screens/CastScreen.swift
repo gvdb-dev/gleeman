@@ -4,26 +4,25 @@ import SwiftUI
 /// What Cast is made from for a book: who's who so far, with the listener's edits made, from what was heard before the place.
 struct CastLoad: Sendable {
     var state: CastState
-    var members: [CastMember]
+    /// Everyone heard so far, with their passages and spellings, all made here off the main actor.
+    var members: [CastEntry]
     /// The story's people before the edits, which the edits are made against.
     var people: [Person]
     var edits: CastEdits
-    /// The heard lines before the place, for the passages. Empty when not asked for.
-    var lines: [StoryNames.Line]
-    var listened: Listened
     var place: Double
 
-    /// Reads the book's story and edits, and its heard words when `lines` is asked for, off the main actor.
-    @concurrent nonisolated static func load(folder: URL, listened: Listened, place: Double, showCast: Bool?, lines: Bool) async -> CastLoad {
+    /// Reads the book's story, edits and heard words off the main actor, and makes everything Cast shows. `passages` only for
+    /// the Cast screen itself: the Chapters row needs the count alone.
+    @concurrent nonisolated static func load(folder: URL, listened: Listened, place: Double, showCast: Bool?, passages: Bool) async -> CastLoad {
         let story = Story.read(folder.appending(path: Story.fileName))
         let edits = CastEdits.read(folder.appending(path: CastEdits.fileName))
         let state = castState(showCast: showCast, kind: story?.kind)
-        let members = story.map { castSoFar($0, listened: listened, place: place, edits: edits) } ?? []
-        var heard: [StoryNames.Line] = []
-        if lines, state == .shown, let words = HeardWords.read(folder.appending(path: HeardWords.fileName))?.words {
-            heard = heardLines(words, listened: listened, place: place)
+        var members: [CastEntry] = []
+        if let story, state == .shown {
+            let words = HeardWords.read(folder.appending(path: HeardWords.fileName))?.words
+            members = castEntries(story, listened: listened, place: place, edits: edits, words: words, passages: passages)
         }
-        return CastLoad(state: state, members: members, people: story?.people ?? [], edits: edits, lines: heard, listened: listened, place: place)
+        return CastLoad(state: state, members: members, people: story?.people ?? [], edits: edits, place: place)
     }
 
     /// Keeps these edits beside the book's story, off the main actor.
@@ -58,7 +57,7 @@ struct WhereWasIWithCast: View {
 struct CastScreen: View {
     let model: Model
     let book: Book
-    /// The name of the person to open at, from Where Was I?. Back from that person goes back there.
+    /// A spelling of the person to open at, from Where Was I?. Back from that person goes back there.
     var start: String?
     let back: () -> Void
     /// Closes the sheet, after a jump, so the way back shows on the cover.
@@ -102,7 +101,7 @@ struct CastScreen: View {
         .background(Theme.ground)
         .task(id: book.id) {
             await reload()
-            if let start, let found = load?.members.first(where: { $0.person.name == start }), let key = lead(found.person) { trail = [key] }
+            if let start, let load, member(start, in: load) != nil { trail = [start] }
         }
         .sheet(item: $sheet) { which in
             if let load, let key = trail.last, let member = member(key, in: load) {
@@ -149,7 +148,7 @@ struct CastScreen: View {
         let player = model.player
         guard player.book?.id == book.id else { return }
         load = await CastLoad.load(folder: model.library.folder(for: book.id), listened: player.listened, place: player.place,
-                                   showCast: player.book?.showCast ?? book.showCast, lines: true)
+                                   showCast: player.book?.showCast ?? book.showCast, passages: true)
     }
 
     /// Keeps the edits with the book, shows them, and makes the catch-up again so the card and Where Was I? use the new names.
@@ -161,7 +160,7 @@ struct CastScreen: View {
     }
 
     /// The person holding this spelling now.
-    private func member(_ key: String, in load: CastLoad) -> CastMember? {
+    private func member(_ key: String, in load: CastLoad) -> CastEntry? {
         load.members.first { $0.person.spellings[key] != nil }
     }
 
@@ -202,9 +201,9 @@ struct CastScreen: View {
 
     // MARK: A person
 
-    private func page(_ member: CastMember, _ load: CastLoad) -> some View {
+    private func page(_ member: CastEntry, _ load: CastLoad) -> some View {
         let person = member.person
-        let passages = castPassages(person, lines: load.lines, listened: load.listened, place: load.place)
+        let passages = member.passages
         let others = load.members.filter { $0.person.id != person.id }
         return VStack(alignment: .leading, spacing: 0) {
             header(person.name, "\(times(member.count)) · first heard \(chAt(member.first)) · last heard \(chAt(member.last))", lines: 2)
@@ -213,7 +212,7 @@ struct CastScreen: View {
                     HStack(spacing: 8) {
                         act("Rename") { newName = person.name; renaming = true }
                         act("Merge with\u{2026}") { sheet = .merge }.disabled(others.isEmpty)
-                        act("Split\u{2026}") { sheet = .split }.disabled(heardSpellings(person, listened: load.listened, place: load.place).count < 2)
+                        act("Split\u{2026}") { sheet = .split }.disabled(member.spellings.count < 2)
                     }
                     .padding(.top, 12).padding(.bottom, 4)
                     heading("Where \(person.name) came up").padding(.top, 16)
@@ -225,13 +224,13 @@ struct CastScreen: View {
                         heading("Often with").padding(.top, 14)
                         ForEach(Array(member.often.enumerated()), id: \.offset) { index, other in
                             Button {
-                                if let found = load.members.first(where: { $0.person.name == other.0 }), let key = lead(found.person) { trail.append(key) }
+                                if let found = load.members.first(where: { $0.person.id == other.id }), let key = lead(found.person) { trail.append(key) }
                             } label: {
                                 HStack(spacing: 12) {
-                                    Avatar(name: other.0)
-                                    Text(other.0).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
+                                    Avatar(name: other.name)
+                                    Text(other.name).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
                                     Spacer(minLength: 6)
-                                    Text(other.1 == 1 ? "1 scene" : "\(other.1) scenes").font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit()
+                                    Text(other.scenes == 1 ? "1 scene" : "\(other.scenes) scenes").font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit()
                                 }
                                 .padding(.vertical, 9).contentShape(.rect)
                             }
@@ -375,7 +374,7 @@ private func pill(_ title: String, enabled: Bool, _ action: @escaping () -> Void
 private struct SplitSheet: View {
     let model: Model
     let book: Book
-    let member: CastMember
+    let member: CastEntry
     let load: CastLoad
     let split: ([String], String) -> Void
     @State private var ticked: Set<String> = []
@@ -384,8 +383,8 @@ private struct SplitSheet: View {
     @State private var typed = false
 
     var body: some View {
-        let spellings = heardSpellings(member.person, listened: load.listened, place: load.place)
-        let passages = castPassages(member.person, lines: load.lines, listened: load.listened, place: load.place)
+        let spellings = member.spellings
+        let passages = member.passages
         let previously = model.previously
         let n = ticked.count
         ScrollView {
@@ -394,7 +393,7 @@ private struct SplitSheet: View {
                 Text("Tick the spellings that belong to someone else.").font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2).padding(.bottom, 10)
                 ForEach(Array(spellings.enumerated()), id: \.offset) { index, s in
                     let on = ticked.contains(s.spelling)
-                    let range = passages.first { $0.range.contains(s.last) || $0.at == s.last }?.range
+                    let range = passages.first { $0.at == s.last }?.range
                     let playing = range.map { r in previously.book == book.id && previously.range == r && (previously.playing || previously.preparing) } ?? false
                     HStack(spacing: 12) {
                         Button {
@@ -454,10 +453,10 @@ private struct SplitSheet: View {
 
 /// Merge with…: pick the person this one really is. The one picked keeps the name.
 private struct MergeSheet: View {
-    let member: CastMember
+    let member: CastEntry
     let load: CastLoad
     let chapters: [Chapter]
-    let merge: (CastMember) -> Void
+    let merge: (CastEntry) -> Void
     @State private var picked: Int?
 
     var body: some View {

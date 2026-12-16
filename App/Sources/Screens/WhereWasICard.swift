@@ -98,9 +98,10 @@ import UIKit
         let words = HeardWords.read(folder.appending(path: HeardWords.fileName))?.words ?? []
         // Missing before the story is first made: the catch-up then has no names. The listener's cast edits are made first,
         // so the names are the ones they gave.
-        let story = Story.read(folder.appending(path: Story.fileName))?.applying(CastEdits.read(folder.appending(path: CastEdits.fileName)))
+        let story = Story.read(folder.appending(path: Story.fileName)), edits = CastEdits.read(folder.appending(path: CastEdits.fileName))
         let castOn = GleemanKit.castOn(showCast: showCast, kind: story?.kind)
-        let catchUp = GleemanKit.catchUp(story: story, words: words, listened: listened, place: place, log: log, chapters: chapters, away: away, castOn: castOn)
+        let catchUp = GleemanKit.catchUp(story: story, words: words, listened: listened, place: place, log: log, chapters: chapters, away: away,
+                                         castOn: castOn, edits: edits)
         let due = GleemanKit.showsCard(away: away, words: words, place: place, listened: listened)
         return (catchUp, !words.isEmpty, castOn, due)
     }

@@ -10,6 +10,8 @@ public struct CatchUp: Equatable, Sendable {
     public var cues: [Cue]
     /// Who is new, who is back and who met, in the last session. Empty with Cast off.
     public var changed: [Change]
+    /// Beside `changed`: for someone new or back, a spelling of theirs to find them in Cast by; nil for two who met.
+    public var changedPeople: [String?]
     /// The stretch to play again before going on, nil when there is none.
     public var replay: ClosedRange<Double>?
     /// The last two whole sentences heard before the place, word for word, for "You are here".
@@ -24,6 +26,7 @@ public struct CatchUp: Equatable, Sendable {
         self.lastPeople = lastPeople
         self.cues = cues
         self.changed = changed
+        self.changedPeople = Array(repeating: nil, count: changed.count)
         self.replay = replay
         self.hereLines = hereLines
         self.sceneReplay = sceneReplay
@@ -96,8 +99,10 @@ public func showsCard(away: Double, words: [TimedWord], place: Double, listened:
 /// What to show someone coming back to a book at `place`. The story is made from every heard word, some of them made on the
 /// charger for stretches not yet played, so words, mentions, scenes and links all count only where listened, before the place.
 /// The last session is the newest played stretch in the log, the open one first.
+/// The listener's cast edits are made first; every name is the one they typed, or else is made from the spellings heard.
 public func catchUp(story: Story?, words: [TimedWord], listened: Listened, place: Double, log: PlayLog, chapters: [Chapter],
-                    away: Double, castOn: Bool) -> CatchUp {
+                    away: Double, castOn: Bool, edits: CastEdits = CastEdits()) -> CatchUp {
+    let story = story?.applying(edits)
     let heard = Heard(stretches: listened.upTo(place), place: place)
     let sentences = heard.sentences(words)
     let replay = heard.replay(length: replayLength(away: away))
@@ -110,26 +115,30 @@ public func catchUp(story: Story?, words: [TimedWord], listened: Listened, place
     }
 
     let mentions = Dictionary(story.people.map { ($0.id, $0.mentions.filter(heard.has).sorted()) }, uniquingKeysWith: { a, _ in a })
-    let names = Dictionary(story.people.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+    let names = heardNames(story.people, heard: heard)
     let lastPlayed = log.open.flatMap { $0.kind == .played ? $0 : nil } ?? log.visits.last { $0.kind == .played }
     let session = lastPlayed.map { min($0.from, $0.to)...max($0.from, $0.to) }
 
-    var lastPeople: [String] = [], changed: [Change] = []
+    var lastPeople: [String] = [], changed: [Change] = [], changedPeople: [String?] = []
     if castOn, let session {
         lastPeople = story.people
             .map { (person: $0, count: mentions[$0.id, default: []].filter(session.contains).count) }
             .filter { $0.count > 0 }
             .sorted { ($0.count, -$0.person.id) > ($1.count, -$1.person.id) }
-            .prefix(CatchUpRule.mostPeople).map(\.person.name)
-        changed = changes(story: story, mentions: mentions, names: names, session: session, chapters: chapters, heard: heard)
+            .prefix(CatchUpRule.mostPeople).compactMap { names[$0.person.id] }
+        let made = changes(story: story, mentions: mentions, names: names, session: session, chapters: chapters, heard: heard)
+        changed = made.map(\.change)
+        changedPeople = made.map(\.spelling)
     }
     let cues = cues(story: story, mentions: mentions, names: names, castOn: castOn, sentences: sentences, heard: heard)
-    return CatchUp(lastLines: lastLines(sentences), lastPeople: lastPeople, cues: cues, changed: changed, replay: replay,
-                   hereLines: here.map(\.text), sceneReplay: sceneReplay)
+    var made = CatchUp(lastLines: lastLines(sentences), lastPeople: lastPeople, cues: cues, changed: changed, replay: replay,
+                       hereLines: here.map(\.text), sceneReplay: sceneReplay)
+    made.changedPeople = changedPeople
+    return made
 }
 
 /// The stretches listened to before the place: what every story screen counts.
-struct Heard {
+struct Heard: Sendable {
     let stretches: [ClosedRange<Double>]
     let place: Double
 
@@ -204,21 +213,22 @@ private func hereLines(_ sentences: [(text: String, start: Double, end: Double)]
 }
 
 private func changes(story: Story, mentions: [Int: [Double]], names: [Int: String], session: ClosedRange<Double>,
-                     chapters: [Chapter], heard: Heard) -> [Change] {
+                     chapters: [Chapter], heard: Heard) -> [(change: Change, spelling: String?)] {
     let starts = chapters.map(\.start).sorted()
     /// Whole chapters that begin after `from` and end by `to`.
     func wholeChapters(after from: Double, by to: Double) -> Int {
         starts.indices.dropLast().filter { starts[$0] > from && starts[$0 + 1] <= to }.count
     }
-    var new: [(Double, Change)] = [], back: [(Double, Change)] = [], together: [(Double, Change)] = []
+    var new: [(Double, Change, String?)] = [], back: [(Double, Change, String?)] = [], together: [(Double, Change, String?)] = []
     for person in story.people {
         let times = mentions[person.id, default: []]
         guard let first = times.first(where: session.contains) else { continue }
+        let name = names[person.id] ?? person.name, spelling = CastEdits.ordered(person).first
         if let before = times.last(where: { $0 < session.lowerBound }) {
             let gap = wholeChapters(after: before, by: session.lowerBound)
-            if gap >= CatchUpRule.backChapters { back.append((first, .back(person.name, chapters: gap))) }
+            if gap >= CatchUpRule.backChapters { back.append((first, .back(name, chapters: gap), spelling)) }
         } else {
-            new.append((first, .new(person.name)))
+            new.append((first, .new(name), spelling))
         }
     }
     /// Whether this person is named in the heard part of the scene that starts at `start`.
@@ -231,9 +241,9 @@ private func changes(story: Story, mentions: [Int: [Double]], names: [Int: Strin
         // The first shared scene is the first heard one in which both were heard named.
         let shared = link.scenes.filter { heard.has($0) && named(link.a, inSceneAt: $0) && named(link.b, inSceneAt: $0) }
         guard let first = shared.min(), session.contains(first), let a = names[link.a], let b = names[link.b] else { continue }
-        together.append((first, .together(a, b)))
+        together.append((first, .together(a, b), nil))
     }
-    return [new, back, together].flatMap { $0.sorted { $0.0 < $1.0 }.map(\.1) }
+    return [new, back, together].flatMap { $0.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) } }
 }
 
 /// The part of `range` that may be played again: inside the first listened stretch it reaches into, and before the place.

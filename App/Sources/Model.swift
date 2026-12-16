@@ -298,10 +298,13 @@ import UIKit
         castKinds[id] = .some(kind)
     }
 
-    /// The listener's Show Cast switch for a book: on or off, whatever its book rule says.
+    /// The listener's Show Cast switch for a book: on or off, whatever its book rule says. Choosing what the rule gives
+    /// keeps no choice, so the book follows its rule again.
     func setShowCast(_ book: Book, _ on: Bool) async {
-        try? await library.update(book.id) { $0.showCast = on }
-        if player.book?.id == book.id { player.setShowCast(on) }
+        let rule = castOn(showCast: nil, kind: castKinds[book.id] ?? nil)
+        let kept: Bool? = on == rule ? nil : on
+        try? await library.update(book.id) { $0.showCast = kept }
+        if player.book?.id == book.id { player.setShowCast(kept) }
         await log.write("show cast", ["on": String(on)])
         await refresh()
         if let open = player.book, open.id == book.id { await comeback.prepare(self, open, again: true) }

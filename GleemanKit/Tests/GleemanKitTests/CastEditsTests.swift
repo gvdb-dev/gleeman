@@ -264,4 +264,112 @@ struct CastEditsTests {
         try edits.write(to: url)
         #expect(CastEdits.read(url) == edits)
     }
+
+    // MARK: Fix round 1
+
+    /// Anna said once at 10; "Anna Lind" five times from 300, after the place; Lindy twice at 20 and 30.
+    private func anna() -> Person {
+        Person(id: 1, name: "Anna Lind", spellings: ["Anna": 1, "Anna Lind": 5, "Lindy": 2], mentions: [10, 20, 30, 300, 301, 302, 303, 304],
+               narrator: false, narrated: [], mentionSpellings: ["Anna", "Lindy", "Lindy", "Anna Lind", "Anna Lind", "Anna Lind", "Anna Lind", "Anna Lind"])
+    }
+
+    @Test func aNameHeardOnlyLaterIsNotShownEarly() {
+        let cast = castSoFar(story([anna()]), listened: listened([0...400]), place: 100, edits: CastEdits())
+        #expect(cast.map(\.person.name) == ["Lindy"])
+        let more = Person(id: 1, name: "Anna Lind", spellings: ["Anna": 3, "Anna Lind": 5], mentions: [10, 11, 12, 300, 301, 302, 303, 304],
+                          narrator: false, narrated: [], mentionSpellings: ["Anna", "Anna", "Anna", "Anna Lind", "Anna Lind", "Anna Lind", "Anna Lind", "Anna Lind"])
+        #expect(castSoFar(story([more]), listened: listened([0...400]), place: 100, edits: CastEdits()).map(\.person.name) == ["Anna"])
+        #expect(castSoFar(story([more]), listened: listened([0...400]), place: 400, edits: CastEdits()).map(\.person.name) == ["Anna Lind"])
+    }
+
+    @Test func aNameHeardOnlyLaterIsNotShownEarlyAfterAMerge() {
+        let annaAlone = Person(id: 1, name: "Anna Lind", spellings: ["Anna": 3, "Anna Lind": 5], mentions: [10, 11, 12, 300, 301, 302, 303, 304],
+                               narrator: false, narrated: [], mentionSpellings: ["Anna", "Anna", "Anna", "Anna Lind", "Anna Lind", "Anna Lind", "Anna Lind", "Anna Lind"])
+        let annie = person(2, [("Annie", 2)], from: 50)
+        let people = [annaAlone, annie]
+        var edits = CastEdits()
+        let seen = castSoFar(story(people), listened: listened([0...400]), place: 100, edits: edits)
+        edits.merge(seen.first { $0.person.id == 2 }!.person, into: seen.first { $0.person.id == 1 }!.person, people: people)
+        #expect(edits.names.isEmpty)
+        let cast = castSoFar(story(people), listened: listened([0...400]), place: 100, edits: edits)
+        #expect(cast.map(\.person.name) == ["Anna"])
+        #expect(cast[0].count == 5)
+    }
+
+    @Test func aNameHeardOnlyLaterIsNotShownEarlyAfterASplit() {
+        let people = [anna()]
+        var edits = CastEdits()
+        let seen = castSoFar(story(people), listened: listened([0...400]), place: 100, edits: edits)
+        edits.split(["Lindy"], from: seen[0].person, named: "Lindy", people: people)
+        // Only the name the listener gave is kept; the rest is named at display time.
+        #expect(edits.names == ["Lindy": "Lindy"])
+        let cast = castSoFar(story(people), listened: listened([0...400]), place: 100, edits: edits)
+        #expect(Set(cast.map(\.person.name)) == ["Anna", "Lindy"])
+    }
+
+    @Test func catchUpNamesAreHeardNamesToo() {
+        let more = Person(id: 1, name: "Anna Lind", spellings: ["Anna": 3, "Anna Lind": 5], mentions: [10, 11, 12, 300, 301, 302, 303, 304],
+                          narrator: false, narrated: [], mentionSpellings: ["Anna", "Anna", "Anna", "Anna Lind", "Anna Lind", "Anna Lind", "Anna Lind", "Anna Lind"])
+        var log = PlayLog()
+        let noon = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        log.started(at: 0, now: noon, car: false)
+        log.reached(100, now: noon + 100)
+        log.stopped(at: 100, now: noon + 100)
+        let c = catchUp(story: story([more]), words: [], listened: listened([0...400]), place: 100, log: log, chapters: [], away: 90_000, castOn: true)
+        #expect(c.lastPeople == ["Anna"])
+        #expect(c.changed == [.new("Anna")])
+        #expect(c.changedPeople == ["Anna Lind"])
+    }
+
+    @Test func anOldFileShowsASingleWordSpelling() {
+        let old = Person(id: 1, name: "Anna Lind", spellings: ["Anna": 1, "Anna Lind": 5], mentions: [10, 300, 301, 302, 303, 304], narrator: false, narrated: [])
+        #expect(castSoFar(story([old]), listened: listened([0...400]), place: 100, edits: CastEdits()).map(\.person.name) == ["Anna"])
+        #expect(heardSpellings(old, listened: listened([0...400]), place: 400).isEmpty)
+    }
+
+    @Test func aStoryFromBeforeSpellingsIsAnOldVersion() throws {
+        let json = #"{"people":[],"scenes":[],"links":[],"kind":"on","madeFrom":0,"music":false}"#
+        #expect(try JSONDecoder().decode(Story.self, from: Data(json.utf8)).version == 1)
+        #expect(Story.currentVersion == 2)
+        #expect(story([]).version == Story.currentVersion)
+    }
+
+    @Test func aPassageIsTheSentenceWithTheName() {
+        let words = ["Mara", "ran.", "Tobin", "slept", "well."].enumerated().map { TimedWord(text: $1, start: Double($0), end: Double($0) + 0.5) }
+        let tobin = Person(id: 1, name: "Tobin", spellings: ["Tobin": 1], mentions: [0], narrator: false, narrated: [], mentionSpellings: ["Tobin"])
+        let out = castPassages(tobin, words: words, listened: listened([0...10]), place: 10)
+        #expect(out.map(\.text) == ["Tobin slept well."])
+        #expect(out.map(\.range) == [2...4.5])
+    }
+
+    @Test func aNameInAnUnheardTailIsNotCounted() {
+        let words = ["Mara", "ran.", "Then", "Tobin", "slept."].enumerated().map { TimedWord(text: $1, start: Double($0), end: Double($0) + 0.5) }
+        let tobin = Person(id: 1, name: "Tobin", spellings: ["Tobin": 1], mentions: [0], narrator: false, narrated: [], mentionSpellings: ["Tobin"])
+        // Heard up to 2.2: the line starts heard, but "Tobin", at 3, was not.
+        let cast = castSoFar(story([tobin]), listened: listened([0...2.2, 6...10]), place: 10, edits: CastEdits(), words: words)
+        #expect(cast.isEmpty)
+        let all = castSoFar(story([tobin]), listened: listened([0...10]), place: 10, edits: CastEdits(), words: words)
+        #expect(all.count == 1)
+    }
+
+    @Test func anUnknownSpellingGivesNoSpellingRow() {
+        let p = Person(id: 1, name: "Mara", spellings: ["Mara": 2], mentions: [1, 2], narrator: false, narrated: [], mentionSpellings: ["Mara", ""])
+        #expect(heardSpellings(p, listened: listened([0...10]), place: 10).map(\.spelling) == ["Mara"])
+    }
+
+    @Test func oftenWithCarriesIds() {
+        let mara = Person(id: 7, name: "Mara", spellings: ["Mara": 2], mentions: [1, 21], narrator: false, narrated: [], mentionSpellings: ["Mara", "Mara"])
+        let tobin = Person(id: 9, name: "Tobin", spellings: ["Tobin": 2], mentions: [2, 22], narrator: false, narrated: [], mentionSpellings: ["Tobin", "Tobin"])
+        let scenes = [0.0, 20].map { GleemanKit.Scene(start: $0, end: $0 + 10, people: [], lastLine: "", lastLineStart: $0) }
+        let entries = castEntries(story([mara, tobin], scenes), listened: listened([0...100]), place: 50, edits: CastEdits(), words: nil)
+        #expect(entries.first { $0.person.id == 7 }?.often.map(\.id) == [9])
+    }
+
+    @Test func aSpellingTheWordsLackCountsWhenTheWholeLineWasHeard() {
+        // The EPUB spells him "Tobyn"; the words say "Tobin". One line, 0 to 4.5.
+        let words = ["Mara", "ran.", "Then", "Tobin", "slept."].enumerated().map { TimedWord(text: $1, start: Double($0), end: Double($0) + 0.5) }
+        let tobyn = Person(id: 1, name: "Tobyn", spellings: ["Tobyn": 1], mentions: [0], narrator: false, narrated: [], mentionSpellings: ["Tobyn"])
+        #expect(castSoFar(story([tobyn]), listened: listened([0...10]), place: 10, edits: CastEdits(), words: words).count == 1)
+        #expect(castSoFar(story([tobyn]), listened: listened([0...3.2, 6...10]), place: 10, edits: CastEdits(), words: words).isEmpty)
+    }
 }

@@ -12,8 +12,12 @@ public struct Person: Codable, Equatable, Sendable, Identifiable {
     public var narrator: Bool
     /// The start times of the lines this narrator says "I", "me" or "my" in.
     public var narrated: [Double]
-    /// The spelling said at each mention, beside `mentions`. Empty in a story file from before it was kept.
+    /// The spelling said at each mention, beside `mentions`. Empty in a story file from before it was kept; "" where unknown.
     public var mentionSpellings: [String]
+    /// True when `name` is one the listener typed (`CastEdits`). Not kept in the file.
+    public var typedName = false
+    /// The spellings the name is made from, when not all of them: a merged person is named from the one picked. Not kept.
+    public var nameFrom: [String]?
 
     public init(id: Int, name: String, spellings: [String: Int], mentions: [Double], narrator: Bool, narrated: [Double], mentionSpellings: [String] = []) {
         self.id = id
