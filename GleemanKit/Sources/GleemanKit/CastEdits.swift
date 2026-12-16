@@ -380,10 +380,14 @@ struct HeardBook {
         return CastPassage(at: t, text: line.text, range: line.start...max(line.start, line.end))
     }
 
-    /// The heard mentions of a person, with their spellings ("" when unknown).
+    /// The heard mentions of a person, with their spellings ("" when unknown). Where the spelling is unknown and there are
+    /// words, a mention counts only where one of the person's spellings is in the words heard of its line.
     func mentions(_ p: Person) -> [(t: Double, spelling: String)] {
         let said = CastEdits.said(p)
-        return zip(p.mentions, said).filter { has($0.0, $0.1) }.map { ($0.0, $0.1) }
+        return zip(p.mentions, said).filter { t, s in
+            guard has(t, s) else { return false }
+            return !s.isEmpty || !hasWords || line(at: t) == nil || found(t, of: p) != nil
+        }.map { ($0.0, $0.1) }
     }
 
     /// For a story file that did not keep the spelling of each mention: the person's spelling found in the words heard of
@@ -401,7 +405,8 @@ struct HeardBook {
 /// single-word spelling when no words were given.
 func heardName(_ p: Person, _ said: [(t: Double, spelling: String)], book: HeardBook? = nil) -> String {
     if p.typedName { return p.name }
-    if let book, !said.isEmpty, said.allSatisfy({ $0.spelling.isEmpty }) {
+    if let book, book.hasWords, !said.isEmpty, said.allSatisfy({ $0.spelling.isEmpty }) {
+        // With words, never a spelling from the whole book: only what was heard.
         let found = said.sorted { $0.t < $1.t }.compactMap { book.found($0.t, of: p) }
         if !found.isEmpty {
             var counts: [String: Int] = [:]

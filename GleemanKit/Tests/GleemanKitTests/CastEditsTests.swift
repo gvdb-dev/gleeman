@@ -401,18 +401,18 @@ struct CastEditsTests {
             .map(\.person.name) == ["Anna"])
     }
 
-    @Test func aMergeMadeAsASplitKeepsThePickedName() {
+    @Test func aMergeMadeAsASplitKeepsThePickedName() throws {
         let people = [person(1, [("Anna", 6), ("Annika", 5), ("Berg", 2)]), person(2, [("Owen", 9)], from: 100)]
         var edits = CastEdits()
         edits.split(["Annika", "Berg"], from: people[0], named: nil, people: people)
         #expect(edits.names.isEmpty)
         let parted = castSoFar(story(people), listened: listened([0...200]), place: 200, edits: edits)
-        let annika = try! #require(parted.first { $0.person.spellings["Annika"] != nil }).person
-        let owen = try! #require(parted.first { $0.person.spellings["Owen"] != nil }).person
+        let annika = try #require(parted.first { $0.person.spellings["Annika"] != nil }).person
+        let owen = try #require(parted.first { $0.person.spellings["Owen"] != nil }).person
         edits.merge(owen, into: annika, people: people)
         #expect(edits.names.isEmpty)
         let out = castSoFar(story(people), listened: listened([0...200]), place: 200, edits: edits)
-        let joined = try! #require(out.first { $0.person.spellings["Owen"] != nil }).person
+        let joined = try #require(out.first { $0.person.spellings["Owen"] != nil }).person
         #expect(Set(joined.spellings.keys) == ["Annika", "Berg", "Owen"])
         #expect(joined.name == annika.name)
         // Splitting Owen back off names the rest from what is left.
@@ -433,5 +433,19 @@ struct CastEditsTests {
         // Heard only as "Anna Lind": no single word found, so the first found.
         let late = Person(id: 1, name: "Lind", spellings: ["Anna Lind": 1, "Lind": 3], mentions: [20], narrator: false, narrated: [])
         #expect(castSoFar(story([late]), listened: listened([0...30]), place: 30, edits: CastEdits(), words: words).map(\.person.name) == ["Anna Lind"])
+    }
+
+    @Test func anOldFileShowsNobodyBeforeTheirNameIsHeard() {
+        // First said in "Then Anna Lind met Bram Holt." at 20; stopped after "Then", before "Anna".
+        let old = Person(id: 1, name: "Anna Lind", spellings: ["Anna Lind": 3, "Lind": 2], mentions: [20], narrator: false, narrated: [])
+        #expect(castSoFar(story([old]), listened: listened([0...20.7]), place: 20.7, edits: CastEdits(), words: midLineWords()).isEmpty)
+        var log = PlayLog()
+        let noon = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        log.started(at: 15, now: noon, car: false)
+        log.reached(20.7, now: noon + 6)
+        log.stopped(at: 20.7, now: noon + 6)
+        let c = catchUp(story: story([old]), words: midLineWords(), listened: listened([0...20.7]), place: 20.7, log: log,
+                        chapters: [], away: 90_000, castOn: true)
+        #expect(c.lastPeople.isEmpty && c.changed.isEmpty)
     }
 }

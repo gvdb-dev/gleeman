@@ -72,6 +72,16 @@ private func shown(_ c: CatchUp) -> [String] {
 }
 
 /// A book of 0 to 1,000 s: a scene every 50 s, Ana named throughout, Bo only from 450 to 700, Cy only after 600.
+/// The clock's words with each person's name put before the word said at their mention ("BoGapAnat451"), as a transcript
+/// has the names a story was made from.
+private func clockWords(_ story: Story) -> [TimedWord] {
+    var out = clock(to: 1000)
+    for p in story.people {
+        for t in p.mentions { out[Int(t)].text = p.name + out[Int(t)].text }
+    }
+    return out
+}
+
 private func clockStory() -> Story {
     let scenes = stride(from: 0.0, to: 1000, by: 50).map { s in
         Scene(start: s, end: s + 49.5, people: (450..<700).contains(s) ? [1, 2] : s >= 600 ? [1, 3] : [1],
@@ -115,7 +125,7 @@ private func changesStory() -> (Story, [Chapter]) {
     }
 
     @Test func catchUpLeavesOutUnlistenedWords() {
-        let c = catchUp(story: clockStory(), words: clock(to: 1000), listened: listened([0...400, 800...900]), place: 900,
+        let c = catchUp(story: clockStory(), words: clockWords(clockStory()), listened: listened([0...400, 800...900]), place: 900,
                         log: played(800, 900), chapters: [], away: 86_400, castOn: true)
         #expect(!c.lastLines.isEmpty && !c.cues.isEmpty && !c.lastPeople.isEmpty)
         let text = shown(c)
@@ -128,7 +138,7 @@ private func changesStory() -> (Story, [Chapter]) {
     }
 
     @Test func nothingAfterThePlace() {
-        let c = catchUp(story: clockStory(), words: clock(to: 1000), listened: listened([0...1000]), place: 500,
+        let c = catchUp(story: clockStory(), words: clockWords(clockStory()), listened: listened([0...1000]), place: 500,
                         log: played(400, 500), chapters: [], away: 86_400, castOn: true)
         #expect(!c.lastLines.isEmpty && !c.cues.isEmpty)
         let text = shown(c)
