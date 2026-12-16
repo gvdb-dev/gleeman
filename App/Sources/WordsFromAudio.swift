@@ -16,6 +16,8 @@ import SwiftUI
     /// Goes up when what is kept beside a book changes, so a card showing it looks again.
     private(set) var changes = 0
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// Whether the open book's own making has been started, and is still going or waiting.
+    var isMaking: Bool { task != nil }
     /// The stretches of a book that could not be heard this time, so they are not tried again until the listener asks.
     @ObservationIgnored private var failed: [UUID: [ClosedRange<Double>]] = [:]
     /// What is kept beside each book, read from its file once and held here, so the file is not read again for every piece and every look at the card.
@@ -161,6 +163,9 @@ import SwiftUI
     private func run(_ model: Model, _ id: UUID) {
         guard task == nil else { return }
         task = Task {
+            // The charger's worker may still be winding down after a book was opened: it finishes first, so two never listen at once.
+            await WordsOnCharger.shared.settled()
+            guard !Task.isCancelled else { return }
             await make(model, id)
             guard !Task.isCancelled else { return }
             task = nil
@@ -174,6 +179,8 @@ import SwiftUI
     func makeAway(_ model: Model, _ book: Book, stop: @escaping @MainActor () -> Bool) async -> (seconds: Double, why: String) {
         let before = seconds(model, book)
         await make(model, book.id, stop: stop)
+        // Only if this book's mark is still there: opening a book may have taken over.
+        if working == book.id { working = nil; chapter = nil }
         let why = Task.isCancelled || stop() ? "stopped" : (words(model, book.id)?.paused == true ? "paused" : "done or waiting")
         let after = (await model.library.book(book.id)).map { seconds(model, $0) } ?? before
         return (max(0, after - before), why)

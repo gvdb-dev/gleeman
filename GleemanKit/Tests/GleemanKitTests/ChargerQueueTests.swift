@@ -21,3 +21,21 @@ struct ChargerQueueTests {
         #expect(ChargerQueue.books(others + [kept]) == [kept.id])
     }
 }
+
+struct ChargerGateTests {
+    @Test func startsOnlyOnAKnownChargerWithNothingElseMaking() {
+        #expect(ChargerGate.mayStart(power: .charging, playing: false, openBookMaking: false))
+        #expect(ChargerGate.mayStart(power: .full, playing: false, openBookMaking: false))
+        #expect(!ChargerGate.mayStart(power: .unknown, playing: false, openBookMaking: false))
+        #expect(!ChargerGate.mayStart(power: .unplugged, playing: false, openBookMaking: false))
+        #expect(!ChargerGate.mayStart(power: .charging, playing: true, openBookMaking: false))
+        #expect(!ChargerGate.mayStart(power: .charging, playing: false, openBookMaking: true))
+    }
+
+    @Test func unknownPowerIsNotAReasonToStop() {
+        #expect(ChargerGate.stopReason(power: .unknown, playing: false, openBookMaking: false) == nil)
+        #expect(ChargerGate.stopReason(power: .unplugged, playing: false, openBookMaking: false) == "power removed")
+        #expect(ChargerGate.stopReason(power: .full, playing: true, openBookMaking: false) == "book opened")
+        #expect(ChargerGate.stopReason(power: .charging, playing: false, openBookMaking: true) == "book opened")
+    }
+}
