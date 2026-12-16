@@ -57,8 +57,7 @@ struct WhereWasIScreen: View {
                     HStack(spacing: 9) {
                         Image(systemName: on ? "stop.fill" : "play.fill").font(.system(size: 14))
                         Text(on ? "Stop" : "Previously").font(.system(size: 16, weight: .semibold))
-                        Text(Words.clock(on && previously.length > 0 ? previously.progress * previously.length : replay.upperBound - replay.lowerBound))
-                            .font(.system(size: 16, weight: .medium)).monospacedDigit().opacity(0.6)
+                        ReplayClock(previously: previously, on: on, length: replay.upperBound - replay.lowerBound)
                     }
                     .frame(maxWidth: .infinity).frame(height: 46)
                     .background(Color.primary, in: .capsule)
@@ -216,15 +215,7 @@ struct WhereWasIScreen: View {
             VStack(alignment: .leading, spacing: 2) {
                 meta.font(.system(size: 12.5, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
                 if !text.isEmpty { Text("\u{201C}\(text)\u{201D}").font(.system(size: 15, design: .serif)).lineSpacing(2) }
-                if on {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Theme.field)
-                            Capsule().fill(Color.primary).frame(width: geo.size.width * previously.progress)
-                        }
-                    }
-                    .frame(height: 3).padding(.top, 6)
-                }
+                if on { ReplayBar(previously: previously).padding(.top, 6) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
@@ -288,5 +279,33 @@ struct WhereWasIScreen: View {
     private func isPlaying(_ range: ClosedRange<Double>) -> Bool {
         let previously = model.previously
         return previously.book == book.id && previously.range == range && (previously.playing || previously.preparing)
+    }
+}
+
+/// How far Previously has played, or its length while it does not play. A view of its own, so only it is drawn again as the
+/// replay moves, not the whole screen.
+private struct ReplayClock: View {
+    let previously: Previously
+    let on: Bool
+    let length: Double
+
+    var body: some View {
+        Text(Words.clock(on && previously.length > 0 ? previously.progress * previously.length : length))
+            .font(.system(size: 16, weight: .medium)).monospacedDigit().opacity(0.6)
+    }
+}
+
+/// The line under a passage while it plays, which fills as it goes. Its own view, for the same reason.
+private struct ReplayBar: View {
+    let previously: Previously
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.field)
+                Capsule().fill(Color.primary).frame(width: geo.size.width * previously.progress)
+            }
+        }
+        .frame(height: 3)
     }
 }

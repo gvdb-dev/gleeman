@@ -113,7 +113,9 @@ struct CastScreen: View {
                             // The page stays with the person the spellings were taken from.
                             let kept = member.person.spellings.filter { !spellings.contains($0.key) }
                             if let key = kept.max(by: { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key })?.key { trail[trail.count - 1] = key }
-                            Task { await save(edits) }
+                            // Held at once, so a second edit made before this one is saved builds on it.
+                self.load?.edits = edits
+                Task { await save(edits) }
                             sheet = nil
                         }
                     } else {
@@ -121,7 +123,9 @@ struct CastScreen: View {
                             var edits = load.edits
                             edits.merge(member.person, into: into.person, people: load.people)
                             if let key = lead(into.person) { trail[trail.count - 1] = key }
-                            Task { await save(edits) }
+                            // Held at once, so a second edit made before this one is saved builds on it.
+                self.load?.edits = edits
+                Task { await save(edits) }
                             sheet = nil
                         }
                     }
@@ -137,6 +141,8 @@ struct CastScreen: View {
                 guard let load, let key = trail.last, let member = member(key, in: load) else { return }
                 var edits = load.edits
                 edits.rename(member.person, to: newName)
+                // Held at once, so a second edit made before this one is saved builds on it.
+                self.load?.edits = edits
                 Task { await save(edits) }
             }
         }
