@@ -35,6 +35,9 @@ enum SleepLength: Equatable {
     /// Where the stretch being played now began, or was last counted to.
     @ObservationIgnored private var stretch = ListeningStretch()
 
+    /// Play or pause was asked for, before anything is done: Previously stops.
+    @ObservationIgnored var onWillPlay: () -> Void = {}
+    @ObservationIgnored var onWillPause: () -> Void = {}
     @ObservationIgnored var onPlay: () -> Void = {}
     @ObservationIgnored var onPause: () -> Void = {}
     @ObservationIgnored var onNextTrack: (Date) -> Void = { _ in }
@@ -236,6 +239,7 @@ enum SleepLength: Equatable {
 
     func play() {
         guard let book else { return }
+        onWillPlay()
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try AVAudioSession.sharedInstance().setActive(true)
@@ -261,6 +265,7 @@ enum SleepLength: Equatable {
     }
 
     func pause() {
+        onWillPause()
         wantsToPlay = false
         player.pause()
     }

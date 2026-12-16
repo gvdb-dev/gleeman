@@ -154,6 +154,10 @@ private func changesStory() -> (Story, [Chapter]) {
         #expect(replayLength(away: 7 * 86_400) == 120)
         #expect(replayLength(away: 30 * 86_400) == 180)
         #expect(replayLength(away: 3_600) == 60)
+        // Between the points it grows on a log scale.
+        #expect(abs(replayLength(away: 3 * 86_400) - 94) < 1)
+        #expect(abs(replayLength(away: 12 * 86_400) - 142) < 1)
+        #expect(replayLength(away: 60 * 86_400) == 180)
     }
 
     @Test func replayIsClippedToListened() {

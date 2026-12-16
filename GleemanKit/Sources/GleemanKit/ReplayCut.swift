@@ -1,0 +1,158 @@
+import Foundation
+
+/// What Previously plays: the replay range moved to real pauses at its two ends, as pieces of the book's files.
+public struct ReplayCut: Equatable, Sendable {
+    /// A stretch of one file, in that file's own seconds: `file`, `from` and `to`.
+    public typealias Piece = Book.Stretch
+
+    /// In book order. The pieces follow on from each other in the book, with nothing between them.
+    public var pieces: [Piece]
+    /// Seconds the sound takes to come up at the start, and to go at the end.
+    public var fadeIn: Double
+    public var fadeOut: Double
+    /// Where the cut starts and ends, in book seconds.
+    public var start: Double
+    public var end: Double
+
+    public init(pieces: [Piece], fadeIn: Double, fadeOut: Double, start: Double, end: Double) {
+        self.pieces = pieces
+        self.fadeIn = fadeIn
+        self.fadeOut = fadeOut
+        self.start = start
+        self.end = end
+    }
+
+    /// How long the cut plays, in book seconds.
+    public var length: Double { end - start }
+}
+
+/// The measured rule for cutting a replay (the research's montage render, round 18).
+public enum ReplayRule {
+    /// The start is looked for from this long before the range to this long after its start.
+    public static let startWindow = (before: 0.8, after: 0.5)
+    /// The end is looked for from this long before the place to this long after it.
+    public static let endWindow = (before: 0.2, after: 2.0)
+    /// Fades for plain narration, kept inside the pause.
+    public static let fadeIn = 0.04, fadeOut = 0.12
+    /// The shortest fades, for a cut with no pause to hide in.
+    public static let shortestIn = 0.005, shortestOut = 0.01
+    /// Fades for a book with music under the voice.
+    public static let musicIn = 0.3, musicOut = 1.5
+}
+
+/// Moves the replay's ends to real pauses and splits it into the book's files. `pauses` are in book seconds, as found
+/// around the two ends (a stretch of 20 ms stands for the quietest moment where no pause was found). The start is the
+/// middle of the last pause before `range.lowerBound + 0.5`, and the end the middle of the first pause after the place
+/// less 0.2 s, never later than the place and 2 s; without a pause the range's own end is used. Each fade fits in the part
+/// of its pause on the replay's side. With `music` the fades are 0.3 s in and 1.5 s out instead.
+public func replayCut(_ range: ClosedRange<Double>, pauses: [ClosedRange<Double>], files: [BookFile], music: Bool) -> ReplayCut {
+    let total = files.reduce(0) { $0 + $1.duration }
+    let place = range.upperBound
+    let sorted = pauses.sorted { $0.lowerBound < $1.lowerBound }
+
+    // Each pause seen only within its window, as the research measured it.
+    func clipped(_ pause: ClosedRange<Double>, to window: ClosedRange<Double>) -> ClosedRange<Double>? {
+        let a = max(pause.lowerBound, window.lowerBound), b = min(pause.upperBound, window.upperBound)
+        return a <= b ? a...b : nil
+    }
+    let startWindow = (range.lowerBound - ReplayRule.startWindow.before)...(range.lowerBound + ReplayRule.startWindow.after)
+    let endWindow = (place - ReplayRule.endWindow.before)...(place + ReplayRule.endWindow.after)
+
+    var start = range.lowerBound, roomIn = 0.0
+    if let pause = sorted.compactMap({ clipped($0, to: startWindow) }).last {
+        start = (pause.lowerBound + pause.upperBound) / 2
+        roomIn = pause.upperBound - start
+    }
+    var end = place, roomOut = 0.0
+    if let pause = sorted.compactMap({ clipped($0, to: endWindow) }).first {
+        end = (pause.lowerBound + pause.upperBound) / 2
+        roomOut = end - pause.lowerBound
+    }
+    start = min(max(0, start), total)
+    end = min(max(start, end), total)
+
+    let pieces = Book.stretches(of: start...end, in: files)
+    let length = end - start
+    let fadeIn = music ? ReplayRule.musicIn : min(ReplayRule.fadeIn, max(ReplayRule.shortestIn, roomIn))
+    let fadeOut = music ? ReplayRule.musicOut : min(ReplayRule.fadeOut, max(ReplayRule.shortestOut, roomOut), length / 4)
+    return ReplayCut(pieces: pieces, fadeIn: fadeIn, fadeOut: fadeOut, start: start, end: end)
+}
+
+/// The place while Previously plays. Previously has its own playhead, so stopping or finishing it always goes on from the
+/// place the book had when it began.
+public struct ReplayState: Equatable, Sendable {
+    public let place: Double
+    public private(set) var playing = false
+
+    public init(place: Double) { self.place = place }
+
+    public mutating func start() { playing = true }
+
+    /// Stopped by the listener, or by something else: returns the place to go on from.
+    public mutating func stop() -> Double {
+        playing = false
+        return place
+    }
+
+    /// Played to its end: returns the place to go on from.
+    public mutating func finish() -> Double {
+        playing = false
+        return place
+    }
+}
+
+/// The pauses around the two ends of a replay, in book seconds, for `replayCut`. It reads about a second and a half of
+/// audio at each end, as the research did (0.8 s before to 0.5 s after the start; 0.2 s before to 2 s after the place),
+/// and a few seconds of the replay's body for the level of the speech. Where a window has no pause, its quietest 20 ms
+/// stands in for one. Nothing is found for an end whose audio cannot be read. Reads off the caller's actor.
+@concurrent public func findReplayPauses(book: Book, folder: URL, range: ClosedRange<Double>) async -> [ClosedRange<Double>] {
+    let files = book.files
+    /// Mono samples between two book times, from the one file that holds `at`, with the book time of the first sample.
+    func read(_ from: Double, _ to: Double, at: Double) -> (samples: [Float], rate: Double, offset: Double)? {
+        guard !files.isEmpty else { return nil }
+        let index = book.locate(max(0, at)).file, start = book.offset(ofFile: index)
+        let a = max(0, from - start), b = min(files[index].duration, to - start)
+        guard b > a, let read = try? readSamples(folder.appending(path: files[index].name), from: a, to: b), !read.samples.isEmpty else { return nil }
+        return (read.samples, read.rate, start + a)
+    }
+
+    // The level of the speech: the median of the 50 ms frames of a few seconds from the middle of the replay.
+    let middle = (range.lowerBound + range.upperBound) / 2, half = min(ReplayRule.speechSample, range.upperBound - range.lowerBound) / 2
+    let speech = read(middle - half, middle + half, at: middle).map { Pauses.find(in: $0.samples, rate: $0.rate, offset: $0.offset).loudness.speech }
+
+    var found: [ClosedRange<Double>] = []
+    let place = range.upperBound
+    let windows: [(from: Double, to: Double, at: Double, end: Bool)] = [
+        (range.lowerBound - ReplayRule.startWindow.before, range.lowerBound + ReplayRule.startWindow.after, range.lowerBound, false),
+        (place - ReplayRule.endWindow.before, place + ReplayRule.endWindow.after, max(0, place - 0.001), true),
+    ]
+    for window in windows {
+        guard let w = read(window.from, window.to, at: window.at) else { continue }
+        let pauses = Pauses.find(in: w.samples, rate: w.rate, offset: w.offset, speech: speech).pauses
+        if pauses.isEmpty {
+            let centre = w.offset + quietest(w.samples, rate: w.rate)
+            found.append((centre - 0.01)...(centre + 0.01))
+        } else {
+            found += pauses
+        }
+    }
+    return found.sorted { $0.lowerBound < $1.lowerBound }
+}
+
+extension ReplayRule {
+    /// Seconds of the replay's body measured for the level of its speech.
+    public static let speechSample = 6.0
+}
+
+/// The middle of the quietest 20 ms in these samples (10 ms steps), in seconds from the first.
+func quietest(_ samples: [Float], rate: Double) -> Double {
+    let width = max(1, Int(0.02 * rate)), hop = max(1, Int(0.01 * rate))
+    guard samples.count > width else { return Double(samples.count) / 2 / rate }
+    var best = (at: width / 2, level: Float.infinity), i = 0
+    while i + width <= samples.count {
+        let level = samples[i..<i + width].reduce(0) { $0 + $1 * $1 }
+        if level < best.level { best = (i + width / 2, level) }
+        i += hop
+    }
+    return Double(best.at) / rate
+}

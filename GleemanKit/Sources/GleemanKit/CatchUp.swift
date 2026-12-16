@@ -63,11 +63,14 @@ enum CatchUpRule {
     static let backChapters = 3
 }
 
-/// How much to play again, in book seconds, after being away this long.
+/// How much to play again, in book seconds, after being away this long: a minute after a day or less, two after a week,
+/// three after a month or more, growing on a log scale between them.
 public func replayLength(away: Double) -> Double {
-    if away >= 30 * 86_400 { return 180 }
-    if away >= 7 * 86_400 { return 120 }
-    return 60
+    let days = away / 86_400
+    if days <= 1 { return 60 }
+    if days < 7 { return 60 + 60 * log(days) / log(7) }
+    if days < 30 { return 120 + 60 * log(days / 7) / log(30.0 / 7) }
+    return 180
 }
 
 /// Whether to show the comeback card: away a day or more, with at least one word heard before the place.

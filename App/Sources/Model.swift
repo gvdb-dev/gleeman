@@ -62,6 +62,8 @@ import UIKit
     let log: EventLog
     let player: BookPlayer
     let activity = LiveActivity()
+    /// The free replay of the end of the last session, on a playhead of its own.
+    let previously = Previously()
     /// The time listened, goals and badges.
     let stats: Stats
     /// What has been added to the app; nothing, in the open app.
@@ -153,6 +155,8 @@ import UIKit
 
     func start() {
         MarkIntent.run = { [weak self] source, pressed in await self?.marking.mark(from: source, pressed: pressed) }
+        player.onWillPlay = { [weak self] in self?.previously.stop() }
+        player.onWillPause = { [weak self] in self?.previously.stop() }
         player.onPlay = { [weak self] in
             self?.justFinished = nil
             if let book = self?.player.book { self?.stats.started(book.id) }

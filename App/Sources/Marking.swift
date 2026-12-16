@@ -24,13 +24,15 @@ struct Shortcuts: AppShortcutsProvider {
             await model.log.write("mark with no book", ["source": source.rawValue])
             return
         }
-        let place = player.place
+        // During Previously the moment being heard is marked, not the book's place.
+        let replay = model.previously.playing && model.previously.book == book.id
+        let place = replay ? model.previously.at : player.place
         player.touched()
         do {
             let made = try await model.marks.press(book: book.id, place: place, at: pressed, length: Settings.markLength)
             await model.log.write(made.isNew ? "mark" : "mark joined", ["source": source.rawValue, "place": String(format: "%.1f", place)])
             await model.log.write("mark saved", ["source": source.rawValue, "ms": String(Int(Date.now.timeIntervalSince(pressed) * 1000))])
-            Confirmation.give(playing: player.isPlaying)
+            Confirmation.give(playing: player.isPlaying || replay)
             model.justMarked = .now
             await model.refreshMarks()
             await model.activity.show(why: "mark", marked: true)
