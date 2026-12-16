@@ -39,7 +39,8 @@ import Observation
     @ObservationIgnored private let player = AVPlayer()
     @ObservationIgnored private weak var model: Model?
     @ObservationIgnored private var state: ReplayState?
-    @ObservationIgnored private var sentences: [(text: String, start: Double, end: Double)] = []
+    /// The sentences of `heard`, for lighting them word by word.
+    @ObservationIgnored private(set) var sentences: [(text: String, start: Double, end: Double)] = []
     @ObservationIgnored private var asked = 0
     @ObservationIgnored private var ended: NSObjectProtocol?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -77,6 +78,11 @@ import Observation
             return
         }
         guard !book.files.isEmpty, model.library.hasAudio(book), range.upperBound > range.lowerBound else { return }
+        // Only what was listened to, in one stretch, before the place, is ever played again: nothing unheard, whoever asks.
+        guard let part = heardRange(range, stretches: model.player.listened.stretches, place: model.player.place) else {
+            Task { await log.write("previously refused", ["why": "not heard"]) }
+            return
+        }
         self.model = model
         // The book waits at its place while the replay plays. Its pause calls `stop()` (through `onWillPause`); nothing of
         // this replay is set yet, so that stop has nothing to undo, and `starting` keeps it from coming back in here.
@@ -86,13 +92,13 @@ import Observation
         asked += 1
         let ask = asked, folder = model.library.folder(for: book.id)
         // A range that begins where listening began must not start before it: what came before was not heard.
-        let startsAStretch = range.lowerBound <= 0 || model.player.listened.upTo(range.upperBound).contains { abs($0.lowerBound - range.lowerBound) < 0.01 }
+        let startsAStretch = part.lowerBound <= 0 || model.player.listened.upTo(part.upperBound).contains { abs($0.lowerBound - part.lowerBound) < 0.01 }
         self.book = book.id
         self.range = range
         preparing = true
-        state = ReplayState(place: range.upperBound)
+        state = ReplayState(place: part.upperBound)
         Task {
-            let made = await Self.prepare(book: book, folder: folder, range: range, startsAStretch: startsAStretch)
+            let made = await Self.prepare(book: book, folder: folder, range: part, startsAStretch: startsAStretch)
             guard ask == asked else { return }
             guard let item = await Self.item(made.cut, book: book, folder: folder, log: log) else {
                 preparing = false
@@ -123,7 +129,7 @@ import Observation
             playing = true
             heardAny = true
             player.playImmediately(atRate: Float(model.player.speed))
-            await log.write("previously", ["seconds": String(format: "%.1f", made.cut.length), "asked": String(format: "%.1f", range.upperBound - range.lowerBound),
+            await log.write("previously", ["seconds": String(format: "%.1f", made.cut.length), "asked": String(format: "%.1f", part.upperBound - part.lowerBound),
                                            "pieces": String(made.cut.pieces.count), "music": String(made.music), "pauses": String(made.pauses)])
         }
     }

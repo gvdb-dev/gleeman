@@ -41,6 +41,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             guard let model = Model.shared else { return }
             Task {
                 if phase == .active {
+                    // Back after a break with the cover left open: the card may be due now.
+                    if let book = model.player.book, !model.player.isPlaying { await model.comeback.prepare(model, book) }
                     model.stats.celebrateIfDue(playing: model.player.isPlaying, covered: model.showingCover)
                     await model.takeInDocuments()
                     await model.syncFolders()

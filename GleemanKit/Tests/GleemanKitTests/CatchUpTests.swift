@@ -248,6 +248,21 @@ private func changesStory() -> (Story, [Chapter]) {
         let c = catchUp(story: s, words: w, listened: listened([0...36, 38...300]), place: 300, log: played(0, 300), chapters: [], away: 86_400, castOn: true)
         #expect(c.cues.map(\.line) == ["Alpha bravo charlie.", "Line of 100.", "Line of 200."])
         #expect(c.cues.first?.scene.lastLine == "Alpha bravo charlie.")
+        // What plays is that sentence, inside the stretch it was heard in, never across the gap to the scene's end.
+        let range = c.cues.first!.range
+        #expect(range.lowerBound == 5 && abs(range.upperBound - 6.1) < 0.001)
+        #expect(range.upperBound <= 36)
+        // A line heard whole plays from its start to the scene's end.
+        #expect(c.cues.dropFirst().map(\.range) == [135...140, 235...240])
+    }
+
+    @Test func aReplayStaysInsideOneHeardStretchBeforeThePlace() {
+        let stretches: [ClosedRange<Double>] = [0...36, 38...300]
+        #expect(heardRange(35...40, stretches: stretches, place: 300) == 35...36)
+        #expect(heardRange(37...40, stretches: stretches, place: 300) == 38...40)
+        #expect(heardRange(250...320, stretches: stretches, place: 280) == 250...280)
+        #expect(heardRange(301...320, stretches: stretches, place: 400) == nil)
+        #expect(heardRange(10...20, stretches: stretches, place: 5) == nil)
     }
 
     @Test func cuesFollowStorylines() {

@@ -122,7 +122,7 @@ struct WhereWasIScreen: View {
 
     /// The thread in book order: every chapter up to the place with its marks, the cues, "You are here", then the chapters ahead.
     private func items(_ catchUp: CatchUp) -> (heard: [Item], ahead: [Item]) {
-        let player = model.player, place = player.place, chapters = book.chapters
+        let place = model.comeback.place, chapters = book.chapters
         let now = chapterIndex(at: place, in: chapters)
         func end(_ i: Int) -> Double { i + 1 < chapters.count ? chapters[i + 1].start : book.duration }
         let marks = model.openMarks.filter { $0.pressed < place }
@@ -198,7 +198,7 @@ struct WhereWasIScreen: View {
             let meta = Text(Words.clock(start - chapters[chapterIndex(at: start, in: chapters)].start))
             let names = cue.names.isEmpty ? nil : cue.names.joined(separator: " · ")
             line(meta: names.map { Text("\(meta) · \(Text($0).fontWeight(.semibold).foregroundStyle(.primary.opacity(0.8)))") } ?? meta,
-                 text: cue.line, range: start...max(start + 1, cue.scene.end), marker: AnyView(Circle().fill(Color.secondary).frame(width: 8, height: 8).padding(.leading, 6).padding(.top, 16)))
+                 text: cue.line, range: cue.range, marker: AnyView(Circle().fill(Color.secondary).frame(width: 8, height: 8).padding(.leading, 6).padding(.top, 16)))
         case .mark(let mark):
             let at = Words.clock(mark.start - chapters[chapterIndex(at: mark.start, in: chapters)].start)
             line(meta: Text("Mark · \(at)"), text: mark.text, range: mark.start...max(mark.start + 1, mark.end),
@@ -248,12 +248,13 @@ struct WhereWasIScreen: View {
     }
 
     private func here(_ catchUp: CatchUp) -> some View {
-        let player = model.player
-        let chapterStart = book.chapters.isEmpty ? 0 : book.chapters[chapterIndex(at: player.place, in: book.chapters)].start
+        // The place the catch-up was made at, so the time and the lines always go together.
+        let place = model.comeback.place
+        let chapterStart = book.chapters.isEmpty ? 0 : book.chapters[chapterIndex(at: place, in: book.chapters)].start
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("You are here").font(.system(size: 16.5, weight: .bold))
-                Text(Words.clock(player.place - chapterStart)).font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
+                Text(Words.clock(place - chapterStart)).font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
             }
             if !catchUp.hereLines.isEmpty {
                 Text(catchUp.hereLines.joined(separator: " ")).font(.system(size: 16, design: .serif)).lineSpacing(4)

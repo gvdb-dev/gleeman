@@ -126,7 +126,8 @@ struct CoverScreen: View {
             .animation(.snappy(duration: 0.25), value: reading)
             .animation(.snappy(duration: 0.25), value: comeback)
             // Made before anything new is played, so the last session is the one before this break.
-            .task(id: book.id) { await model.comeback.prepare(model, book) }
+            // Made again if the place moves while the book is paused, so the card never shows what comes after the place.
+            .task(id: "\(book.id) \(player.isPlaying ? -1 : player.place)") { await model.comeback.prepare(model, book) }
             .onDisappear { pull = 0 }
             .offset(y: pull)
             .gesture(DragGesture(minimumDistance: 20).onChanged { drag in

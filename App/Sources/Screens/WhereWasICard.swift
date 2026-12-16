@@ -17,9 +17,10 @@ import UIKit
     private(set) var castOn = false
     /// The break was long enough, and there are heard words before the place.
     private(set) var due = false
+    /// The place it was made at: everything in it is from before this.
+    private(set) var place = 0.0
     /// The pause that started the break.
     @ObservationIgnored private(set) var pausedAt = Date.distantPast
-    @ObservationIgnored private var madeAt: Double?
     private var dismissals = Settings.cardDismissals
 
     /// Whether the card shows on this book's cover now.
@@ -35,24 +36,36 @@ import UIKit
     func prepare(_ model: Model, _ book: Book) async {
         let player = model.player
         guard player.book?.id == book.id else { return }
-        // A card on show keeps what it was made with.
-        if cardDue(book.id) { return }
-        if self.book == book.id, pausedAt == player.pausedAt, madeAt == player.place, !player.isPlaying { return }
+        // A card on show keeps what it was made with, unless the place has moved: then it is made again at the new place,
+        // still for the same break. Pressing play is what ends the break, not a move.
+        if cardDue(book.id), place == player.place { return }
         let paused = player.pausedAt, place = player.place
-        let away = player.isPlaying ? 0 : max(0, Date.now.timeIntervalSince(paused))
+        let away = player.isPlaying ? 0 : max(0, Self.now.timeIntervalSince(paused))
         let made = await Self.make(folder: model.library.folder(for: book.id), listened: player.listened, place: place, log: player.playLog,
                                    chapters: book.chapters, away: away, showCast: book.showCast)
         guard player.book?.id == book.id else { return }
         self.book = book.id
         pausedAt = paused
-        madeAt = place
+        self.place = place
         self.away = away
         catchUp = made.catchUp
         hasWords = made.hasWords
         castOn = made.castOn
         due = made.due
+        // Played while this was being made: that ended the break, so the card must not turn up at the next pause.
+        if player.isPlaying || player.pausedAt != paused { dismiss(book.id) }
         await model.log.write("catch-up made", ["away": String(Int(away)), "card": String(made.due), "cues": String(made.catchUp.cues.count),
                                                 "changed": String(made.catchUp.changed.count), "cast": String(made.castOn)])
+    }
+
+    /// Now, for measuring the break. A development build can move it on, to try a long break in the simulator without waiting
+    /// (the `comebackClockAhead` setting, in seconds).
+    private static var now: Date {
+        #if DEBUG
+        return Date.now.addingTimeInterval(UserDefaults.standard.double(forKey: "comebackClockAhead"))
+        #else
+        return Date.now
+        #endif
     }
 
     /// The card is put away until the next break.
@@ -96,8 +109,9 @@ struct WhereWasICard: View {
 
     var body: some View {
         let comeback = model.comeback, previously = model.previously
-        let replaying = previously.book == book.id && (previously.playing || previously.preparing)
         if let catchUp = comeback.catchUp {
+            // Only the card's own replay plays in it; a line played from Where Was I? leaves the card as it is.
+            let replaying = previously.book == book.id && previously.range != nil && previously.range == catchUp.replay && (previously.playing || previously.preparing)
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Text(replaying ? "Previously" : "Where was I?").font(.system(size: 17, weight: .bold)).tracking(-0.2)
@@ -178,7 +192,7 @@ struct WhereWasICard: View {
     /// The sentence being heard, its words lit up to the one being said.
     private func lit(_ previously: Previously) -> AttributedString {
         guard let start = previously.sentenceStart,
-              let sentence = Sentences.split(previously.heard).first(where: { $0.start == start }) else { return AttributedString(previously.words) }
+              let sentence = previously.sentences.first(where: { $0.start == start }) else { return AttributedString(previously.words) }
         var out = AttributedString()
         let words = previously.heard.filter { $0.start >= sentence.start && $0.start <= sentence.end }
         for (i, word) in words.enumerated() {

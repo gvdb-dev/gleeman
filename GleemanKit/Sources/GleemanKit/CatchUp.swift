@@ -36,11 +36,14 @@ public struct Cue: Equatable, Sendable {
     public var scene: Scene
     public var names: [String]
     public var line: String
+    /// What to play for the cue: its line as heard, inside the one listened stretch that holds its start, and before the place.
+    public var range: ClosedRange<Double>
 
-    public init(scene: Scene, names: [String], line: String) {
+    public init(scene: Scene, names: [String], line: String, range: ClosedRange<Double>? = nil) {
         self.scene = scene
         self.names = names
         self.line = line
+        self.range = range ?? scene.lastLineStart...max(scene.lastLineStart, scene.end)
     }
 }
 
@@ -222,6 +225,15 @@ private func changes(story: Story, mentions: [Int: [Double]], names: [Int: Strin
     return [new, back, together].flatMap { $0.sorted { $0.0 < $1.0 }.map(\.1) }
 }
 
+/// The part of `range` that may be played again: inside the first listened stretch it reaches into, and before the place.
+/// Nil when none of it was listened to before the place. Nothing unheard is ever played, even across a gap.
+public func heardRange(_ range: ClosedRange<Double>, stretches: [ClosedRange<Double>], place: Double) -> ClosedRange<Double>? {
+    let before = stretches.compactMap { $0.lowerBound < place ? $0.lowerBound...min($0.upperBound, place) : nil }
+    guard let stretch = before.first(where: { $0.overlaps(range) }) else { return nil }
+    let from = max(range.lowerBound, stretch.lowerBound), to = min(range.upperBound, stretch.upperBound)
+    return from < to ? from...to : nil
+}
+
 /// Scenes grouped by who is in them, as indices, from each scene's count of mentions per person (the research's
 /// `storylines`). Someone in many scenes counts for little: a count weighs `(1 + ln count) * ln(1 + scenes / scenes they are in)`.
 /// In order, each scene joins the group it is closest to, by cosine of the weights against the group's summed counts, if that
@@ -276,18 +288,21 @@ private func cues(story: Story, mentions: [Int: [Double]], names: [Int: String],
         let original = kept[i]
         // Stretches are merged, so a line inside one stretch was heard word for word, with no gap in it.
         let lineHeard = original.end <= heard.place && heard.stretches.contains { $0.contains(original.lastLineStart) && $0.contains(original.end) }
+        var lineEnd = original.end
         if !lineHeard {
             // Its last line was not all heard: use the last whole sentence heard in it, or leave the scene out.
             guard let line = sentences.last(where: { $0.start >= scene.start && $0.start < scene.end && complete($0.text) }) else { return nil }
             scene.lastLine = line.text
+            lineEnd = line.end
             scene.lastLineStart = line.start
         }
+        guard let range = heardRange(scene.lastLineStart...max(scene.lastLineStart, lineEnd), stretches: heard.stretches, place: heard.place) else { return nil }
         guard castOn else {
             scene.people = []
-            return Cue(scene: scene, names: [], line: scene.lastLine)
+            return Cue(scene: scene, names: [], line: scene.lastLine, range: range)
         }
         let shown = scene.people.filter { namings[$0, default: 0] >= CatchUpRule.fewestNamings }.compactMap { names[$0] }
-        return Cue(scene: scene, names: shown, line: scene.lastLine)
+        return Cue(scene: scene, names: shown, line: scene.lastLine, range: range)
     }
     return Array(made.suffix(CatchUpRule.mostCues))
 }
