@@ -144,6 +144,15 @@ import UIKit
     @ObservationIgnored private var asked: UUID?
     /// False on a phone, or for a language, that cannot turn speech into words.
     var canTranscribe = false
+    /// True once the phone has said whether it can, at launch. Until then `canTranscribe` is false only for want of an answer.
+    private(set) var transcriberKnown = false
+
+    /// The phone has said whether it can turn speech into words: what was waiting on that begins.
+    func transcriberChecked() {
+        guard !transcriberKnown else { return }
+        transcriberKnown = true
+        WordsFromAudio.shared.transcriberKnown(self)
+    }
     @ObservationIgnored private var covers: [UUID: UIImage] = [:]
     @ObservationIgnored private var looks: [UUID: Look] = [:]
     @ObservationIgnored private var edges: [UUID: UIImage] = [:]
@@ -202,6 +211,8 @@ import UIKit
                 await player.open(book)
             }
             launched = true
+            // Early, as the open book's words and the charger wait on it.
+            await marking.checkTranscriber()
             await syncFolders()
             await refreshMarks()
             stats.celebrateIfDue(playing: player.isPlaying, covered: showingCover)

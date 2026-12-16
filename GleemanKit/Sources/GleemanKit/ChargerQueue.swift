@@ -29,3 +29,23 @@ public enum ChargerGate {
         (power == .charging || power == .full) && stopReason(power: power, playing: playing, openedSince: false) == nil
     }
 }
+
+/// What the open book's own making does when the book is opened, or when the phone says whether it can turn speech into words.
+public enum OpenBookWords {
+    public enum Action: Equatable, Sendable {
+        /// Its words were begun: carry on with them.
+        case carryOn
+        /// A book in progress whose words were never begun: begin with what was heard.
+        case begin
+        /// It could be begun, but whether the phone can listen is not known yet: begin when it is.
+        case waitForTranscriber
+        case nothing
+    }
+
+    public static func action(hasWords: Bool, played: Bool, finished: Bool, transcriberKnown: Bool, canListen: Bool) -> Action {
+        if hasWords { return .carryOn }
+        guard played, !finished else { return .nothing }
+        if canListen { return .begin }
+        return transcriberKnown ? .nothing : .waitForTranscriber
+    }
+}

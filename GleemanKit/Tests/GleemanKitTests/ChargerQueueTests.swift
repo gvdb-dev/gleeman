@@ -43,3 +43,26 @@ struct ChargerGateTests {
         #expect(ChargerGate.stopReason(power: .charging, playing: false, openedSince: true) == "book opened")
     }
 }
+
+struct OpenBookWordsTests {
+    func action(words: Bool = false, played: Bool = true, finished: Bool = false, known: Bool = true, listen: Bool = true) -> OpenBookWords.Action {
+        OpenBookWords.action(hasWords: words, played: played, finished: finished, transcriberKnown: known, canListen: listen)
+    }
+
+    @Test func wordsBegunCarryOn() {
+        #expect(action(words: true, known: false, listen: false) == .carryOn)
+    }
+
+    @Test func aBookInProgressBeginsOnceThePhoneCanListen() {
+        #expect(action() == .begin)
+        // At launch the answer is not in yet: it waits for it, rather than giving up.
+        #expect(action(known: false, listen: false) == .waitForTranscriber)
+        // A phone that cannot listen begins nothing.
+        #expect(action(known: true, listen: false) == .nothing)
+    }
+
+    @Test func aBookNotInProgressBeginsNothing() {
+        #expect(action(played: false) == .nothing)
+        #expect(action(finished: true) == .nothing)
+    }
+}

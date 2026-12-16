@@ -279,16 +279,31 @@ import SwiftUI
         let mine = opens
         guard let book, !book.files.isEmpty else { return }
         // Read off the main thread, and only then begun, if the book is still the open one.
+        Task { await begin(model, book, mine) }
+    }
+
+    /// Begins the open book's making, as `OpenBookWords` says: carries on with words already begun, or begins them for a book
+    /// in progress (what was heard, under the battery rule; the rest waits for the charger). With the transcriber not yet
+    /// known, it is begun again when it is (`transcriberKnown`).
+    private func begin(_ model: Model, _ book: Book, _ mine: Int) async {
+        let kept = await load(model, book.id)
+        guard opens == mine, model.player.book?.id == book.id, task == nil else { return }
+        switch OpenBookWords.action(hasWords: kept != nil, played: book.lastPlayed != nil, finished: book.finished,
+                                    transcriberKnown: model.transcriberKnown, canListen: model.readAlong.canListen) {
+        case .carryOn: run(model, book.id)
+        case .begin: await start(model, book, charging: Self.charging)
+        case .waitForTranscriber, .nothing: break
+        }
+    }
+
+    /// The phone has said whether it can turn speech into words: the open book's making, if it was waiting on that, begins.
+    func transcriberKnown(_ model: Model) {
+        guard let book = model.player.book, !book.files.isEmpty, task == nil else { return }
+        let mine = opens
         Task {
-            let kept = await load(model, book.id)
-            guard opens == mine, model.player.book?.id == book.id else { return }
-            if kept != nil {
-                run(model, book.id)
-            } else if book.lastPlayed != nil, !book.finished, model.readAlong.canListen {
-                // A book in progress whose words were never begun: what was heard is made now, under the battery rule,
-                // and the rest waits for the charger.
-                await start(model, book, charging: Self.charging)
-            }
+            // The library's copy, for when it was last played.
+            let fresh = await model.library.book(book.id) ?? book
+            await begin(model, fresh, mine)
         }
     }
 
