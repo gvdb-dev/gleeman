@@ -13,9 +13,10 @@ public struct CardDismissals: Codable, Equatable, Sendable {
         at[book] = now
     }
 
-    /// True when the card for this break, the one that started with the pause at `pausedAt`, has been put away.
+    /// True when the card for this break, the one that started with the pause at `pausedAt`, has been put away: at that
+    /// pause or after it. A dismissal recorded at the pause itself covers that break and no later one.
     public func dismissed(_ book: UUID, pausedAt: Date) -> Bool {
-        at[book].map { $0 > pausedAt } ?? false
+        at[book].map { $0 >= pausedAt } ?? false
     }
 
     /// Books that are gone are let go of, so the record stays small.

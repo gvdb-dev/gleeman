@@ -35,6 +35,16 @@ private func listened(_ stretches: [ClosedRange<Double>]) -> Listened {
         #expect(!d.dismissed(UUID(), pausedAt: paused))
     }
 
+    @Test func aDismissalAtThePauseCoversOnlyThatBreak() {
+        // Played while the catch-up was being made, then paused again: the dismissal is recorded at the first pause.
+        let book = UUID(), first = noon - 2 * 86_400
+        var d = CardDismissals()
+        d.dismiss(book, now: first)
+        #expect(d.dismissed(book, pausedAt: first))
+        // The pause after that play starts the next break, which is not put away.
+        #expect(!d.dismissed(book, pausedAt: first + 30))
+    }
+
     @Test func dismissalsSurviveSaving() throws {
         let book = UUID()
         var d = CardDismissals()

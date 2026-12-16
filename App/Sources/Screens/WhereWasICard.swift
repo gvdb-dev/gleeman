@@ -21,6 +21,8 @@ import UIKit
     private(set) var place = 0.0
     /// The pause that started the break.
     @ObservationIgnored private(set) var pausedAt = Date.distantPast
+    /// Counts the catch-ups asked for, so only the newest one is kept when two are made at once.
+    @ObservationIgnored private var asked = 0
     private var dismissals = Settings.cardDismissals
 
     /// Whether the card shows on this book's cover now.
@@ -40,10 +42,13 @@ import UIKit
         // still for the same break. Pressing play is what ends the break, not a move.
         if cardDue(book.id), place == player.place { return }
         let paused = player.pausedAt, place = player.place
+        asked += 1
+        let ask = asked
         let away = player.isPlaying ? 0 : max(0, Self.now.timeIntervalSince(paused))
         let made = await Self.make(folder: model.library.folder(for: book.id), listened: player.listened, place: place, log: player.playLog,
                                    chapters: book.chapters, away: away, showCast: book.showCast)
-        guard player.book?.id == book.id else { return }
+        // A newer one was asked for meanwhile (a second move, or coming back to the app): it is the one to keep.
+        guard ask == asked, player.book?.id == book.id else { return }
         self.book = book.id
         pausedAt = paused
         self.place = place
@@ -52,8 +57,12 @@ import UIKit
         hasWords = made.hasWords
         castOn = made.castOn
         due = made.due
-        // Played while this was being made: that ended the break, so the card must not turn up at the next pause.
-        if player.isPlaying || player.pausedAt != paused { dismiss(book.id) }
+        // Played while this was being made: that ended the break, so the card must not turn up at the next pause. It is
+        // recorded at the pause that started this break, so the next break, which starts later, is not put away with it.
+        if player.isPlaying || player.pausedAt != paused, cardDue(book.id) {
+            dismissals.dismiss(book.id, now: paused)
+            Settings.cardDismissals = dismissals
+        }
         await model.log.write("catch-up made", ["away": String(Int(away)), "card": String(made.due), "cues": String(made.catchUp.cues.count),
                                                 "changed": String(made.catchUp.changed.count), "cast": String(made.castOn)])
     }
