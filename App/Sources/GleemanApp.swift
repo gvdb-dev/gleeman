@@ -15,7 +15,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var phase
 
-    init() { Model.shared?.start() }
+    init() {
+        guard let model = Model.shared else { return }
+        WordsFromAudio.install(into: model.extensions)
+        model.start()
+    }
 
     var body: some Scene {
         WindowGroup {

@@ -98,13 +98,6 @@ struct TextSheet: View {
                         }
                         if book.text == nil, state == nil {
                             ForEach(Array(more.enumerated()), id: \.offset) { $0.element }
-                            if more.isEmpty {
-                                // Without Pro the card says what Pro does, and starts nothing.
-                                TextCard {
-                                    TextCard.pro("Make the words from the audio")
-                                    TextCard.note("For a book with no EPUB, Gleeman Pro listens to the audiobook and writes its words down, so you can read along all the same.")
-                                }
-                            }
                         }
                     }
                     if book.text != nil, state == .same || made {
