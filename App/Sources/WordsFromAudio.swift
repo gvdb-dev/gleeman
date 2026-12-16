@@ -22,8 +22,6 @@ import SwiftUI
     @ObservationIgnored private var held: [UUID: HeardWords] = [:]
     /// Books whose file was looked for and is not there.
     @ObservationIgnored private var absent: Set<UUID> = []
-    /// Whether the phone was charging when the listener asked; nil when it was not said, and the phone itself is asked.
-    @ObservationIgnored private var charging: Bool?
 
     private static let paceKey = "wordsFromAudio.pace"
 
@@ -81,10 +79,9 @@ import SwiftUI
 
     // MARK: - What the listener asks for
 
-    /// Starts making a book's words. `charging` says whether the phone is on its charger, which is what the battery rule goes by.
+    /// Starts making a book's words. `charging` is only logged: the battery rule asks the phone on every pass, so unplugging later is noticed.
     /// Words already made are kept, and carried on from.
     func start(_ model: Model, _ book: Book, charging: Bool) async {
-        self.charging = charging
         do {
             if words(model, book.id) == nil { try await keep(HeardWords(), model, book.id) }
             // A book with no text has these words for its text. One with an EPUB keeps its own.
@@ -157,7 +154,6 @@ import SwiftUI
         failed = [:]
         held = [:]
         absent = []
-        charging = nil
         guard let book, !book.files.isEmpty, words(model, book.id) != nil else { return }
         run(model, book.id)
     }
@@ -184,7 +180,7 @@ import SwiftUI
             let listened = Listened.read(model.library.folder(for: id).appending(path: Listened.fileName)) ?? Listened()
             let made = kept.made(chapters: book.chapters, duration: book.duration) + (failed[id] ?? [])
             guard let next = WordsOrder.next(duration: book.duration, chapters: book.chapters, made: made, marks: marks, listened: listened, place: model.player.place) else { return }
-            if let why = reading.waiting(for: book, charging: charging) {
+            if let why = reading.waiting(for: book) {
                 reading.say(held: why, resting: nil, for: id)
                 try? await Task.sleep(for: .seconds(5))
                 continue
