@@ -7,7 +7,7 @@ import UIKit
     private static let saved = UserDefaults.standard
 
     static func register() {
-        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "sleepDefault": 30, "evenVolume": false, "louder": false, "markButton": "large", "keepStarted": true, "freeFinished": true,
+        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "lockScreenMark": true, "sleepDefault": 30, "evenVolume": false, "louder": false, "markButton": "large", "keepStarted": true, "freeFinished": true,
                                     "weekGoalHours": 7.0, "yearGoalBooks": 30, "showGoals": true, "showBadges": true, "goalNote": false,
                                     "listeningCard": true, "quill": true, "quillName": "Quill"])
     }
@@ -22,6 +22,8 @@ import UIKit
     static var markLength: Double { saved.double(forKey: "markLength") }
     static var markSound: Bool { saved.bool(forKey: "markSound") }
     static var nextTrackMarks: Bool { saved.bool(forKey: "nextTrackMarks") }
+    /// Gleeman's panel, with Mark, on the lock screen and in the Dynamic Island.
+    static var lockScreenMark: Bool { saved.bool(forKey: "lockScreenMark") }
     static var sleepDefault: Int { saved.integer(forKey: "sleepDefault") }
     static var evenVolume: Bool { saved.bool(forKey: "evenVolume") }
     static var louder: Bool { saved.bool(forKey: "louder") }

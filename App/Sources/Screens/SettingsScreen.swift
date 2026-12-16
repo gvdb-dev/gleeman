@@ -19,6 +19,7 @@ struct SettingsScreen: View {
     @AppStorage("markLength") private var markLength = 30.0
     @AppStorage("markSound") private var markSound = true
     @AppStorage("nextTrackMarks") private var nextTrackMarks = false
+    @AppStorage("lockScreenMark") private var lockScreenMark = true
     @AppStorage("markButton") private var markButton = "large"
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("listeningCard") private var listeningCard = true
@@ -67,6 +68,9 @@ struct SettingsScreen: View {
                     ("A mark keeps the last", AnyView(choice($markLength, [15.0, 30, 45, 60]) { "\(Int($0)) s" }), nil),
                     ("Sound when a mark is made", AnyView(toggle($markSound)), nil),
                     ("Next track on headphones makes a mark", AnyView(toggle($nextTrackMarks)), "Instead of going to the next chapter."),
+                    ("Mark button on the lock screen", AnyView(toggle($lockScreenMark).onChange(of: lockScreenMark) {
+                        Task { lockScreenMark ? await model.activity.show(why: "setting") : await model.activity.hide() }
+                    }), "Off, the lock screen shows only the system\u{2019}s player. The Action Button and headphones can still make marks."),
                 ])
                 group("Marks go to", [("VoxCarrel", AnyView(share("chevron.right")), "By AirDrop or a file. Marks join each book\u{2019}s other highlights on your Mac.")]
                       + model.extensions.marksGoTo.flatMap { $0(model) }.map { ($0.name, $0.control, $0.note) },

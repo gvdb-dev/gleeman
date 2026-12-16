@@ -13,6 +13,7 @@ import Foundation
 
     /// Updates the panel. Starts one only while the book is playing.
     func show(why: String, marked: Bool = false) async {
+        guard Settings.lockScreenMark else { return await hide() }
         guard let model = Model.shared, let book = model.player.book, let content = content(marked: marked) else { return }
         for activity in Activity<PlayingAttributes>.activities where activity.attributes.title == book.title && activity.activityState == .active {
             await activity.update(content)
@@ -30,6 +31,14 @@ import Foundation
         } catch {
             await model.log.write("panel refused", ["why": why, "error": "\(error)"])
         }
+    }
+
+    /// The panel is switched off in Settings: it goes at once.
+    func hide() async {
+        let shown = Activity<PlayingAttributes>.activities
+        guard !shown.isEmpty else { return }
+        for activity in shown { await activity.end(nil, dismissalPolicy: .immediate) }
+        await Model.shared?.log.write("panel switched off", [:])
     }
 
     /// The book was paused: the panel says so, and iOS removes it after a while.
