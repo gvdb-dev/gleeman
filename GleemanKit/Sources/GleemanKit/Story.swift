@@ -68,6 +68,8 @@ public struct Story: Codable, Equatable, Sendable {
     public var music: Bool
     /// True once `music` has been measured, which is done once for each book. False in a file from before it was kept.
     public var musicMeasured: Bool
+    /// The stretches of the book whose words it was made from, so the words made since can be told apart. Nil in a file from before it was kept.
+    public var madeOver: [ClosedRange<Double>]?
 
     public init(people: [Person], scenes: [Scene], links: [Link], kind: CastShown, madeFrom: Int, music: Bool, musicMeasured: Bool = false,
                 version: Int = Story.currentVersion) {
@@ -81,7 +83,7 @@ public struct Story: Codable, Equatable, Sendable {
         self.musicMeasured = musicMeasured
     }
 
-    private enum CodingKeys: String, CodingKey { case version, people, scenes, links, kind, madeFrom, music, musicMeasured }
+    private enum CodingKeys: String, CodingKey { case version, people, scenes, links, kind, madeFrom, music, musicMeasured, madeOver }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -92,6 +94,7 @@ public struct Story: Codable, Equatable, Sendable {
         madeFrom = try c.decode(Int.self, forKey: .madeFrom)
         music = try c.decode(Bool.self, forKey: .music)
         musicMeasured = try c.decodeIfPresent(Bool.self, forKey: .musicMeasured) ?? false
+        madeOver = try c.decodeIfPresent([ClosedRange<Double>].self, forKey: .madeOver)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
     }
 
