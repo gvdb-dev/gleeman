@@ -39,6 +39,10 @@ import Observation
     @ObservationIgnored private var asked = 0
     @ObservationIgnored private var ended: NSObjectProtocol?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    /// True once this replay has been heard at all, so the book then goes on from its place without going back.
+    @ObservationIgnored private var heardAny = false
+    /// True while `play` pauses the book, whose pause stops any replay: that stop is this call's own.
+    @ObservationIgnored private var starting = false
 
     init() {
         player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 20), queue: .main) { [weak self] time in
@@ -59,21 +63,33 @@ import Observation
     }
 
     /// Plays `range` of the book (book seconds, ending at the place) again. The book is paused, and stays where it is.
+    /// Only for the open book, whose place it leaves alone.
     func play(_ model: Model, _ book: Book, _ range: ClosedRange<Double>) {
+        guard !starting else { return }
         stop()
+        let log = model.log
+        guard book.id == model.player.book?.id else {
+            Task { await log.write("previously refused", ["why": "not the open book"]) }
+            return
+        }
         guard !book.files.isEmpty, model.library.hasAudio(book), range.upperBound > range.lowerBound else { return }
         self.model = model
-        // The book waits at its place while the replay plays.
+        // The book waits at its place while the replay plays. Its pause calls `stop()` (through `onWillPause`); nothing of
+        // this replay is set yet, so that stop has nothing to undo, and `starting` keeps it from coming back in here.
+        starting = true
         model.player.pause()
+        starting = false
         asked += 1
-        let ask = asked, folder = model.library.folder(for: book.id), log = model.log
+        let ask = asked, folder = model.library.folder(for: book.id)
+        // A range that begins where listening began must not start before it: what came before was not heard.
+        let startsAStretch = range.lowerBound <= 0 || model.player.listened.upTo(range.upperBound).contains { abs($0.lowerBound - range.lowerBound) < 0.01 }
         self.book = book.id
         preparing = true
         state = ReplayState(place: range.upperBound)
         Task {
-            let made = await Self.prepare(book: book, folder: folder, range: range)
+            let made = await Self.prepare(book: book, folder: folder, range: range, startsAStretch: startsAStretch)
             guard ask == asked else { return }
-            guard let item = await Self.item(made.cut, book: book, folder: folder) else {
+            guard let item = await Self.item(made.cut, book: book, folder: folder, log: log) else {
                 preparing = false
                 self.book = nil
                 state = nil
@@ -99,6 +115,7 @@ import Observation
             player.replaceCurrentItem(with: item)
             state?.start()
             playing = true
+            heardAny = true
             player.playImmediately(atRate: Float(model.player.speed))
             await log.write("previously", ["seconds": String(format: "%.1f", made.cut.length), "asked": String(format: "%.1f", range.upperBound - range.lowerBound),
                                            "pieces": String(made.cut.pieces.count), "music": String(made.music), "pauses": String(made.pauses)])
@@ -116,6 +133,7 @@ import Observation
     }
 
     private func stop(why: String?) {
+        guard !starting else { return }
         let was = playing || preparing
         asked += 1
         clear()
@@ -130,6 +148,9 @@ import Observation
 
     /// Lets the replay go. The place to go on from is the book's own, which was never moved.
     private func clear() {
+        // Heard at all: the book's next play goes on from its place, not from a little before it (its pause was long ago).
+        if heardAny, let model, model.player.book?.id == book { model.player.skipRestartOnce = true }
+        heardAny = false
         _ = state?.stop()
         state = nil
         player.pause()
@@ -159,37 +180,58 @@ import Observation
     }
 
     /// Finds the cut and the words heard in it. All the reading is done off the main actor.
-    private nonisolated static func prepare(book: Book, folder: URL, range: ClosedRange<Double>) async
+    @concurrent private nonisolated static func prepare(book: Book, folder: URL, range: ClosedRange<Double>, startsAStretch: Bool) async
         -> (cut: ReplayCut, heard: [TimedWord], music: Bool, pauses: Int) {
         let music = Story.read(folder.appending(path: Story.fileName))?.music ?? false
         let pauses = await findReplayPauses(book: book, folder: folder, range: range)
-        let cut = replayCut(range, pauses: pauses, files: book.files, music: music)
+        let cut = replayCut(range, pauses: pauses, files: book.files, music: music, startsAStretch: startsAStretch)
         let words = HeardWords.read(folder.appending(path: HeardWords.fileName))?.words ?? []
         let heard = words.filter { $0.start >= cut.start - 0.05 && $0.start < cut.end }.sorted { $0.start < $1.start }
         return (cut, heard, music, pauses.count)
     }
 
-    /// The pieces laid end to end, with the fades as volume ramps.
-    private static func item(_ cut: ReplayCut, book: Book, folder: URL) async -> AVPlayerItem? {
+    /// The pieces laid end to end, with the fades as volume ramps and the book's sound chain on the same input.
+    private static func item(_ cut: ReplayCut, book: Book, folder: URL, log: EventLog) async -> AVPlayerItem? {
         let whole = AVMutableComposition()
         guard !cut.pieces.isEmpty, let track = whole.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
         var at = CMTime.zero
         for piece in cut.pieces {
             let asset = AVURLAsset(url: folder.appending(path: book.files[piece.file].name), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-            let range = CMTimeRange(start: CMTime(seconds: piece.from, preferredTimescale: 48_000), end: CMTime(seconds: piece.to, preferredTimescale: 48_000))
-            guard let source = try? await asset.loadTracks(withMediaType: .audio).first, (try? track.insertTimeRange(range, of: source, at: at)) != nil else { return nil }
+            guard let source = try? await asset.loadTracks(withMediaType: .audio).first, let real = try? await source.load(.timeRange) else { return nil }
+            // Kept inside the track's real time range, as the book's own item does: the file's saved duration can differ a little.
+            let wanted = CMTimeRange(start: CMTime(seconds: piece.from, preferredTimescale: 48_000), end: CMTime(seconds: piece.to, preferredTimescale: 48_000))
+            let range = wanted.intersection(real)
+            guard range.duration > .zero else { continue }
+            guard (try? track.insertTimeRange(range, of: source, at: at)) != nil else { return nil }
             at = at + range.duration
         }
-        let fadeIn = CMTime(seconds: min(cut.fadeIn, at.seconds / 2), preferredTimescale: 48_000)
-        let fadeOut = CMTime(seconds: min(cut.fadeOut, at.seconds / 2), preferredTimescale: 48_000)
+        guard at > .zero else { return nil }
         let input = AVMutableAudioMixInputParameters(track: track)
-        input.setVolumeRamp(fromStartVolume: 0, toEndVolume: 1, timeRange: CMTimeRange(start: .zero, duration: fadeIn))
-        input.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: CMTimeRange(start: at - fadeOut, duration: fadeOut))
+        let fadeIn = min(cut.fadeIn, at.seconds / 2), fadeOut = min(cut.fadeOut, at.seconds / 2)
+        ramp(input, from: 0, length: fadeIn, up: true)
+        ramp(input, from: at.seconds - fadeOut, length: fadeOut, up: false)
+        // The book's sound (its sliders, the car's lift, "Even out the volume" and "Louder"), before the fades.
+        if let tap = SoundTap.tap(log: log) { input.audioTapProcessor = tap }
         let mix = AVMutableAudioMix()
         mix.inputParameters = [input]
         let item = AVPlayerItem(asset: whole)
         item.audioMix = mix
         item.audioTimePitchAlgorithm = .timeDomain
         return item
+    }
+
+    /// A raised-cosine fade, as the research rendered it, made of short straight ramps.
+    private static func ramp(_ input: AVMutableAudioMixInputParameters, from start: Double, length: Double, up: Bool) {
+        guard length > 0 else { return }
+        let steps = 8
+        func level(_ k: Int) -> Float {
+            let x = Double(up ? k : steps - k) / Double(steps)
+            return Float(0.5 - 0.5 * cos(Double.pi * x))
+        }
+        for k in 0..<steps {
+            let begin = CMTime(seconds: start + length * Double(k) / Double(steps), preferredTimescale: 48_000)
+            let finish = CMTime(seconds: start + length * Double(k + 1) / Double(steps), preferredTimescale: 48_000)
+            input.setVolumeRamp(fromStartVolume: level(k), toEndVolume: level(k + 1), timeRange: CMTimeRange(start: begin, end: finish))
+        }
     }
 }

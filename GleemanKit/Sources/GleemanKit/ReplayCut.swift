@@ -43,9 +43,16 @@ public enum ReplayRule {
 /// Moves the replay's ends to real pauses and splits it into the book's files. `pauses` are in book seconds, as found
 /// around the two ends (a stretch of 20 ms stands for the quietest moment where no pause was found). The start is the
 /// middle of the last pause before `range.lowerBound + 0.5`, and the end the middle of the first pause after the place
-/// less 0.2 s, never later than the place and 2 s; without a pause the range's own end is used. Each fade fits in the part
-/// of its pause on the replay's side. With `music` the fades are 0.3 s in and 1.5 s out instead.
-public func replayCut(_ range: ClosedRange<Double>, pauses: [ClosedRange<Double>], files: [BookFile], music: Bool) -> ReplayCut {
+/// less 0.2 s, never later than the place and 2 s; without a pause the range's own end is used. When `startsAStretch`,
+/// the range begins where listening began, and the cut never starts before it.
+///
+/// Plain narration: each fade (40 ms in, 120 ms out at most) fits in the part of its pause on the replay's side.
+/// Music under the voice, as the research's bed path: the start is moved back by up to 0.3 s of pause before the cut and
+/// fades in over that lead-in; the end is moved on by up to 1.5 s of pause after the cut (no further than 2 s past the
+/// place) and fades out from 0.3 s before the cut, never from earlier than 0.3 s before the place. So no words before
+/// the place fade much, and no unheard words play.
+public func replayCut(_ range: ClosedRange<Double>, pauses: [ClosedRange<Double>], files: [BookFile], music: Bool,
+                      startsAStretch: Bool = false) -> ReplayCut {
     let total = files.reduce(0) { $0 + $1.duration }
     let place = range.upperBound
     let sorted = pauses.sorted { $0.lowerBound < $1.lowerBound }
@@ -58,24 +65,44 @@ public func replayCut(_ range: ClosedRange<Double>, pauses: [ClosedRange<Double>
     let startWindow = (range.lowerBound - ReplayRule.startWindow.before)...(range.lowerBound + ReplayRule.startWindow.after)
     let endWindow = (place - ReplayRule.endWindow.before)...(place + ReplayRule.endWindow.after)
 
-    var start = range.lowerBound, roomIn = 0.0
+    // Room is the quiet part of each pause: after the start cut and before the end cut on the replay's side,
+    // before the start cut and after the end cut outside it.
+    var start = range.lowerBound, roomIn = 0.0, roomBefore = 0.0
     if let pause = sorted.compactMap({ clipped($0, to: startWindow) }).last {
         start = (pause.lowerBound + pause.upperBound) / 2
         roomIn = pause.upperBound - start
+        roomBefore = start - pause.lowerBound
     }
-    var end = place, roomOut = 0.0
+    if startsAStretch, start < range.lowerBound {
+        roomIn -= range.lowerBound - start
+        start = range.lowerBound
+        roomBefore = 0
+    }
+    var end = place, roomOut = 0.0, roomAfter = 0.0
     if let pause = sorted.compactMap({ clipped($0, to: endWindow) }).first {
         end = (pause.lowerBound + pause.upperBound) / 2
         roomOut = end - pause.lowerBound
+        roomAfter = pause.upperBound - end
     }
     start = min(max(0, start), total)
     end = min(max(start, end), total)
 
-    let pieces = Book.stretches(of: start...end, in: files)
-    let length = end - start
-    let fadeIn = music ? ReplayRule.musicIn : min(ReplayRule.fadeIn, max(ReplayRule.shortestIn, roomIn))
-    let fadeOut = music ? ReplayRule.musicOut : min(ReplayRule.fadeOut, max(ReplayRule.shortestOut, roomOut), length / 4)
-    return ReplayCut(pieces: pieces, fadeIn: fadeIn, fadeOut: fadeOut, start: start, end: end)
+    var fadeIn: Double, fadeOut: Double
+    if music {
+        var head = min(ReplayRule.musicIn, roomBefore, start)
+        if startsAStretch { head = min(head, max(0, start - range.lowerBound)) }
+        let tail = max(0, min(ReplayRule.musicOut, roomAfter, place + ReplayRule.endWindow.after - end, total - end))
+        let before = min(ReplayRule.musicIn, max(0, end - (place - ReplayRule.musicIn)), end - start)
+        start -= head
+        end += tail
+        fadeIn = head
+        fadeOut = tail + before
+    } else {
+        let length = end - start
+        fadeIn = min(ReplayRule.fadeIn, max(ReplayRule.shortestIn, roomIn))
+        fadeOut = min(ReplayRule.fadeOut, max(ReplayRule.shortestOut, roomOut), length / 4)
+    }
+    return ReplayCut(pieces: Book.stretches(of: start...end, in: files), fadeIn: fadeIn, fadeOut: fadeOut, start: start, end: end)
 }
 
 /// The place while Previously plays. Previously has its own playhead, so stopping or finishing it always goes on from the
@@ -123,18 +150,13 @@ public struct ReplayState: Equatable, Sendable {
     var found: [ClosedRange<Double>] = []
     let place = range.upperBound
     let windows: [(from: Double, to: Double, at: Double, end: Bool)] = [
-        (range.lowerBound - ReplayRule.startWindow.before, range.lowerBound + ReplayRule.startWindow.after, range.lowerBound, false),
+        (max(0, range.lowerBound - ReplayRule.startWindow.before), range.lowerBound + ReplayRule.startWindow.after, range.lowerBound, false),
         (place - ReplayRule.endWindow.before, place + ReplayRule.endWindow.after, max(0, place - 0.001), true),
     ]
     for window in windows {
         guard let w = read(window.from, window.to, at: window.at) else { continue }
-        let pauses = Pauses.find(in: w.samples, rate: w.rate, offset: w.offset, speech: speech).pauses
-        if pauses.isEmpty {
-            let centre = w.offset + quietest(w.samples, rate: w.rate)
-            found.append((centre - 0.01)...(centre + 0.01))
-        } else {
-            found += pauses
-        }
+        found += replayPauses(in: w.samples, rate: w.rate, offset: w.offset, speech: speech,
+                              latest: window.end ? place + ReplayRule.fallbackPast : nil)
     }
     return found.sorted { $0.lowerBound < $1.lowerBound }
 }
@@ -142,6 +164,20 @@ public struct ReplayState: Equatable, Sendable {
 extension ReplayRule {
     /// Seconds of the replay's body measured for the level of its speech.
     public static let speechSample = 6.0
+    /// With no pause near the place, the end is looked for no later than this past it, so no unheard words play.
+    public static let fallbackPast = 0.3
+}
+
+/// The pauses in one window of audio, in book seconds (`offset` is the book time of the first sample). With none, the
+/// window's quietest 20 ms stands in for one, looked for no later than `latest` when it is given.
+func replayPauses(in samples: [Float], rate: Double, offset: Double, speech: Float?, latest: Double?) -> [ClosedRange<Double>] {
+    let pauses = Pauses.find(in: samples, rate: rate, offset: offset, speech: speech).pauses
+    guard pauses.isEmpty, !samples.isEmpty else { return pauses }
+    let count = latest.map { min(samples.count, max(0, Int((($0 - offset) * rate).rounded(.down)))) } ?? samples.count
+    guard count > 0 else { return [] }
+    let centre = offset + quietest(Array(samples[..<count]), rate: rate)
+    let upper = min(latest ?? .infinity, centre + 0.01)
+    return [min(upper, max(offset, centre - 0.01))...upper]
 }
 
 /// The middle of the quietest 20 ms in these samples (10 ms steps), in seconds from the first.

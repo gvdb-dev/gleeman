@@ -157,6 +157,11 @@ import UIKit
         MarkIntent.run = { [weak self] source, pressed in await self?.marking.mark(from: source, pressed: pressed) }
         player.onWillPlay = { [weak self] in self?.previously.stop() }
         player.onWillPause = { [weak self] in self?.previously.stop() }
+        player.onRemotePlay = { [weak self] in
+            guard let previously = self?.previously, previously.playing || previously.preparing else { return false }
+            previously.stop()
+            return true
+        }
         player.onPlay = { [weak self] in
             self?.justFinished = nil
             if let book = self?.player.book { self?.stats.started(book.id) }

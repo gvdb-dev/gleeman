@@ -38,6 +38,11 @@ enum SleepLength: Equatable {
     /// Play or pause was asked for, before anything is done: Previously stops.
     @ObservationIgnored var onWillPlay: () -> Void = {}
     @ObservationIgnored var onWillPause: () -> Void = {}
+    /// A play or play/pause press from headphones, the lock screen or the car. True when it was taken (Previously stopped),
+    /// and the book is not started.
+    @ObservationIgnored var onRemotePlay: () -> Bool = { false }
+    /// Set when Previously has just played: the next play goes on from the place itself, without going back a little.
+    @ObservationIgnored var skipRestartOnce = false
     @ObservationIgnored var onPlay: () -> Void = {}
     @ObservationIgnored var onPause: () -> Void = {}
     @ObservationIgnored var onNextTrack: (Date) -> Void = { _ in }
@@ -126,6 +131,7 @@ enum SleepLength: Equatable {
         await save()
         let saved = await places.place(for: book.id)
         self.book = book
+        skipRestartOnce = false
         jumps.forget()
         offerChanged()
         place = min(saved.seconds, max(0, book.duration - 1))
@@ -247,7 +253,9 @@ enum SleepLength: Equatable {
             Task { await log.write("audio session failed", ["why": "\(error)"]) }
         }
         if !isPlaying, !wantsToPlay {
-            if Settings.restartEarlier {
+            let skipRestart = skipRestartOnce
+            skipRestartOnce = false
+            if Settings.restartEarlier, !skipRestart {
                 let back = restartPlace(from: place, pausedFor: Date.now.timeIntervalSince(pausedAt), chapters: book.chapters)
                 if back < place { move(to: back) }
             }
@@ -506,9 +514,9 @@ enum SleepLength: Equatable {
                 return .success
             }
         }
-        on(remote.playCommand, "play") { player, _ in player.play() }
+        on(remote.playCommand, "play") { player, _ in if !player.onRemotePlay() { player.play() } }
         on(remote.pauseCommand, "pause") { player, _ in player.pause() }
-        on(remote.togglePlayPauseCommand, "toggle") { player, _ in player.toggle() }
+        on(remote.togglePlayPauseCommand, "toggle") { player, _ in if !player.onRemotePlay() { player.toggle() } }
         on(remote.nextTrackCommand, "next") { $0.onNextTrack($1) }
         on(remote.previousTrackCommand, "previous") { player, _ in player.previousChapter() }
         on(remote.skipForwardCommand, "forward") { player, _ in player.skip(Settings.skipForward) }

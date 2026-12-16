@@ -38,9 +38,61 @@ import Testing
     }
 
     @Test func musicFades() {
-        let cut = replayCut(100...160, pauses: [99.6...99.9, 160.0...160.4], files: [file(600)], music: true)
-        #expect(cut.fadeIn == 0.3)
-        #expect(cut.fadeOut == 1.5)
+        // Wide pauses: the fade in runs over up to 0.3 s of pause before the start cut, the fade out from 0.3 s before the
+        // end cut over up to 1.5 s of pause after it, so no word before the place fades and no unheard word plays.
+        let cut = replayCut(100...160, pauses: [98.0...100.2, 160.0...163.0], files: [file(600)], music: true)
+        #expect(abs(cut.fadeIn - 0.3) < 1e-9)
+        #expect(abs(cut.start - (99.7 - 0.3)) < 1e-9)
+        // The end cut is the middle of 160.0...162.0 (the window ends 2 s past the place): 161; the tail is 1 s of pause.
+        #expect(abs(cut.end - 162) < 1e-9)
+        #expect(abs(cut.fadeOut - 1.3) < 1e-9)
+        #expect(cut.end - cut.fadeOut >= 160 - 0.3)
+        #expect(cut.end <= 162)
+    }
+
+    @Test func musicWithoutRoomHasNoLeadIn() {
+        // The quietest 20 ms stands in for a pause: no room, so no lead-in, and the fade out ends at the cut.
+        let cut = replayCut(100...160, pauses: [99.99...100.01, 160.09...160.11], files: [file(600)], music: true)
+        #expect(abs(cut.start - 100) < 0.02)
+        #expect(cut.fadeIn < 0.011)
+        #expect(cut.end <= 160.11 + 1e-9)
+        #expect(cut.end - cut.fadeOut >= 160 - 0.3)
+    }
+
+    @Test func musicFadeNeverReachesBeforeThePlace() {
+        // An end cut just before the place still fades no earlier than 0.3 s before the place.
+        let cut = replayCut(100...160, pauses: [159.8...159.81], files: [file(600)], music: true)
+        #expect(cut.end - cut.fadeOut >= 160 - 0.3 - 1e-9)
+    }
+
+    @Test func startOfAStretchIsKept() {
+        // What came before the stretch was not listened to, so the cut never starts before it.
+        let cut = replayCut(100...160, pauses: [99.6...99.9], files: [file(600)], music: false, startsAStretch: true)
+        #expect(cut.start == 100)
+        let music = replayCut(100...160, pauses: [99.0...100.4], files: [file(600)], music: true, startsAStretch: true)
+        #expect(music.start >= 100)
+    }
+
+    @Test func quietestFindsTheDipInATone() throws {
+        let url = try makeTone(seconds: 2, in: try emptyFolder())
+        // Away from the file's ends, where the encoder may soften the tone.
+        var (samples, rate) = try readSamples(url, from: 0.2, to: 1.8)
+        for i in Int(0.385 * rate)..<Int(0.415 * rate) { samples[i] = 0 }
+        #expect(abs(quietest(samples, rate: rate) - 0.4) < 0.015)
+    }
+
+    @Test func fallbackEndIsNotPastThePlace() throws {
+        // A tone with no pause and its quietest moment 1 s past the place: the end is looked for no later than 0.3 s past it.
+        let url = try makeTone(seconds: 3, in: try emptyFolder())
+        var (samples, rate) = try readSamples(url, from: 0.3, to: 2.5)
+        for i in Int(1.185 * rate)..<Int(1.215 * rate) { samples[i] = 0 }
+        let place = 100.2, offset = place - 0.2
+        let found = replayPauses(in: samples, rate: rate, offset: offset, speech: nil, latest: place + 0.3)
+        #expect(found.count == 1)
+        #expect(found.allSatisfy { $0.upperBound <= place + 0.3 + 1e-9 && $0.lowerBound >= offset })
+        // At the start there is no limit: the dip is found.
+        let start = replayPauses(in: samples, rate: rate, offset: offset, speech: nil, latest: nil)
+        #expect(start.count == 1 && abs((start[0].lowerBound + start[0].upperBound) / 2 - (offset + 1.2)) < 0.015)
     }
 
     @Test func replayLeavesThePlace() {
