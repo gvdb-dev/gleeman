@@ -19,7 +19,8 @@ public struct NameHit: Codable, Equatable, Sendable {
 public enum StoryNames {
     public typealias Line = (text: String, start: Double, end: Double)
 
-    /// The words as lines: a line ends at a sentence end, or where the next word comes `BookText.paragraphPause` or more later.
+    /// The words as lines, broken only where the next word comes `BookText.paragraphPause` or more later.
+/// Sentence ends are not breaks: on a real book that split names after "Mr." and "Dr." and found no more people.
     public static func lines(_ words: [TimedWord]) -> [Line] {
         var lines: [Line] = []
         var current: [TimedWord] = []
@@ -31,7 +32,7 @@ public enum StoryNames {
         for (i, word) in words.enumerated() {
             current.append(word)
             let paused = i + 1 < words.count && words[i + 1].start - word.end >= BookText.paragraphPause
-            if endsALine(word.text) || paused { close() }
+            if paused { close() }
         }
         close()
         return lines
@@ -59,31 +60,32 @@ public enum StoryNames {
         }
         return hits
     }
-
-    private static func endsALine(_ word: String) -> Bool {
-        let closers: Set<Character> = ["\"", "'", "\u{201D}", "\u{2019}", ")", "]"]
-        guard let last = word.last(where: { !closers.contains($0) }) else { return false }
-        return last == "." || last == "!" || last == "?" || last == "\u{2026}"
-    }
 }
 
 /// Fetches the name model if it is not on the device yet, and answers whether names can be found.
 /// Gives up after a minute, so a stuck download cannot hold anything up.
 public func prepareNames() async -> Bool {
-    await withTaskGroup(of: Bool.self) { group in
-        group.addTask {
-            await withCheckedContinuation { continuation in
-                NLTagger.requestAssets(for: .english, tagScheme: .nameType) { result, _ in
-                    continuation.resume(returning: result == .available)
-                }
-            }
+    await withCheckedContinuation { continuation in
+        let once = Once(continuation)
+        NLTagger.requestAssets(for: .english, tagScheme: .nameType) { result, _ in
+            once.resume(result == .available)
         }
-        group.addTask {
-            try? await Task.sleep(for: .seconds(60))
-            return false
-        }
-        let first = await group.next() ?? false
-        group.cancelAll()
-        return first
+        DispatchQueue.global().asyncAfter(deadline: .now() + 60) { once.resume(false) }
+    }
+}
+
+/// Resumes a continuation the first time it is asked, and ignores the rest.
+private final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Bool, Never>?
+
+    init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
+
+    func resume(_ value: Bool) {
+        lock.lock()
+        let waiting = continuation
+        continuation = nil
+        lock.unlock()
+        waiting?.resume(returning: value)
     }
 }
