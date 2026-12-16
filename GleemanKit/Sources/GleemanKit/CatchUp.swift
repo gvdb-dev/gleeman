@@ -71,10 +71,9 @@ public func replayLength(away: Double) -> Double {
 }
 
 /// Whether to show the comeback card: away a day or more, with at least one word heard before the place.
-/// Without `listened`, every word before the place counts as heard.
-public func showsCard(away: Double, words: [TimedWord], place: Double, listened: Listened? = nil) -> Bool {
+public func showsCard(away: Double, words: [TimedWord], place: Double, listened: Listened) -> Bool {
     guard away >= CatchUpRule.cardAway else { return false }
-    let heard = Heard(stretches: listened?.upTo(place) ?? [0...place], place: place)
+    let heard = Heard(stretches: listened.upTo(place), place: place)
     return words.contains { heard.has($0.start) }
 }
 
@@ -102,7 +101,7 @@ public func catchUp(story: Story?, words: [TimedWord], listened: Listened, place
             .prefix(CatchUpRule.mostPeople).map(\.person.name)
         changed = changes(story: story, mentions: mentions, names: names, session: session, chapters: chapters, heard: heard)
     }
-    let cues = cues(story: story, mentions: mentions, names: castOn ? names : [:], sentences: sentences, heard: heard)
+    let cues = cues(story: story, mentions: mentions, names: names, castOn: castOn, sentences: sentences, heard: heard)
     return CatchUp(lastLines: lastLines(sentences), lastPeople: lastPeople, cues: cues, changed: changed, replay: replay)
 }
 
@@ -175,15 +174,22 @@ private func changes(story: Story, mentions: [Int: [Double]], names: [Int: Strin
             new.append((first, .new(person.name)))
         }
     }
+    /// Whether this person is named in the heard part of the scene that starts at `start`.
+    func named(_ id: Int, inSceneAt start: Double) -> Bool {
+        guard let scene = story.scenes.first(where: { $0.start == start }) else { return false }
+        let end = min(scene.end, heard.place)
+        return mentions[id, default: []].contains { $0 >= start && $0 <= end }
+    }
     for link in story.links {
-        guard let first = link.scenes.filter(heard.has).min(), session.contains(first),
-              let a = names[link.a], let b = names[link.b] else { continue }
+        // The first shared scene is the first heard one in which both were heard named.
+        let shared = link.scenes.filter { heard.has($0) && named(link.a, inSceneAt: $0) && named(link.b, inSceneAt: $0) }
+        guard let first = shared.min(), session.contains(first), let a = names[link.a], let b = names[link.b] else { continue }
         together.append((first, .together(a, b)))
     }
     return [new, back, together].flatMap { $0.sorted { $0.0 < $1.0 }.map(\.1) }
 }
 
-private func cues(story: Story, mentions: [Int: [Double]], names: [Int: String],
+private func cues(story: Story, mentions: [Int: [Double]], names: [Int: String], castOn: Bool,
                   sentences: [(text: String, start: Double, end: Double)], heard: Heard) -> [Cue] {
     let from = heard.start(ofLast: CatchUpRule.cueSpan)
     let kept = story.scenes.filter { heard.has($0.start) && $0.start >= from }.sorted { $0.start < $1.start }
@@ -215,11 +221,17 @@ private func cues(story: Story, mentions: [Int: [Double]], names: [Int: String],
     let made: [Cue] = lastOfEach.compactMap { i in
         var scene = scenes[i]
         let original = kept[i]
-        if !(original.end <= heard.place && heard.listened(original.lastLineStart) && heard.listened(original.end)) {
+        // Stretches are merged, so a line inside one stretch was heard word for word, with no gap in it.
+        let lineHeard = original.end <= heard.place && heard.stretches.contains { $0.contains(original.lastLineStart) && $0.contains(original.end) }
+        if !lineHeard {
             // Its last line was not all heard: use the last whole sentence heard in it, or leave the scene out.
             guard let line = sentences.last(where: { $0.start >= scene.start && $0.start < scene.end && complete($0.text) }) else { return nil }
             scene.lastLine = line.text
             scene.lastLineStart = line.start
+        }
+        guard castOn else {
+            scene.people = []
+            return Cue(scene: scene, names: [], line: scene.lastLine)
         }
         let shown = scene.people.filter { namings[$0, default: 0] >= CatchUpRule.fewestNamings }.compactMap { names[$0] }
         return Cue(scene: scene, names: shown, line: scene.lastLine)

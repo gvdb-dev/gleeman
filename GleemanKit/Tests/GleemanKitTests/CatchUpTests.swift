@@ -87,7 +87,7 @@ private func clockStory() -> Story {
 /// Cy in chapter 7 (only one whole chapter ago), and Bo and Di first share a scene in the session.
 private func changesStory() -> (Story, [Chapter]) {
     let chapters = (0..<10).map { Chapter(title: "Chapter \($0 + 1)", start: Double($0) * 100) }
-    let people = [person(1, "Ana", [550, 950]), person(2, "Bo", [920, 965]), person(3, "Cy", [700, 950]), person(4, "Di", [100, 200, 850, 910, 960])]
+    let people = [person(1, "Ana", [550, 950]), person(2, "Bo", [920, 965]), person(3, "Cy", [200, 700, 950]), person(4, "Di", [100, 200, 850, 910, 960])]
     let scenes = [scene(100, [4]), scene(200, [3, 4]), scene(550, [1]), scene(700, [3]), scene(910, [2, 4]), scene(950, [1, 3, 4]), scene(960, [2, 4])]
     let links = [Link(a: 2, b: 4, scenes: [910, 960]), Link(a: 3, b: 4, scenes: [200, 950])]
     return (story(people, scenes, links), chapters)
@@ -139,13 +139,14 @@ private func changesStory() -> (Story, [Chapter]) {
     }
 
     @Test func noWordsNoCard() {
-        #expect(showsCard(away: 200_000, words: [], place: 100) == false)
+        let all = listened([0...100])
+        #expect(showsCard(away: 200_000, words: [], place: 100, listened: all) == false)
         let w = [TimedWord(text: "Hello.", start: 10, end: 10.5)]
-        #expect(showsCard(away: 200_000, words: w, place: 100) == true)
-        #expect(showsCard(away: 3_600, words: w, place: 100) == false)
-        #expect(showsCard(away: 200_000, words: w, place: 5) == false)
+        #expect(showsCard(away: 200_000, words: w, place: 100, listened: all) == true)
+        #expect(showsCard(away: 3_600, words: w, place: 100, listened: all) == false)
+        #expect(showsCard(away: 200_000, words: w, place: 5, listened: all) == false)
         #expect(showsCard(away: 200_000, words: w, place: 100, listened: listened([50...100])) == false)
-        #expect(showsCard(away: 200_000, words: w, place: 100, listened: listened([0...100])) == true)
+        #expect(showsCard(away: 200_000, words: w, place: 100, listened: Listened()) == false)
     }
 
     @Test func replayLengths() {
@@ -173,6 +174,7 @@ private func changesStory() -> (Story, [Chapter]) {
         #expect(c.changed.isEmpty)
         #expect(!c.cues.isEmpty)
         #expect(c.cues.allSatisfy { $0.names.isEmpty })
+        #expect(c.cues.allSatisfy { $0.scene.people.isEmpty })
     }
 
     @Test func changesAreFound() {
@@ -180,6 +182,29 @@ private func changesStory() -> (Story, [Chapter]) {
         let c = catchUp(story: s, words: [], listened: listened([0...1000]), place: 1000, log: played(900, 1000), chapters: chapters, away: 86_400, castOn: true)
         #expect(c.changed == [.new("Bo"), .back("Ana", chapters: 3), .together("Bo", "Di")])
         #expect(c.lastPeople == ["Bo", "Di", "Ana"])
+    }
+
+    @Test func twoChaptersAwayIsNotBack() {
+        let chapters = (0..<10).map { Chapter(title: "Chapter \($0 + 1)", start: Double($0) * 100) }
+        // Last named at 650: only chapters 8 and 9 (700 to 900) are whole before the session.
+        let s = story([person(1, "Ana", [10, 650, 950])], [scene(10, [1]), scene(650, [1]), scene(950, [1])])
+        let c = catchUp(story: s, words: [], listened: listened([0...1000]), place: 1000, log: played(900, 1000), chapters: chapters, away: 86_400, castOn: true)
+        #expect(c.changed.isEmpty)
+    }
+
+    @Test func togetherNeedsBothHeardInTheScene() {
+        // The scene at 890 starts before the place, but Bo is only named after it.
+        let later = story([person(1, "Ana", [10, 891]), person(2, "Bo", [950])],
+                          [scene(10, [1]), scene(890, [1, 2]), scene(950, [2])], [Link(a: 1, b: 2, scenes: [890, 950])])
+        let c1 = catchUp(story: later, words: [], listened: listened([0...1000]), place: 900, log: played(800, 900), chapters: [], away: 86_400, castOn: true)
+        #expect(!c1.changed.contains { if case .together = $0 { true } else { false } })
+        #expect(!shown(c1).contains("Bo"))
+        // The scene at 896 starts heard, but Bo is only named in the gap after it.
+        let gap = story([person(1, "Ana", [10, 897]), person(2, "Bo", [920])],
+                        [scene(10, [1]), scene(896, [1, 2]), scene(960, [1])], [Link(a: 1, b: 2, scenes: [896])])
+        let c2 = catchUp(story: gap, words: [], listened: listened([0...900, 950...1000]), place: 1000, log: played(800, 1000), chapters: [], away: 86_400, castOn: true)
+        #expect(!c2.changed.contains { if case .together = $0 { true } else { false } })
+        #expect(!shown(c2).contains("Bo"))
     }
 
     @Test func theOpenStretchIsTheLastSession() {
@@ -204,6 +229,21 @@ private func changesStory() -> (Story, [Chapter]) {
         let s = story([person(1, "Ana", [1, 2, 3, 4, 101])], [scene(0, [1]), scene(100, [1])])
         let c = catchUp(story: s, words: [], listened: listened([0...200]), place: 200, log: played(0, 200), chapters: [], away: 86_400, castOn: true)
         #expect(c.cues.isEmpty)
+    }
+
+    @Test func threeScenesGiveCues() {
+        let s = story([person(1, "Ana", [1]), person(2, "Bo", [101]), person(3, "Cy", [201])], [scene(0, [1]), scene(100, [2]), scene(200, [3])])
+        let c = catchUp(story: s, words: [], listened: listened([0...300]), place: 300, log: played(0, 300), chapters: [], away: 86_400, castOn: true)
+        #expect(c.cues.map(\.scene.start) == [0, 100, 200])
+    }
+
+    @Test func aLastLineAcrossAGapIsNotShown() {
+        // The scene at 0 has its last line from 35 to 40, but 36 to 38 was skipped. The last whole sentence heard in it stands in.
+        let s = story([person(1, "Ana", [1]), person(2, "Bo", [101]), person(3, "Cy", [201])], [scene(0, [1]), scene(100, [2]), scene(200, [3])])
+        let w = words(["Alpha bravo charlie."], from: 5)
+        let c = catchUp(story: s, words: w, listened: listened([0...36, 38...300]), place: 300, log: played(0, 300), chapters: [], away: 86_400, castOn: true)
+        #expect(c.cues.map(\.line) == ["Alpha bravo charlie.", "Line of 100.", "Line of 200."])
+        #expect(c.cues.first?.scene.lastLine == "Alpha bravo charlie.")
     }
 
     @Test func cuesFollowStorylines() {
