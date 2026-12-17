@@ -234,6 +234,13 @@ import UIKit
         return text.sentence(atWord: word)
     }
 
+    /// The sentence nearest the voice at a place in the open book: the one being read, else the last one known before it,
+    /// as when the words made so far have not reached the voice. Nil when no words are known.
+    func nearestSentence(at place: Double) -> Int? {
+        guard let text, let word = map?.nearestWord(atTime: place) else { return nil }
+        return text.sentence(atWord: word)
+    }
+
     /// The word being spoken at a place in the open book. Nil where the voice is not reading the text.
     func word(at place: Double) -> Int? {
         guard let text, let word = map?.word(atTime: place), text.ranges.indices.contains(word) else { return nil }
