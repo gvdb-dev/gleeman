@@ -76,8 +76,11 @@ import GleemanKit
         let heardURL = folder.appending(path: HeardWords.fileName), storyURL = folder.appending(path: Story.fileName)
         let listenedURL = folder.appending(path: Listened.fileName)
         let seenBefore = doneSeen[book.id], chapters = book.chapters, duration = book.duration
+        // The words being made are held in memory and written now and then: those are the newest. Else the file, after any write in hand.
+        let memory = WordsFromAudio.shared.held(book.id)
+        if memory == nil { await WordsFromAudio.shared.flush(model, book.id) }
         let look: Look? = await Task.detached {
-            guard let heard = HeardWords.read(heardURL), !heard.words.isEmpty else { return nil }
+            guard let heard = memory ?? HeardWords.read(heardURL), !heard.words.isEmpty else { return nil }
             let old = Story.read(storyURL)
             let listened = (Listened.read(listenedURL) ?? Listened()).stretches
             // The first look at a book since the app started takes the chapters done as already in its story, if it has one.

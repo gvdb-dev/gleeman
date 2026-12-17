@@ -547,6 +547,7 @@ struct ChapterList: View {
             .background(Theme.ground)
             .presentationDragIndicator(.visible)
             .task(id: "\(book.id) \(book.showCast.map(String.init) ?? "rule")") {
+                await WordsFromAudio.shared.flush(model, book.id)
                 castLoad = await CastLoad.load(folder: model.library.folder(for: book.id), listened: player.listened, place: player.place,
                                                showCast: book.showCast, passages: false)
             }

@@ -46,6 +46,8 @@ import UIKit
         asked += 1
         let ask = asked
         let away = comebackAway(pausedAt: paused, now: Self.now, playing: player.isPlaying)
+        // Words made and not yet written are written first, as they are read from the file.
+        await WordsFromAudio.shared.flush(model, book.id)
         let made = await Self.make(folder: model.library.folder(for: book.id), listened: player.listened, place: place, log: player.playLog,
                                    chapters: book.chapters, away: away, showCast: book.showCast)
         // A newer one was asked for meanwhile (a second move, or coming back to the app): it is the one to keep.

@@ -153,6 +153,7 @@ struct CastScreen: View {
     private func reload() async {
         let player = model.player
         guard player.book?.id == book.id else { return }
+        await WordsFromAudio.shared.flush(model, book.id)
         load = await CastLoad.load(folder: model.library.folder(for: book.id), listened: player.listened, place: player.place,
                                    showCast: player.book?.showCast ?? book.showCast, passages: true)
     }

@@ -98,6 +98,8 @@ import Observation
         preparing = true
         state = ReplayState(place: part.upperBound)
         Task {
+            // Words made and not yet written are written first, as they are read from the file.
+            await WordsFromAudio.shared.flush(model, book.id)
             let made = await Self.prepare(book: book, folder: folder, range: part, startsAStretch: startsAStretch)
             guard ask == asked else { return }
             guard let item = await Self.item(made.cut, book: book, folder: folder, log: log) else {

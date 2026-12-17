@@ -36,6 +36,12 @@ import SwiftUI
     @ObservationIgnored private var measured: [UUID: (seconds: Double, version: Int)] = [:]
     @ObservationIgnored private var versions: [UUID: Int] = [:]
     @ObservationIgnored private var measuring: Set<UUID> = []
+    /// Books whose words held here are newer than their file, when each was last written, the writes in hand (one after
+    /// another for a book, so an older one never lands last), and the write waiting for the 2 minutes to be up. See `WordsSaving`.
+    @ObservationIgnored private var dirty: Set<UUID> = []
+    @ObservationIgnored private var lastWrite: [UUID: Date] = [:]
+    @ObservationIgnored private var writes: [UUID: Task<Void, Error>] = [:]
+    @ObservationIgnored private var waitingWrite: [UUID: Task<Void, Never>] = [:]
 
     private static let paceKey = "wordsFromAudio.pace"
     static let restWaits = "Made for what you have heard. The rest is made while this iPhone charges."
@@ -78,8 +84,12 @@ import SwiftUI
         if let running = reading[id] {
             read = running
         } else {
-            let url = file(model, id)
-            read = Task.detached { HeardWords.read(url) }
+            // After any write in hand, so the file read is the newest.
+            let url = file(model, id), pending = writes[id]
+            read = Task.detached {
+                _ = try? await pending?.value
+                return HeardWords.read(url)
+            }
             reading[id] = read
         }
         let found = await read.value
@@ -101,8 +111,9 @@ import SwiftUI
         if let seconds { measured[id] = (seconds, versions[id, default: 0]) }
     }
 
-    /// Lets go of what is held of a book that is not open, once the charger is done with it.
-    private func forget(_ id: UUID) {
+    /// Lets go of what is held of a book that is not open, once the charger is done with it. What is not yet written is written first.
+    private func forget(_ model: Model, _ id: UUID) {
+        writeNow(model, id)
         held[id] = nil
         absent.remove(id)
         reading[id] = nil
@@ -110,13 +121,55 @@ import SwiftUI
         versions[id] = nil
     }
 
-    /// Keeps what was heard: here at once, and in the book's folder off the main thread.
-    private func keep(_ words: HeardWords, _ model: Model, _ book: UUID, seconds: Double? = nil) async throws {
+    /// Keeps what was heard: here at once, and in the book's folder off the main thread. `soon` is a piece made while the
+    /// making goes on: it is written with the others at most every 2 minutes, not on its own.
+    private func keep(_ words: HeardWords, _ model: Model, _ book: UUID, seconds: Double? = nil, soon: Bool = false) async throws {
         remember(words, book, seconds: seconds)
         changes += 1
-        let url = file(model, book)
-        try await Task.detached { try words.write(to: url) }.value
+        dirty.insert(book)
+        let wait = WordsSaving.wait(lastWrite: lastWrite[book], now: .now, force: !soon)
+        if wait <= 0 {
+            try await writeNow(model, book)?.value
+        } else if waitingWrite[book] == nil {
+            waitingWrite[book] = Task {
+                try? await Task.sleep(for: .seconds(wait))
+                waitingWrite[book] = nil
+                writeNow(model, book)
+            }
+        }
     }
+
+    /// Writes a book's words, as held now, if they are newer than its file. The write is begun here and done off the main thread,
+    /// after the one before it. Nil when there was nothing to write.
+    @discardableResult private func writeNow(_ model: Model, _ id: UUID) -> Task<Void, Error>? {
+        guard dirty.contains(id), let words = held[id] else { return nil }
+        dirty.remove(id)
+        lastWrite[id] = .now
+        waitingWrite[id]?.cancel()
+        waitingWrite[id] = nil
+        let url = file(model, id), before = writes[id]
+        let write = Task.detached {
+            _ = try? await before?.value
+            try words.write(to: url)
+        }
+        writes[id] = write
+        return write
+    }
+
+    /// Writes what is not yet written of a book, and waits for every write of it in hand. For a reader of its file.
+    func flush(_ model: Model, _ id: UUID) async {
+        writeNow(model, id)
+        _ = try? await writes[id]?.value
+    }
+
+    /// Writes every book's words not yet written: when the app goes to the background.
+    func flushAll(_ model: Model) async {
+        for id in dirty { writeNow(model, id) }
+        for write in writes.values { _ = try? await write.value }
+    }
+
+    /// The words held for a book, newest first, for a reader that need not read the file. Nil when they are not held.
+    func held(_ id: UUID) -> HeardWords? { held[id] }
 
     /// How many stretches of a book could not be heard this time.
     func failures(_ book: Book) -> Int { failed[book.id]?.count ?? 0 }
@@ -256,8 +309,9 @@ import SwiftUI
         change(&kept)
         held[book] = kept
         changes += 1
-        let url = file(model, book)
-        Task.detached { [kept] in try? kept.write(to: url) }
+        // A pause or an ask is written at once, with any words not yet written.
+        dirty.insert(book)
+        writeNow(model, book)
     }
 
     // MARK: - The work
@@ -272,6 +326,8 @@ import SwiftUI
 
     private func opened(_ model: Model, _ book: Book?) {
         stopRun()
+        // Every book's words not yet written are written before what is held is let go of.
+        for id in dirty { writeNow(model, id) }
         failed = [:]
         held = [:]
         absent = []
@@ -329,6 +385,8 @@ import SwiftUI
             while !Task.isCancelled {
                 phase = .making
                 let (made, ending) = await make(model, id)
+                // The making ended, paused, rests or was stopped: what was made is written now.
+                writeNow(model, id)
                 // The making ended or paused: the story is made again with what was made. A piece made after a rest follows
                 // the listening, and is left to the story's own pace.
                 if made > 0, !rested, let book = await model.library.book(id) { StoryService.shared.ask(model, book, .ended) }
@@ -360,7 +418,7 @@ import SwiftUI
             : held[book.id]?.paused == true ? "paused" : ending == .restWaits ? "the rest waits for the charger" : "done or waiting"
         var after = before
         if let fresh = await model.library.book(book.id) { after = await measure(model, fresh) }
-        if model.player.book?.id != book.id { forget(book.id) }
+        if model.player.book?.id != book.id { forget(model, book.id) } else { writeNow(model, book.id) }
         return (max(0, after - before), why)
     }
 
@@ -441,7 +499,7 @@ import SwiftUI
                 added.asked = now.asked
             }
             try Task.checkCancellation()
-            try await keep(added, model, book.id, seconds: seconds)
+            try await keep(added, model, book.id, seconds: seconds, soon: true)
             try Task.checkCancellation()
             await model.readAlong.show(added, of: book, working: added.paused ? nil : chapter, resting: added.paused ? "Paused. Carry on from the book\u{2019}s text in the library." : nil)
             await model.log.write("words made", ["from": String(Int(stretch.lowerBound)), "seconds": String(Int(stretch.upperBound - stretch.lowerBound)), "took": String(format: "%.1f", Date.now.timeIntervalSince(began))])

@@ -51,6 +51,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 if phase == .background {
                     model.stats.flush()
                     await model.player.save()
+                    // The heard words held in memory are written before the app is suspended, with time asked for to finish.
+                    let time = UIApplication.shared.beginBackgroundTask(withName: "words")
+                    await WordsFromAudio.shared.flushAll(model)
+                    if time != .invalid { UIApplication.shared.endBackgroundTask(time) }
                     WordsOnCharger.shared.schedule()
                 }
             }

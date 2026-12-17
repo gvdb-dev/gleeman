@@ -205,6 +205,7 @@ import UIKit
         if file.made {
             made = true
             let url = model.library.folder(for: book.id).appending(path: file.name)
+            await WordsFromAudio.shared.flush(model, book.id)
             if let heard = await Task.detached(operation: { HeardWords.read(url) }).value { await show(heard, of: book) }
             return
         }
