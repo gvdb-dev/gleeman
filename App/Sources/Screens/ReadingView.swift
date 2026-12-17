@@ -44,7 +44,7 @@ struct ReadingView: View {
                     ReadingText(text: text, stamp: reading.textStamp, shown: shown, current: word.flatMap { text.sentence(atWord: $0) } ?? reading.sentence(at: place), nearest: reading.nearestSentence(at: place), word: word, speed: player.speed,
                                 marked: marked, following: $following, touched: { touched = .now }) { sentence in
                         guard let place = reading.place(ofSentence: sentence) else { return }
-                        player.seek(to: place)
+                        player.seek(to: place, why: "reading page tap")
                         following = true
                     }
                 }

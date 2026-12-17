@@ -271,7 +271,7 @@ import UIKit
 
     func setFinished(_ book: Book, _ finished: Bool) async {
         if !finished {
-            if player.book?.id == book.id { player.pause(); player.seek(to: 0) }
+            if player.book?.id == book.id { player.pause(); player.seek(to: 0, why: "marked not finished") }
             try? await places.save(Place(), for: book.id)
         }
         try? await library.update(book.id) { $0.setFinished(finished) }

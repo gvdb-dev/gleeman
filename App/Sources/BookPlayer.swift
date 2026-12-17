@@ -232,11 +232,11 @@ enum SleepLength: Equatable {
         if !isPlaying, !wantsToPlay {
             if Settings.restartEarlier {
                 let back = restartPlace(from: place, pausedFor: Date.now.timeIntervalSince(pausedAt), chapters: book.chapters)
-                if back < place { move(to: back) }
+                if back < place { move(to: back, why: "restart earlier") }
             }
             // Pressing play soon after the sleep timer stopped the book starts the same timer again.
             if let lastSleep, Date.now.timeIntervalSince(sleepStopped) < 120 { sleep(lastSleep) }
-            if place >= book.duration - 1 { move(to: 0) }
+            if place >= book.duration - 1 { move(to: 0, why: "from the start") }
         }
         wantsToPlay = true
         player.volume = 1
@@ -274,9 +274,10 @@ enum SleepLength: Equatable {
     }
 
     /// The short skips never leave a way back, whatever their length.
-    func skip(_ seconds: Double) { seek(to: place + seconds, remember: false) }
+    func skip(_ seconds: Double, why: String = "skip") { seek(to: place + seconds, remember: false, why: why) }
 
-    func seek(to seconds: Double, remember: Bool = true) {
+    /// `why` names what asked for the jump, for the detailed log.
+    func seek(to seconds: Double, remember: Bool = true, why: String = "unknown") {
         guard let book else { return }
         let target = min(max(0, seconds), max(0, book.duration - 1))
         if remember {
@@ -284,7 +285,7 @@ enum SleepLength: Equatable {
             offerChanged()
             playLog.jumped(from: place, to: target, now: .now, playing: isPlaying, car: inCar)
         }
-        move(to: target)
+        move(to: target, why: why)
         // After the move, so a stretch left playing on is gone back to from where it was last touched.
         touched()
         Task { await save() }
@@ -295,7 +296,7 @@ enum SleepLength: Equatable {
         guard let target = jumps.take(from: place, at: .now) else { return offerChanged() }
         offerChanged()
         playLog.jumped(from: place, to: target, now: .now, playing: isPlaying, car: inCar)
-        move(to: target)
+        move(to: target, why: "way back")
         touched()
         Task { await save() }
     }
@@ -307,7 +308,7 @@ enum SleepLength: Equatable {
         playLog.jumped(from: place, to: target, now: .now, playing: isPlaying, car: inCar)
         jumps.went(from: place, to: target, at: .now)
         offerChanged()
-        move(to: target)
+        move(to: target, why: "where you've been")
         touched()
         Task { await save() }
     }
@@ -331,13 +332,13 @@ enum SleepLength: Equatable {
 
     func nextChapter() {
         guard let book, chapter + 1 < book.chapters.count else { return }
-        seek(to: book.chapters[chapter + 1].start)
+        seek(to: book.chapters[chapter + 1].start, why: "next chapter")
     }
 
     func previousChapter() {
         guard let book else { return }
         // Within the first seconds of a chapter, go to the one before.
-        seek(to: place - chapterStart < 3 && chapter > 0 ? book.chapters[chapter - 1].start : chapterStart)
+        seek(to: place - chapterStart < 3 && chapter > 0 ? book.chapters[chapter - 1].start : chapterStart, why: "previous chapter")
     }
 
     func setSpeed(_ new: Double, forAllBooks: Bool) {
@@ -383,7 +384,12 @@ enum SleepLength: Equatable {
         try? await playLogs.save(kept, for: book.id)
     }
 
-    private func move(to seconds: Double) {
+    private func move(to seconds: Double, why: String) {
+        // Every jump in development builds, with what asked for it, so a lost place can always be explained.
+        if DetailedLog.on.load(ordering: .relaxed) {
+            let fields = ["from": String(format: "%.1f", place), "to": String(format: "%.1f", seconds), "why": why, "playing": isPlaying ? "yes" : "no"]
+            Task { await log.write("jumped", fields) }
+        }
         place = seconds
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         showNowPlaying()
@@ -462,6 +468,13 @@ enum SleepLength: Equatable {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
+    /// The place bar outside the app can be dragged only in the car.
+    static func carConnected(_ connected: Bool) {
+        carIsConnected = connected
+        MPRemoteCommandCenter.shared().changePlaybackPositionCommand.isEnabled = connected
+    }
+    private static var carIsConnected = false
+
     private func listenToTheSystem() {
         let remote = MPRemoteCommandCenter.shared(), log = log
         func on(_ command: MPRemoteCommand, _ name: String, _ action: @escaping @MainActor @Sendable (BookPlayer, Date) -> Void) {
@@ -479,18 +492,22 @@ enum SleepLength: Equatable {
         on(remote.togglePlayPauseCommand, "toggle") { player, _ in player.toggle() }
         on(remote.nextTrackCommand, "next") { $0.onNextTrack($1) }
         on(remote.previousTrackCommand, "previous") { player, _ in player.previousChapter() }
-        on(remote.skipForwardCommand, "forward") { player, _ in player.skip(Settings.skipForward) }
-        on(remote.skipBackwardCommand, "back") { player, _ in player.skip(-Settings.skipBack) }
+        on(remote.skipForwardCommand, "forward") { player, _ in player.skip(Settings.skipForward, why: "remote forward") }
+        on(remote.skipBackwardCommand, "back") { player, _ in player.skip(-Settings.skipBack, why: "remote back") }
         remote.skipForwardCommand.preferredIntervals = [NSNumber(value: UserDefaults.standard.double(forKey: "skipForward"))]
         remote.skipBackwardCommand.preferredIntervals = [NSNumber(value: UserDefaults.standard.double(forKey: "skipBack"))]
+        // A bar dragged on the phone's lock screen once moved a paused book hours back without the listener knowing.
+        // iOS sends the car's bar and the lock screen's the same way, so dragging is allowed only while CarPlay is connected.
         remote.changePlaybackPositionCommand.addTarget { @Sendable event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let position = event.positionTime
             Task { @MainActor in
-                if let player = Self.current { player.seek(to: player.chapterStart + position) }
+                if let player = Self.current { player.seek(to: player.chapterStart + position, why: "car bar") }
             }
             return .success
         }
+        // The car may have connected before the player was made.
+        remote.changePlaybackPositionCommand.isEnabled = Self.carIsConnected
 
         let center = NotificationCenter.default
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
