@@ -44,8 +44,8 @@ import SwiftUI
     @ObservationIgnored private var waitingWrite: [UUID: Task<Void, Never>] = [:]
 
     private static let paceKey = "wordsFromAudio.pace"
-    static let restWaits = "Made for what you have heard. The rest is made while this iPhone charges."
-    static let restPaused = "Made for what you have heard. Making the rest is paused."
+    static let restWaits = "Text up to what you\u{2019}ve heard. The rest comes while this iPhone charges."
+    static let restPaused = "Text up to what you\u{2019}ve heard. The rest of the book is paused."
 
     /// Whether the phone is on its charger now. Asked on every pass, so unplugging is noticed.
     static var charging: Bool {
@@ -544,7 +544,7 @@ private struct WordsFromAudioCard: View {
         } else {
             VStack(spacing: 0) {
                 TextCard {
-                    Text("Make the words from the audio").font(.system(size: 17, weight: .semibold))
+                    Text("Turn the audio into text").font(.system(size: 17, weight: .semibold))
                     if kept != nil {
                         if whole {
                             TextCard.note("The whole book is done.")
@@ -554,7 +554,7 @@ private struct WordsFromAudioCard: View {
                             TextCard.note(progress(kept, made: made))
                         }
                     } else if !model.readAlong.canListen {
-                        TextCard.note("This iPhone cannot turn speech into words, so the words cannot be made here.")
+                        TextCard.note("This iPhone can\u{2019}t turn speech into text, so there is no text here.")
                     } else {
                         TextCard.note("Gleeman listens to the audiobook and writes its words down, on this iPhone. " + cost(made: 0))
                     }
@@ -564,7 +564,7 @@ private struct WordsFromAudioCard: View {
                         let open = model.player.book?.id == book.id
                         if kept.asked != true, !kept.paused, !WordsFromAudio.charging, !(open && words.phase == .making) {
                             // What was heard is made; the rest waits for the charger unless the listener wants it now.
-                            TextCard.button("Make the rest now") { Task { await words.start(model, book, charging: false, asked: true) } }.padding(.top, 14)
+                            TextCard.button("Do the rest now") { Task { await words.start(model, book, charging: false, asked: true) } }.padding(.top, 14)
                         } else if kept.paused || (words.failures(book) > 0 && words.working != book.id) {
                             TextCard.button(kept.paused ? "Carry on" : "Try again") { words.carryOn(model, book) }.padding(.top, 14)
                         } else {
@@ -572,7 +572,7 @@ private struct WordsFromAudioCard: View {
                         }
                     }
                 } else if model.readAlong.canListen {
-                    TextCard.button("Make the words", filled: true) { Task { await words.start(model, book, charging: WordsFromAudio.charging, asked: true) } }.padding(.top, 14)
+                    TextCard.button("Turn it into text", filled: true) { Task { await words.start(model, book, charging: WordsFromAudio.charging, asked: true) } }.padding(.top, 14)
                 }
             }
         }
@@ -589,12 +589,12 @@ private struct WordsFromAudioCard: View {
         let open = model.player.book?.id == book.id
         let percent = Int((made / max(1, book.duration) * 100).rounded(.down))
         let place = "\(percent)% of the book"
-        if kept?.paused == true { return "\(place) · Paused. What you hear is still made as you go." }
+        if kept?.paused == true { return "\(place) · Paused. What you hear still turns into text." }
         let missed = words.failures(book)
         if missed > 0, words.working != book.id { return "\(missed) \(missed == 1 ? "part" : "parts") could not be heard. Read-along works in what is done." }
         // Off the charger only what was heard is made, unless the listener asked for the whole book.
         if kept?.asked != true, !WordsFromAudio.charging {
-            return "\(place) · What you hear is made as you go; the rest while this iPhone charges."
+            return "\(place) · What you hear turns into text as you go; the rest while this iPhone charges."
         }
         if !open { return "\(place) · Gleeman carries on while this book is open, or while this iPhone charges." }
         return "\(place) · Read-along already works in what is done."
