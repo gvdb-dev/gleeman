@@ -84,13 +84,33 @@ struct MarksScreen: View {
     @State private var notes: [Int: String] = [:]
     @State private var copied = false
     @State private var trimming: Mark?
+    @State private var choosingButton = false
 
     /// The size of the Mark button for this book. The chosen size is dark: yellow is for marks only.
     private var shown: Book? { other.flatMap { $0.id == model.player.book?.id ? nil : $0 } }
 
-    private func size(_ book: Book) -> some View {
+    /// Once a book has marks the Mark button choice is set: it folds to one quiet line, and opens in place when tapped.
+    @ViewBuilder private func size(_ book: Book, folds: Bool) -> some View {
         let chosen = shown == nil ? model.player.markButton : ownButton ?? book.markButton(app: Settings.markButton)
-        return VStack(alignment: .leading, spacing: 0) {
+        if folds && !choosingButton {
+            Button { withAnimation(.snappy(duration: 0.2)) { choosingButton = true } } label: {
+                HStack(spacing: 6) {
+                    Text("Mark button").foregroundStyle(.secondary)
+                    Text(chosen.name).fontWeight(.semibold)
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 14.5)).padding(.vertical, 6).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Mark button in this book, \(chosen.name)")
+        } else {
+            card(book, chosen: chosen)
+        }
+    }
+
+    private func card(_ book: Book, chosen: MarkButton) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             Text("Mark button in this book").font(.system(size: 16, weight: .semibold))
             HStack(spacing: 0) {
                 ForEach(MarkButton.allCases, id: \.self) { each in
@@ -114,6 +134,7 @@ struct MarksScreen: View {
 
     /// The open book's button changes through the player; another book's is written to the library.
     private func choose(_ size: MarkButton, for book: Book) {
+        withAnimation(.snappy(duration: 0.2)) { choosingButton = false }
         guard shown != nil else { model.player.setMarkButton(size); return }
         ownButton = size
         Task { try? await model.library.update(book.id) { $0.markButton = size }; await model.refresh() }
@@ -141,7 +162,7 @@ struct MarksScreen: View {
                     .accessibilityLabel("Close")
                 }
                 .padding(.horizontal, 24).padding(.top, 26).padding(.bottom, 14)
-                size(book).padding(.horizontal, 24).padding(.bottom, 10)
+                size(book, folds: !(marks.isEmpty && binned.isEmpty)).padding(.horizontal, 24).padding(.bottom, 10)
                 if marks.isEmpty && binned.isEmpty {
                     ScrollView {
                         VStack(spacing: 8) {
