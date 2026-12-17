@@ -248,7 +248,7 @@ struct CoverScreen: View {
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { scrub = min(1, max(0, $0.location.x / w)) }
                     .onEnded { _ in
-                        if let scrub { player.seek(to: player.chapterStart + scrub * length) }
+                        if let scrub { player.seek(to: player.chapterStart + scrub * length, why: "timeline") }
                         scrub = nil
                     })
             }
@@ -306,7 +306,7 @@ struct CoverScreen: View {
     /// A tap skips; a hold of half a second changes chapter.
     private func skip(_ seconds: Double, _ symbol: String, _ name: String, hold: String, _ chapter: @escaping () -> Void) -> some View {
         Button {
-            if held { held = false } else { model.player.skip(seconds) }
+            if held { held = false } else { model.player.skip(seconds, why: seconds < 0 ? "back button" : "forward button") }
         } label: {
             ZStack {
                 Image(systemName: symbol).font(.system(size: 30, weight: .medium))
@@ -458,7 +458,7 @@ struct ChapterList: View {
                                 let end = index + 1 < book.chapters.count ? book.chapters[index + 1].start : book.duration
                                 let marks = model.openMarks.filter { $0.pressed >= chapter.start && $0.pressed < end }.count
                                 Button {
-                                    player.seek(to: chapter.start)
+                                    player.seek(to: chapter.start, why: "chapter list")
                                     dismiss()
                                 } label: {
                                     HStack(spacing: 12) {
