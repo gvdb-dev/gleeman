@@ -72,7 +72,7 @@ extension Model {
 struct WordsWaiting: View {
     static let coming = "The words are on their way and appear here by themselves."
     static let away = "The words come when the book is back on this iPhone."
-    static let cannot = "This iPhone can\u{2019}t make words yet. Play still works."
+    static let cannot = "This iPhone can\u{2019}t turn speech into text yet. The mark is kept and still plays."
     let line: String
 
     var body: some View {
