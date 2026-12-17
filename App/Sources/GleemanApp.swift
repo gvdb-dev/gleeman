@@ -95,6 +95,7 @@ struct Root: View {
                 // Clear behind, so the library shows while the player is pulled down.
                 .presentationBackground(.clear)
         }
+            .modifier(FirstMarkSheet(model: model, here: !model.showingCover) { model.stats.path.append(.marks) })
             .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
             .tint(.primary)
     }

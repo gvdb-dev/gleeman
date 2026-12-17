@@ -61,9 +61,12 @@ struct MarkWords: View {
     var size: CGFloat = 17
     var lines: Int? = nil
     var query = ""
+    var waiting: String? = nil
 
     var body: some View {
-        if !mark.text.isEmpty {
+        if let waiting, mark.note.isEmpty {
+            WordsWaiting(line: waiting)
+        } else if !mark.text.isEmpty {
             Text(lit(mark.text, query: query, base: Theme.mark.opacity(0.34))).font(.system(size: size, design: .serif)).lineSpacing(4).lineLimit(lines)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
@@ -113,8 +116,9 @@ struct AllMarksScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Marks").font(.system(size: 32, weight: .heavy)).tracking(-0.8)
                 Text(searched ? "\(shown.count) \(shown.count == 1 ? "mark" : "marks") with \u{201C}\(query.trimmingCharacters(in: .whitespaces))\u{201D}"
-                              : "\(all.count) \(all.count == 1 ? "mark" : "marks") in \(bookCount) \(bookCount == 1 ? "book" : "books")")
+                              : all.isEmpty ? "No marks yet" : "\(all.count) \(all.count == 1 ? "mark" : "marks") in \(bookCount) \(bookCount == 1 ? "book" : "books")")
                     .font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                if !all.isEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Search the words and your notes", text: $query).focused($searching).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search)
@@ -128,9 +132,19 @@ struct AllMarksScreen: View {
                     Text("By book").tag(true)
                 }
                 .pickerStyle(.segmented).controlSize(.large)
+                }
             }
             .listRowInsets(EdgeInsets(top: 0, leading: 22, bottom: 6, trailing: 22)).listRowSeparator(.hidden).listRowBackground(Color.clear)
-            if shown.isEmpty {
+            if all.isEmpty {
+                VStack(spacing: 8) {
+                    Text("Nothing marked yet.").font(.system(size: 26, design: .serif))
+                    Text("Every mark from every book gathers here, newest first, to search and send.")
+                        .font(.system(size: 16)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 14)
+                }
+                .frame(maxWidth: .infinity).padding(.top, 60).padding(.bottom, 22).listRowSeparator(.hidden).listRowBackground(Color.clear)
+                WaysToMark(model: model, short: true)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 22, bottom: 0, trailing: 22)).listRowSeparator(.hidden).listRowBackground(Color.clear)
+            } else if shown.isEmpty {
                 Text(searched ? "No marks with those words." : "Nothing marked yet.").font(.system(size: 22, design: .serif)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity).padding(.top, 60).listRowSeparator(.hidden).listRowBackground(Color.clear)
             } else if byBook {
@@ -179,7 +193,7 @@ struct AllMarksScreen: View {
                 }
             }
             .padding(.bottom, 7)
-            MarkWords(mark: mark, query: query)
+            MarkWords(mark: mark, query: query, waiting: model.waiting(mark, in: book))
             if !mark.note.isEmpty, !mark.text.isEmpty {
                 HStack(spacing: 9) {
                     Rectangle().fill(Theme.hair).frame(width: 2)

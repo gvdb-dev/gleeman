@@ -65,6 +65,11 @@ import SwiftUI
 
 /// A book's marks: new ones first, the rest by chapter. The open book's unless another is given.
 struct MarksScreen: View {
+    /// How much a mark keeps, in words: "half minute" for the usual 30 s.
+    static var length: String {
+        switch Int(Settings.markLength) { case 30: "half minute"; case 60: "minute"; case let s: "\(s) seconds" }
+    }
+
     @Bindable var model: Model
     /// A book other than the open one, from the list of all marks.
     var other: Book? = nil
@@ -139,13 +144,16 @@ struct MarksScreen: View {
                 .padding(.horizontal, 24).padding(.top, 26).padding(.bottom, 14)
                 size(book).padding(.horizontal, 24).padding(.bottom, 10)
                 if marks.isEmpty && binned.isEmpty {
-                    VStack(spacing: 12) {
-                        Text("Nothing marked yet.").font(.system(size: 26, design: .serif))
-                        Text("Press Mark while you listen and the last half minute is kept here, in the book\u{2019}s own words.")
-                            .font(.system(size: 17)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            Text("Nothing marked yet.").font(.system(size: 26, design: .serif))
+                            Text("When you hear a line worth keeping, mark it. The last \(Self.length) is kept here, in the book\u{2019}s own words.")
+                                .font(.system(size: 16)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 14)
+                        }
+                        .padding(.top, 34).padding(.bottom, 22)
+                        WaysToMark(model: model).padding(.bottom, 110)
                     }
-                    .padding(.horizontal, 44).padding(.top, 110)
-                    Spacer()
+                    .padding(.horizontal, 22)
                 } else {
                     List {
                         if !new.isEmpty {
@@ -318,8 +326,8 @@ private struct MarkRow: View {
             VStack(alignment: .leading, spacing: 9) {
                 if !mark.text.isEmpty {
                     Text(highlighted(mark.text)).font(.system(size: 19, design: .serif)).lineSpacing(6)
-                } else if model.canTranscribe && mark.textFrom == .none {
-                    Text("Words on the way").font(.system(size: 16)).italic().foregroundStyle(.secondary)
+                } else if let waiting = model.waiting(mark, in: book) {
+                    WordsWaiting(line: waiting)
                 }
                 HStack(spacing: 7) {
                     Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 11))

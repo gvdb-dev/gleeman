@@ -139,4 +139,40 @@ struct MarkWordsTests {
         let all = [TimedWord(text: "Before.", start: 1, end: 2), TimedWord(text: "The", start: 10, end: 11), TimedWord(text: "cost", start: 11, end: 12), TimedWord(text: "after", start: 30, end: 31)]
         #expect(text(of: all, from: 10, to: 20) == "The cost")
     }
+
+    private func line(_ text: String, from start: Double) -> [TimedWord] {
+        text.split(separator: " ").enumerated().map { TimedWord(text: String($1), start: start + Double($0), end: start + Double($0) + 0.5) }
+    }
+
+    @Test func theMarkRunsOnToTheEndOfTheSentenceBeingSpoken() {
+        let words = line("We stumble over one another, and I think that we thus lose respect. Then more.", from: 90)
+        // Pressed on "I" (96): the sentence ends on "respect.", spoken 102 to 102.5.
+        #expect(markEnd(pressed: 96.2, words: words) == 102.5)
+    }
+
+    @Test func aPressBetweenSentencesAddsNothing() {
+        let words = line("It ends here. Next one starts.", from: 90)
+        // "here." is spoken from 92 to 92.5; pressed at 92.7, before "Next".
+        #expect(markEnd(pressed: 92.7, words: words) == 92.5)
+    }
+
+    @Test func aPressOnTheLastWordOfASentenceKeepsThatWord() {
+        let words = line("It ends here. Next one.", from: 90)
+        #expect(markEnd(pressed: 92.3, words: words) == 92.5)
+    }
+
+    @Test func aSentenceRunningOnPastTwentySecondsIsCutAtTheNextComma() {
+        let long = (0..<40).map { "word" + ($0 == 6 ? "," : "") }.joined(separator: " ") + " end."
+        let words = line(long, from: 90)
+        #expect(markEnd(pressed: 92, words: words) == 96.5)
+    }
+
+    @Test func withNoEndOrCommaWithinTwentySecondsItStopsAtThePress() {
+        let words = line(Array(repeating: "word", count: 40).joined(separator: " "), from: 90)
+        #expect(markEnd(pressed: 92, words: words) == 92)
+    }
+
+    @Test func withNoWordsItStopsAtThePress() {
+        #expect(markEnd(pressed: 92, words: []) == 92)
+    }
 }

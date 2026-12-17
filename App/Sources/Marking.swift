@@ -24,7 +24,7 @@ struct Shortcuts: AppShortcutsProvider {
             await model.log.write("mark with no book", ["source": source.rawValue])
             return
         }
-        let place = player.place
+        let place = player.place, first = model.allMarks.isEmpty && !Model.firstMarkShown
         player.touched()
         do {
             let made = try await model.marks.press(book: book.id, place: place, at: pressed, length: Settings.markLength)
@@ -32,6 +32,7 @@ struct Shortcuts: AppShortcutsProvider {
             await model.log.write("mark saved", ["source": source.rawValue, "ms": String(Int(Date.now.timeIntervalSince(pressed) * 1000))])
             Confirmation.give(playing: player.isPlaying)
             model.justMarked = .now
+            if first && made.isNew { model.firstMark = made.mark.id }
             await model.refreshMarks()
             await model.activity.show(why: "mark", marked: true)
             Task { [model] in
@@ -110,13 +111,16 @@ struct Shortcuts: AppShortcutsProvider {
                     return
                 }
                 let length = max(30, mark.end - mark.start)
-                let words = try await transcriber.words(in: url, from: max(0, pressed - length - 15), to: end)
+                // Read on past the press so the mark can finish the sentence being spoken.
+                let words = try await transcriber.words(in: url, from: max(0, pressed - length - 15), to: min(end + 22, book.files[index].duration))
                 guard !Task.isCancelled, !words.isEmpty else { return }
                 let start = markStart(pressed: pressed, words: words, length: length)
-                let line = text(of: words, from: start, to: end)
+                let last = max(end, markEnd(pressed: end, words: words))
+                let line = text(of: words, from: start, to: last)
                 try await model.marks.update(mark.id, in: book.id) { kept in
                     guard kept.textFrom != .edited, kept.trimmed != true else { return }
                     kept.start = start + offset
+                    kept.end = max(kept.end, last + offset)
                     kept.text = line
                     kept.textFrom = .phone
                 }

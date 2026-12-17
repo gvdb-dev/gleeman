@@ -98,6 +98,8 @@ import UIKit
     var textSheet: UUID?
     /// Whether the cover screen is up.
     var showingCover = false
+    /// A first mark whose sheet is still to show, once its words are in and the app is open.
+    var firstMark: UUID?
     /// True once the app has opened the last book played for itself at launch.
     private(set) var launched = false
     /// The book the app opens for itself at launch, until that opening has been told of: it is not the listener's doing.

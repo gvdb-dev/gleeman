@@ -149,6 +149,7 @@ struct CoverScreen: View {
                 }
             })
             .preferredColorScheme(look.pale && !reading ? .light : .dark)
+            .modifier(FirstMarkSheet(model: model, here: sheet == nil, scheme: outer) { sheet = .marks })
             .sheet(item: $sheet) { which in
                 Group {
                     if which == .chapters { ChapterList(model: model) } else { MarksScreen(model: model) }

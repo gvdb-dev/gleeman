@@ -22,6 +22,16 @@ public func markStart(pressed: Double, words: [TimedWord], length: Double = 30) 
     return starts.last { $0 <= target } ?? first.start
 }
 
+/// Where a mark should end: the end of the sentence being spoken at the press, so a mark never stops mid-sentence.
+/// A sentence running on more than `longest` seconds past the press is cut at its next comma; with neither, the press.
+public func markEnd(pressed: Double, words: [TimedWord], longest: Double = 20) -> Double {
+    guard let at = words.lastIndex(where: { $0.start <= pressed }) else { return pressed }
+    let ahead = words[at...].prefix { $0.start <= pressed + longest }
+    if let last = ahead.first(where: { endsASentence($0.text) }) { return last.end }
+    if let comma = ahead.first(where: { $0.text.hasSuffix(",") || $0.text.hasSuffix(";") }) { return comma.end }
+    return pressed
+}
+
 /// The words spoken between two places, as one line.
 public func text(of words: [TimedWord], from: Double, to: Double) -> String {
     words.filter { $0.start >= from && $0.start <= to }.map(\.text).joined(separator: " ")
