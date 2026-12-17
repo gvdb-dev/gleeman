@@ -75,8 +75,8 @@ struct CoverScreen: View {
                             ReadingView(model: model, book: book, tone: look.tone, close: { player.setText(book.text, readsAlong: false, why: "close button") }, leave: { dismiss() })
                                 .padding(.top, 8).transition(.opacity)
                         } else {
-                            // A tap on the cover opens the words, for a book that has them.
-                            Color.clear.contentShape(.rect).onTapGesture { if book.text != nil, model.readAlong.text != nil { player.setText(book.text, readsAlong: true, why: "cover tap") } }
+                            // Only the button opens the words: a touch on the cover as the phone locks could open them unseen.
+                            Color.clear
                                 .overlay(alignment: .bottomTrailing) {
                                     if book.text != nil, model.readAlong.text != nil, model.justFinished != book.id, !comeback {
                                         Button { player.setText(book.text, readsAlong: true, why: "read along button") } label: {
