@@ -90,6 +90,8 @@ struct CoverScreen: View {
                                     look.tone
                                 }
                                 .padding(.top, -96).ignoresSafeArea(edges: .bottom)
+                                // It reaches up over the words, where it took the taps meant for "Back to the voice".
+                                .allowsHitTesting(false)
                             }
                     }
                     // Glass stays dark over the tone, even when a pale cover turns the clock dark.
@@ -241,7 +243,7 @@ struct CoverScreen: View {
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { scrub = min(1, max(0, $0.location.x / w)) }
                     .onEnded { _ in
-                        if let scrub { player.seek(to: player.chapterStart + scrub * length) }
+                        if let scrub { player.seek(to: player.chapterStart + scrub * length, why: "timeline") }
                         scrub = nil
                     })
             }
@@ -442,7 +444,7 @@ struct ChapterList: View {
                                 let end = index + 1 < book.chapters.count ? book.chapters[index + 1].start : book.duration
                                 let marks = model.openMarks.filter { $0.pressed >= chapter.start && $0.pressed < end }.count
                                 Button {
-                                    player.seek(to: chapter.start)
+                                    player.seek(to: chapter.start, why: "chapter list")
                                     dismiss()
                                 } label: {
                                     HStack(spacing: 12) {
