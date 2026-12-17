@@ -23,6 +23,7 @@ import UIKit
         watch()
         shown = false
         interface.setRootTemplate(CPTabBarTemplate(templates: [continuing, library]), animated: false) { [weak self] _, _ in self?.openOnTheBook() }
+        BookPlayer.carConnected(true)
         Task { await Model.shared?.log.write("car connected") }
     }
 
@@ -30,6 +31,7 @@ import UIKit
         CPNowPlayingTemplate.shared.remove(self)
         self.interface = nil
         chapters = nil
+        BookPlayer.carConnected(false)
         Task { await Model.shared?.log.write("car disconnected") }
     }
 

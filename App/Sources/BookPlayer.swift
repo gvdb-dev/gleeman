@@ -417,6 +417,13 @@ enum SleepLength: Equatable {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
+    /// The place bar outside the app can be dragged only in the car.
+    static func carConnected(_ connected: Bool) {
+        carIsConnected = connected
+        MPRemoteCommandCenter.shared().changePlaybackPositionCommand.isEnabled = connected
+    }
+    private static var carIsConnected = false
+
     private func listenToTheSystem() {
         let remote = MPRemoteCommandCenter.shared(), log = log
         func on(_ command: MPRemoteCommand, _ name: String, _ action: @escaping @MainActor @Sendable (BookPlayer, Date) -> Void) {
@@ -446,6 +453,10 @@ enum SleepLength: Equatable {
             }
             return .success
         }
+        // A bar dragged on the phone's lock screen once moved a paused book hours back without the listener knowing.
+        // iOS sends the car's bar and the lock screen's the same way, so dragging is allowed only while CarPlay is connected.
+        // The car may have connected before the player was made.
+        remote.changePlaybackPositionCommand.isEnabled = Self.carIsConnected
 
         let center = NotificationCenter.default
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
