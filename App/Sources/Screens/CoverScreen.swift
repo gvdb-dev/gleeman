@@ -7,6 +7,8 @@ struct CoverScreen: View {
     /// The app's own light or dark, for the sheets this dark screen opens.
     let outer: ColorScheme
     @Environment(\.dismiss) private var dismiss
+    /// The cover moving a little with the tilt, which Settings, Advanced can turn off.
+    @AppStorage("coverDepth") private var coverDepth = true
     @State private var menu: Popup?
     @State private var sheet: Sheet?
     @State private var scrub: Double?
@@ -41,7 +43,11 @@ struct CoverScreen: View {
                         if reading { Color.clear } else if let image = model.cover(for: book) {
                             // The whole width, from the top. A tall cover runs on under the controls and fades there.
                             let height = min(geo.size.width * image.size.height / max(1, image.size.width), geo.size.height * 0.78)
-                            Image(uiImage: image).resizable().scaledToFill().frame(width: geo.size.width, height: height, alignment: .top).clipped()
+                            if coverDepth {
+                                DepthCover(image: image, id: book.id).frame(width: geo.size.width, height: height, alignment: .top).clipped()
+                            } else {
+                                Image(uiImage: image).resizable().scaledToFill().frame(width: geo.size.width, height: height, alignment: .top).clipped()
+                            }
                         } else {
                             // A cover drawn from the title keeps its words clear of the clock.
                             let c = Look.ink(for: book.title)
