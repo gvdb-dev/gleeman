@@ -8,8 +8,76 @@ struct WordsOrderTests {
     let duration = 10 * hour
     let chapters = (0..<10).map { Chapter(title: "Chapter \($0 + 1)", start: Double($0) * hour) }
 
-    func next(made: [ClosedRange<Double>] = [], marks: [ClosedRange<Double>] = [], listened: Listened = Listened(), place: Double = 0) -> ClosedRange<Double>? {
-        WordsOrder.next(duration: duration, chapters: chapters, made: made, marks: marks, listened: listened, place: place)
+    func next(made: [ClosedRange<Double>] = [], marks: [ClosedRange<Double>] = [], listened: Listened = Listened(), place: Double = 0,
+              charging: Bool = true, asked: Bool = false, reading: Bool = false) -> ClosedRange<Double>? {
+        WordsOrder.next(duration: duration, chapters: chapters, made: made, marks: marks, listened: listened, place: place, charging: charging,
+                        asked: asked, reading: reading)
+    }
+
+    @Test func withTheWordsOpenThePieceAtThePlaceComesFirst() throws {
+        // Off the charger, nothing heard yet at the place: with the words open its whole piece is made, ahead of the place too.
+        let place = 2 * Self.hour + 400
+        #expect(next(place: place, charging: false) == nil)
+        #expect(next(place: place, charging: false, reading: true) == (2 * Self.hour + 300)...(2 * Self.hour + 600))
+        // Before what was heard elsewhere, but after the marks.
+        let listened = heard(100, 250)
+        #expect(next(listened: listened, place: place, charging: false, reading: true)?.lowerBound == 2 * Self.hour + 300)
+        #expect(next(marks: [50...60], listened: listened, place: place, charging: false, reading: true)?.lowerBound == 0)
+        // With that piece made, the next one on is made, so the words stay ahead while they are read.
+        #expect(next(made: [(2 * Self.hour + 300)...(2 * Self.hour + 600)], place: place, charging: false, reading: true) == (2 * Self.hour + 600)...(2 * Self.hour + 900))
+        // With both made, nothing more off the charger: the rest waits.
+        #expect(next(made: [(2 * Self.hour + 300)...(2 * Self.hour + 900)], place: place, charging: false, reading: true) == nil)
+    }
+
+    @Test func offTheChargerOnlyMarksAndWhatWasListenedAreMade() throws {
+        let one = Self.hour, five = 5 * Self.hour, listened = heard(one, one + 2400)
+        // The marks and the listened stretch still come, on battery.
+        #expect(try #require(next(marks: [five...(five + 30)], listened: listened, place: 7 * Self.hour, charging: false)).contains(five))
+        let markMade = [(five - 300)...(five + 300)]
+        #expect(try #require(next(made: markMade, marks: [five...(five + 30)], listened: listened, place: 7 * Self.hour, charging: false)).lowerBound == one)
+        // With both made, the rest waits for the charger.
+        let both = markMade + [one...(one + 2400)]
+        #expect(next(made: both, marks: [five...(five + 30)], listened: listened, place: 7 * Self.hour, charging: false) == nil)
+        // On the charger, or when the listener asked for the whole book, the rest is made from the place.
+        #expect(next(made: both, marks: [five...(five + 30)], listened: listened, place: 7 * Self.hour, charging: true)?.lowerBound == 7 * Self.hour)
+        #expect(next(made: both, marks: [five...(five + 30)], listened: listened, place: 7 * Self.hour, charging: false, asked: true)?.lowerBound == 7 * Self.hour)
+        // A book never listened to, off the charger and not asked for, has nothing to make.
+        #expect(next(place: 0, charging: false) == nil)
+    }
+
+    @Test func offTheChargerAPieceIsCutBackToWhatWasHeard() throws {
+        // Heard 100 to 250 s, not on the 300 s grid; the place is elsewhere, after a jump.
+        let listened = heard(100, 250), place = 5 * Self.hour
+        #expect(next(listened: listened, place: place, charging: false) == 100...250)
+        // On the charger the whole piece is made.
+        #expect(next(listened: listened, place: place, charging: true) == 0...300)
+        // With the cut piece made, nothing heard is left; the rest of the grid piece is made later, from where the cut ended.
+        #expect(next(made: [100...250], listened: listened, place: place, charging: false) == nil)
+        #expect(next(made: [100...250], listened: listened, place: 250, charging: true) == 250...300)
+        // HeardWords keeps the part-made piece, and the later piece fills the rest without the same word twice.
+        let book = [Chapter(title: "1", start: 0)]
+        var kept = HeardWords()
+        kept.add([TimedWord(text: "a", start: 120, end: 121), TimedWord(text: "b", start: 249, end: 249.6)], from: 100, to: 250)
+        #expect(kept.made(chapters: book, duration: 600) == [100...250])
+        kept.add([TimedWord(text: "c", start: 250, end: 251), TimedWord(text: "d", start: 299, end: 299.5)], from: 250, to: 300)
+        kept.add([TimedWord(text: "e", start: 10, end: 11)], from: 0, to: 100)
+        #expect(kept.made(chapters: book, duration: 600) == [0...300])
+        #expect(kept.words.map(\.text) == ["e", "a", "b", "c", "d"])
+    }
+
+    @Test func offTheChargerTheStretchAtThePlaceWaitsForAMinute() {
+        // Listening from 100 s, now at 130 s: 30 s open is too little to make yet.
+        #expect(next(listened: heard(100, 130), place: 130, charging: false) == nil)
+        // A minute and more is made, cut at the place.
+        #expect(next(listened: heard(100, 170), place: 170, charging: false) == 100...170)
+        // A sliver that reaches the end of its piece is made: nothing more of that piece is to come.
+        #expect(next(made: [100...290], listened: heard(100, 310), place: 310, charging: false) == 290...300)
+    }
+
+    @Test func aFileFromBeforeTheAskWasKeptIsNotAsked() throws {
+        let old = #"{"words":[],"done":[],"paused":false}"#
+        let read = try JSONDecoder().decode(HeardWords.self, from: Data(old.utf8))
+        #expect(read.asked == nil)
     }
 
     func heard(_ from: Double, _ to: Double) -> Listened {

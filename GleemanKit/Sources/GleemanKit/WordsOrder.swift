@@ -1,17 +1,24 @@
 import Foundation
 
 /// In what order the words of a book are made from its audio: what the listener marked, then what was listened to,
-/// then the rest from where the book is up to, wrapping round to the start.
+/// then the rest from where the book is up to, wrapping round to the start. Off the charger only the first two are made:
+/// the rest waits for the charger, unless the listener asked for the whole book.
 public enum WordsOrder {
     /// The most seconds of a book made in one go.
     public static let longest = 300.0
     /// Gaps shorter than this between made stretches are rounding, and are not made again.
     static let slack = 0.5
+    /// Off the charger, the least of a stretch still being listened to that is made in one go, unless it reaches its piece's end.
+    public static let followShortest = 60.0
 
     /// The next stretch to make words for: at most 300 s, inside one chapter, on the same grid of pieces a chapter is cut into,
     /// and overlapping nothing in `made`. Nil when every second of the book is made.
-    /// `marks` and `listened` are in book seconds; `place` is where the book is now.
-    public static func next(duration: Double, chapters: [Chapter], made: [ClosedRange<Double>], marks: [ClosedRange<Double>], listened: Listened, place: Double) -> ClosedRange<Double>? {
+    /// `marks` and `listened` are in book seconds; `place` is where the book is now. `charging` says the phone is on its charger,
+    /// and `asked` that the listener pressed "Make the words": with neither, nil once the marks and what was listened to are made.
+    /// `reading` says the words are open: the piece at the place comes next after the marks, and the one after it once the place
+    /// is within five minutes of it, so there are words where the listener looks, ahead of what was heard.
+    public static func next(duration: Double, chapters: [Chapter], made: [ClosedRange<Double>], marks: [ClosedRange<Double>], listened: Listened, place: Double,
+                            charging: Bool = true, asked: Bool = false, reading: Bool = false) -> ClosedRange<Double>? {
         guard duration.isFinite, duration > 0 else { return nil }
         let done = merged(made, slack: slack), grid = grid(chapters: chapters, duration: duration)
         func stretch(from range: ClosedRange<Double>) -> ClosedRange<Double>? {
@@ -20,10 +27,21 @@ public enum WordsOrder {
         for mark in marks.sorted(by: { $0.lowerBound < $1.lowerBound }) {
             if let found = stretch(from: mark) { return found }
         }
-        for heard in listened.stretches {
-            if let found = stretch(from: heard) { return found }
-        }
         let at = min(max(0, place.isFinite ? place : 0), duration)
+        if reading, let found = stretch(from: at...min(duration, at + longest)) { return found }
+        let rest = charging || asked
+        for heard in listened.stretches {
+            guard let found = stretch(from: heard) else { continue }
+            if rest { return found }
+            // Off the charger nothing outside what was heard is made: the piece is cut back to the stretch. The stretch still
+            // growing at the place waits until a minute of it is open, or it reaches the piece's end, so the pieces are not slivers.
+            let cut = max(found.lowerBound, heard.lowerBound)...max(max(found.lowerBound, heard.lowerBound), min(found.upperBound, heard.upperBound))
+            guard cut.upperBound - cut.lowerBound > slack else { continue }
+            let live = heard.upperBound >= place - slack, short = cut.upperBound < found.upperBound - slack
+            if live, short, cut.upperBound - cut.lowerBound < followShortest { continue }
+            return cut
+        }
+        guard rest else { return nil }
         return stretch(from: at...duration) ?? stretch(from: 0...at)
     }
 

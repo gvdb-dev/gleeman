@@ -86,7 +86,10 @@ extension Book {
     }
 
     /// A stretch of the book, as the parts of its files that hold it.
-    public func stretches(of range: ClosedRange<Double>) -> [Stretch] {
+    public func stretches(of range: ClosedRange<Double>) -> [Stretch] { Self.stretches(of: range, in: files) }
+
+    /// A stretch of a book made of these files, as the parts of the files that hold it.
+    public static func stretches(of range: ClosedRange<Double>, in files: [BookFile]) -> [Stretch] {
         var found: [Stretch] = [], start = 0.0
         for (index, file) in files.enumerated() {
             let from = max(range.lowerBound, start), to = min(range.upperBound, start + file.duration)

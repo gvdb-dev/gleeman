@@ -7,6 +7,7 @@ struct CoverScreen: View {
     /// The app's own light or dark, for the sheets this dark screen opens.
     let outer: ColorScheme
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("coverDepth") private var coverDepth = true
     @State private var menu: Popup?
     @State private var sheet: Sheet?
     @State private var scrub: Double?
@@ -39,7 +40,11 @@ struct CoverScreen: View {
                         if reading { Color.clear } else if let image = model.cover(for: book) {
                             // The whole width, from the top. A tall cover runs on under the controls and fades there.
                             let height = min(geo.size.width * image.size.height / max(1, image.size.width), geo.size.height * 0.78)
-                            Image(uiImage: image).resizable().scaledToFill().frame(width: geo.size.width, height: height, alignment: .top).clipped()
+                            if coverDepth {
+                                DepthCover(image: image, id: book.id).frame(width: geo.size.width, height: height, alignment: .top).clipped()
+                            } else {
+                                Image(uiImage: image).resizable().scaledToFill().frame(width: geo.size.width, height: height, alignment: .top).clipped()
+                            }
                         } else {
                             // A cover drawn from the title keeps its words clear of the clock.
                             let c = Look.ink(for: book.title)
@@ -64,14 +69,15 @@ struct CoverScreen: View {
                     .opacity(reading ? 0 : 1)
                     VStack(spacing: 0) {
                         if reading {
-                            ReadingView(model: model, book: book, tone: look.tone, close: { player.setText(book.text, readsAlong: false) }, leave: { dismiss() })
+                            ReadingView(model: model, book: book, tone: look.tone, close: { player.setText(book.text, readsAlong: false, why: "close button") }, leave: { dismiss() })
                                 .padding(.top, 8).transition(.opacity)
                         } else {
                             // A tap on the cover opens the words, for a book that has them.
-                            Color.clear.contentShape(.rect).onTapGesture { if book.text != nil, model.readAlong.text != nil { player.setText(book.text, readsAlong: true) } }
+                            // Only the button opens the words: a touch on the cover as the phone locks could open them unseen.
+                            Color.clear
                                 .overlay(alignment: .bottomTrailing) {
                                     if book.text != nil, model.readAlong.text != nil, model.justFinished != book.id {
-                                        Button { player.setText(book.text, readsAlong: true) } label: {
+                                        Button { player.setText(book.text, readsAlong: true, why: "read along button"); WordsFromAudio.shared.wordsOpened(model) } label: {
                                             Label("Read along", systemImage: "text.alignleft").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).frame(height: 40)
                                         }
                                         .glassEffect(.regular.tint(.black.opacity(0.4)).interactive(), in: .capsule)
@@ -90,12 +96,13 @@ struct CoverScreen: View {
                                     look.tone
                                 }
                                 .padding(.top, -96).ignoresSafeArea(edges: .bottom)
+                                // It reaches up over the words, where it took the taps meant for "Back to the voice".
+                                .allowsHitTesting(false)
                             }
                     }
                     // Glass stays dark over the tone, even when a pale cover turns the clock dark.
                     .environment(\.colorScheme, .dark)
                     // The way back to the library, always in the same place, dark and see-through so it reads on any cover.
-                    // Above the cover's tap-to-read layer, which would otherwise take its taps.
                     if !reading {
                         HStack {
                             Button { dismiss() } label: {
@@ -131,7 +138,7 @@ struct CoverScreen: View {
             }.onEnded { drag in
                 if reading {
                     // On the words a swipe down brings the cover back first.
-                    if drag.translation.height > 110, abs(drag.translation.width) < 90 { player.setText(book.text, readsAlong: false) }
+                    if drag.translation.height > 110, abs(drag.translation.width) < 90 { player.setText(book.text, readsAlong: false, why: "swipe down") }
                     return
                 }
                 let height = UIScreen.main.bounds.height

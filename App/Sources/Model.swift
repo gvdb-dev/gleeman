@@ -98,6 +98,10 @@ import UIKit
     var textSheet: UUID?
     /// Whether the cover screen is up.
     var showingCover = false
+    /// True once the app has opened the last book played for itself at launch.
+    private(set) var launched = false
+    /// The book the app opens for itself at launch, until that opening has been told of: it is not the listener's doing.
+    @ObservationIgnored var launchOpen: UUID?
     /// Seconds into each book, for the library's rings and shelf.
     private(set) var progress: [UUID: Double] = [:]
     /// The folders the listener linked.
@@ -129,6 +133,15 @@ import UIKit
     @ObservationIgnored private var asked: UUID?
     /// False on a phone, or for a language, that cannot turn speech into words.
     var canTranscribe = false
+    /// True once the phone has said whether it can, at launch. Until then `canTranscribe` is false only for want of an answer.
+    private(set) var transcriberKnown = false
+
+    /// The phone has said whether it can turn speech into words: what was waiting on that begins.
+    func transcriberChecked() {
+        guard !transcriberKnown else { return }
+        transcriberKnown = true
+        WordsFromAudio.shared.transcriberKnown(self)
+    }
     @ObservationIgnored private var covers: [UUID: UIImage] = [:]
     @ObservationIgnored private var looks: [UUID: Look] = [:]
     @ObservationIgnored private var edges: [UUID: UIImage] = [:]
@@ -174,7 +187,13 @@ import UIKit
             await refresh()
             await takeInDocuments()
             await readSeries()
-            if let book = await library.latest(), library.hasAudio(book) { await player.open(book) }
+            if let book = await library.latest(), library.hasAudio(book) {
+                launchOpen = book.id
+                await player.open(book)
+            }
+            launched = true
+            // Early, as the open book's words and the charger wait on it.
+            await marking.checkTranscriber()
             await syncFolders()
             await refreshMarks()
             stats.celebrateIfDue(playing: player.isPlaying, covered: showingCover)
@@ -271,7 +290,7 @@ import UIKit
 
     func setFinished(_ book: Book, _ finished: Bool) async {
         if !finished {
-            if player.book?.id == book.id { player.pause(); player.seek(to: 0) }
+            if player.book?.id == book.id { player.pause(); player.seek(to: 0, why: "marked not finished") }
             try? await places.save(Place(), for: book.id)
         }
         try? await library.update(book.id) { $0.setFinished(finished) }

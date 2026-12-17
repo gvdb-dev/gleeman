@@ -45,8 +45,16 @@ struct Shortcuts: AppShortcutsProvider {
         }
     }
 
+    /// Asks the phone whether it can turn speech into words, once at launch. What waits on the answer (the open book's words,
+    /// the charger) is told when it is in.
+    func checkTranscriber() async {
+        guard !model.transcriberKnown else { return }
+        model.transcriberChecked()
+    }
+
     /// Marks left without words, by a crash or a phone that was busy, are tried again.
     func findMissingWords() async {
+        await checkTranscriber()
         let support = await transcriber.support()
         model.canTranscribe = support["available"] == "yes"
         await model.log.write("transcriber", support)

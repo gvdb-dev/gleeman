@@ -14,6 +14,7 @@ struct SettingsScreen: View {
     @AppStorage("louder") private var louder = false
     @AppStorage("keepStarted") private var keepStarted = true
     @AppStorage("freeFinished") private var freeFinished = true
+    @AppStorage("coverDepth") private var coverDepth = true
     @State private var linking = false
     @State private var unlinking: LinkedFolder?
     @AppStorage("markLength") private var markLength = 30.0
@@ -97,7 +98,7 @@ struct SettingsScreen: View {
                     ("Keep the books I am listening to", AnyView(toggle($keepStarted).onChange(of: keepStarted) { tidy() }), "A linked book is copied to this iPhone when you start it."),
                     ("Free the space when I finish a book", AnyView(toggle($freeFinished).onChange(of: freeFinished) { tidy() }), "The book stays in your library and in its folder."),
                 ])
-                if shows("Advanced") || shows("Share the log") || (Self.developing && shows("Detailed log")) {
+                if shows("Advanced") || shows("Cover depth") || shows("Share the log") || (Self.developing && shows("Detailed log")) {
                     VStack(spacing: 0) {
                         Button { withAnimation(.snappy) { advanced.toggle() } } label: {
                             HStack {
@@ -109,6 +110,16 @@ struct SettingsScreen: View {
                         }
                         .buttonStyle(.plain)
                         if advanced || !query.isEmpty {
+                            Divider().padding(.leading, 16)
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Cover depth").font(.system(size: 17))
+                                    Text("The cover moves a little as you tilt the iPhone. Off when Reduce Motion is on.").font(.system(size: 13)).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                toggle($coverDepth)
+                            }
+                            .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 52)
                             if Self.developing {
                                 Divider().padding(.leading, 16)
                                 HStack {
