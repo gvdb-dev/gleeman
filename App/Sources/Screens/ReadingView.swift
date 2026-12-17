@@ -41,7 +41,7 @@ struct ReadingView: View {
                 let place = player.place
                 TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !player.isPlaying)) { _ in
                     let word = reading.word(at: player.isPlaying ? player.placeNow : place)
-                    ReadingText(text: text, stamp: reading.textStamp, shown: shown, current: word.flatMap { text.sentence(atWord: $0) } ?? reading.sentence(at: place), word: word, speed: player.speed,
+                    ReadingText(text: text, stamp: reading.textStamp, shown: shown, current: word.flatMap { text.sentence(atWord: $0) } ?? reading.sentence(at: place), nearest: reading.nearestSentence(at: place), word: word, speed: player.speed,
                                 marked: marked, following: $following, touched: { touched = .now }) { sentence in
                         guard let place = reading.place(ofSentence: sentence) else { return }
                         player.seek(to: place)
@@ -96,6 +96,8 @@ private struct ReadingText: UIViewRepresentable {
     let stamp: Int
     let shown: ClosedRange<Int>
     let current: Int?
+    /// The sentence nearest the voice, for going back to it when the voice is past the words known so far.
+    let nearest: Int?
     /// The word being spoken, as its number in the text.
     let word: Int?
     /// How fast the book is played, so the light keeps up with a quick voice.
@@ -327,7 +329,7 @@ private struct ReadingText: UIViewRepresentable {
         /// Brings the sentence being read a third of the way down the page.
         /// Answers false when the page would not go where it was sent.
         @discardableResult private func follow(in view: UITextView, animated: Bool) -> Bool {
-            guard let current, let shown, shown.contains(current), view.bounds.height > 0 else { return true }
+            guard let current = current ?? parent.nearest, let shown, shown.contains(current), view.bounds.height > 0 else { return true }
             view.layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: NSMaxRange(range(current))))
             let glyphs = view.layoutManager.glyphRange(forCharacterRange: range(current), actualCharacterRange: nil)
             let box = view.layoutManager.boundingRect(forGlyphRange: glyphs, in: view.textContainer)

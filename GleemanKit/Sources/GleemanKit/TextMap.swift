@@ -136,6 +136,14 @@ public struct TextMap: Codable, Equatable, Sendable {
         return from.word + Int(Double(to.word - from.word) * (time - from.time) / (to.time - from.time))
     }
 
+    /// The word of the text nearest the voice: the one being spoken, else the last one known before this moment,
+    /// else the first known after it. Nil only when no word is known at all.
+    public func nearestWord(atTime time: Double) -> Int? {
+        if let word = word(atTime: time) { return word }
+        guard let index = last(where: { $0.time <= time }) else { return anchors.first?.word }
+        return anchors[index].word
+    }
+
     /// The moment this word of the text is spoken. Nil where it is not known to be.
     public func time(atWord word: Int) -> Double? {
         guard let index = last(where: { $0.word <= word }) else { return nil }
