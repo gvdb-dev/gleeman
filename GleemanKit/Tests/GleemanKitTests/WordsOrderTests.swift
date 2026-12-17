@@ -9,8 +9,24 @@ struct WordsOrderTests {
     let chapters = (0..<10).map { Chapter(title: "Chapter \($0 + 1)", start: Double($0) * hour) }
 
     func next(made: [ClosedRange<Double>] = [], marks: [ClosedRange<Double>] = [], listened: Listened = Listened(), place: Double = 0,
-              charging: Bool = true, asked: Bool = false) -> ClosedRange<Double>? {
-        WordsOrder.next(duration: duration, chapters: chapters, made: made, marks: marks, listened: listened, place: place, charging: charging, asked: asked)
+              charging: Bool = true, asked: Bool = false, reading: Bool = false) -> ClosedRange<Double>? {
+        WordsOrder.next(duration: duration, chapters: chapters, made: made, marks: marks, listened: listened, place: place, charging: charging,
+                        asked: asked, reading: reading)
+    }
+
+    @Test func withTheWordsOpenThePieceAtThePlaceComesFirst() throws {
+        // Off the charger, nothing heard yet at the place: with the words open its whole piece is made, ahead of the place too.
+        let place = 2 * Self.hour + 400
+        #expect(next(place: place, charging: false) == nil)
+        #expect(next(place: place, charging: false, reading: true) == (2 * Self.hour + 300)...(2 * Self.hour + 600))
+        // Before what was heard elsewhere, but after the marks.
+        let listened = heard(100, 250)
+        #expect(next(listened: listened, place: place, charging: false, reading: true)?.lowerBound == 2 * Self.hour + 300)
+        #expect(next(marks: [50...60], listened: listened, place: place, charging: false, reading: true)?.lowerBound == 0)
+        // With that piece made, the next one on is made, so the words stay ahead while they are read.
+        #expect(next(made: [(2 * Self.hour + 300)...(2 * Self.hour + 600)], place: place, charging: false, reading: true) == (2 * Self.hour + 600)...(2 * Self.hour + 900))
+        // With both made, nothing more off the charger: the rest waits.
+        #expect(next(made: [(2 * Self.hour + 300)...(2 * Self.hour + 900)], place: place, charging: false, reading: true) == nil)
     }
 
     @Test func offTheChargerOnlyMarksAndWhatWasListenedAreMade() throws {

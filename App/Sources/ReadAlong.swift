@@ -170,6 +170,7 @@ import UIKit
         guard let book = await model.library.book(book.id), let file = book.text else { return }
         if model.player.book?.id == book.id {
             model.player.setText(file, readsAlong: true, why: "text sheet")
+            WordsFromAudio.shared.wordsOpened(model)
             model.showingCover = true
         } else {
             try? await model.library.update(book.id) { $0.readsAlong = true }

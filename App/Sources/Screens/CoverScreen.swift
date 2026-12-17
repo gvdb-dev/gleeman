@@ -79,7 +79,7 @@ struct CoverScreen: View {
                             Color.clear
                                 .overlay(alignment: .bottomTrailing) {
                                     if book.text != nil, model.readAlong.text != nil, model.justFinished != book.id, !comeback {
-                                        Button { player.setText(book.text, readsAlong: true, why: "read along button") } label: {
+                                        Button { player.setText(book.text, readsAlong: true, why: "read along button"); WordsFromAudio.shared.wordsOpened(model) } label: {
                                             Label("Read along", systemImage: "text.alignleft").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).frame(height: 40)
                                         }
                                         .glassEffect(.regular.tint(.black.opacity(0.4)).interactive(), in: .capsule)

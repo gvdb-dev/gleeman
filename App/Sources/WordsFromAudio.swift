@@ -291,6 +291,16 @@ import SwiftUI
         set(model, book.id) { $0.paused = true }
     }
 
+    /// The open book's words were opened: a run resting, or ended, looks again at once, so the piece at the place comes now.
+    func wordsOpened(_ model: Model) {
+        guard let book = model.player.book, !book.files.isEmpty else { return }
+        if task != nil {
+            guard phase == .resting else { return }
+            stopRun()
+        }
+        run(model, book.id)
+    }
+
     func carryOn(_ model: Model, _ book: Book) {
         set(model, book.id) { $0.paused = false }
         failed[book.id] = nil
@@ -438,8 +448,9 @@ import SwiftUI
             let place = stop == nil ? model.player.place : await model.places.place(for: id).seconds
             let marks = ((try? await model.marks.marks(for: id)) ?? []).map { $0.start...max($0.start, $0.end) }
             let listened = Listened.read(model.library.folder(for: id).appending(path: Listened.fileName)) ?? Listened()
+            // With the open book's words showing, the piece at the place is made first, ahead of what was heard.
             let found = await Self.next(kept, of: book, failed: failed[id] ?? [], marks: marks, listened: listened, place: place,
-                                        charging: Self.charging && !kept.paused)
+                                        charging: Self.charging && !kept.paused, reading: stop == nil && model.player.book?.readsAlong == true)
             guard !Task.isCancelled else { return (count, .stopped) }
             guard let next = found.next else { return (count, found.restWaits ? .restWaits : .done) }
             if let why = reading.waiting(for: book) {
@@ -465,12 +476,12 @@ import SwiftUI
 
     /// The next stretch to make, worked out off the main thread, and whether the rest of the book is only waiting for the charger.
     @concurrent private nonisolated static func next(_ kept: HeardWords, of book: Book, failed: [ClosedRange<Double>], marks: [ClosedRange<Double>],
-                                                     listened: Listened, place: Double, charging: Bool) async -> (next: ClosedRange<Double>?, restWaits: Bool) {
+                                                     listened: Listened, place: Double, charging: Bool, reading: Bool) async -> (next: ClosedRange<Double>?, restWaits: Bool) {
         let made = kept.made(chapters: book.chapters, duration: book.duration) + failed
         // Paused, only what is listened to is made: as off the charger, with the whole book not asked for.
         let asked = kept.asked == true && !kept.paused
         let next = WordsOrder.next(duration: book.duration, chapters: book.chapters, made: made, marks: marks, listened: listened, place: place,
-                                   charging: charging, asked: asked)
+                                   charging: charging, asked: asked, reading: reading)
         guard next == nil, !charging, !asked else { return (next, false) }
         let rest = WordsOrder.next(duration: book.duration, chapters: book.chapters, made: made, marks: marks, listened: listened, place: place,
                                    charging: true, asked: true)

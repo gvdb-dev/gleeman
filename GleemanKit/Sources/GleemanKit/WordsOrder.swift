@@ -15,8 +15,10 @@ public enum WordsOrder {
     /// and overlapping nothing in `made`. Nil when every second of the book is made.
     /// `marks` and `listened` are in book seconds; `place` is where the book is now. `charging` says the phone is on its charger,
     /// and `asked` that the listener pressed "Make the words": with neither, nil once the marks and what was listened to are made.
+    /// `reading` says the words are open: the piece at the place comes next after the marks, and the one after it once the place
+    /// is within five minutes of it, so there are words where the listener looks, ahead of what was heard.
     public static func next(duration: Double, chapters: [Chapter], made: [ClosedRange<Double>], marks: [ClosedRange<Double>], listened: Listened, place: Double,
-                            charging: Bool = true, asked: Bool = false) -> ClosedRange<Double>? {
+                            charging: Bool = true, asked: Bool = false, reading: Bool = false) -> ClosedRange<Double>? {
         guard duration.isFinite, duration > 0 else { return nil }
         let done = merged(made, slack: slack), grid = grid(chapters: chapters, duration: duration)
         func stretch(from range: ClosedRange<Double>) -> ClosedRange<Double>? {
@@ -25,6 +27,8 @@ public enum WordsOrder {
         for mark in marks.sorted(by: { $0.lowerBound < $1.lowerBound }) {
             if let found = stretch(from: mark) { return found }
         }
+        let at = min(max(0, place.isFinite ? place : 0), duration)
+        if reading, let found = stretch(from: at...min(duration, at + longest)) { return found }
         let rest = charging || asked
         for heard in listened.stretches {
             guard let found = stretch(from: heard) else { continue }
@@ -38,7 +42,6 @@ public enum WordsOrder {
             return cut
         }
         guard rest else { return nil }
-        let at = min(max(0, place.isFinite ? place : 0), duration)
         return stretch(from: at...duration) ?? stretch(from: 0...at)
     }
 
