@@ -45,6 +45,7 @@ import SwiftUI
 
     private static let paceKey = "wordsFromAudio.pace"
     static let restWaits = "Made for what you have heard. The rest is made while this iPhone charges."
+    static let restPaused = "Made for what you have heard. Making the rest is paused."
 
     /// Whether the phone is on its charger now. Asked on every pass, so unplugging is noticed.
     static var charging: Bool {
@@ -285,10 +286,9 @@ import SwiftUI
         return true
     }
 
-    /// Stops after the piece in hand.
+    /// Stops the making ahead after the piece in hand. What is listened to is still made as it plays.
     func pause(_ model: Model, _ book: Book) {
         set(model, book.id) { $0.paused = true }
-        model.readAlong.say(held: nil, resting: "Paused. Carry on from the book\u{2019}s text in the library.", for: book.id)
     }
 
     func carryOn(_ model: Model, _ book: Book) {
@@ -393,7 +393,7 @@ import SwiftUI
                 guard !Task.isCancelled, ending == .restWaits else { break }
                 phase = .resting
                 rested = true
-                model.readAlong.say(held: nil, resting: Self.restWaits, for: id)
+                model.readAlong.say(held: nil, resting: held[id]?.paused == true ? Self.restPaused : Self.restWaits, for: id)
                 try? await Task.sleep(for: .seconds(30))
                 guard !Task.isCancelled else { break }
                 // Never beside the charger's own making.
@@ -432,14 +432,14 @@ import SwiftUI
         var count = 0
         while !Task.isCancelled, stop.map({ !$0() }) ?? (model.player.book?.id == id) {
             guard let book = await model.library.book(id), !book.files.isEmpty, let kept = await load(model, id) else { return (count, .done) }
-            if kept.paused {
-                reading.say(held: nil, resting: "Paused. Carry on from the book\u{2019}s text in the library.", for: id)
-                return (count, .done)
-            }
+            // A pause stops the making ahead, on the charger or of the whole book. The open book's words are still made as it
+            // is listened to, so read-along never waits on a pause.
+            if kept.paused, stop != nil { return (count, .done) }
             let place = stop == nil ? model.player.place : await model.places.place(for: id).seconds
             let marks = ((try? await model.marks.marks(for: id)) ?? []).map { $0.start...max($0.start, $0.end) }
             let listened = Listened.read(model.library.folder(for: id).appending(path: Listened.fileName)) ?? Listened()
-            let found = await Self.next(kept, of: book, failed: failed[id] ?? [], marks: marks, listened: listened, place: place, charging: Self.charging)
+            let found = await Self.next(kept, of: book, failed: failed[id] ?? [], marks: marks, listened: listened, place: place,
+                                        charging: Self.charging && !kept.paused)
             guard !Task.isCancelled else { return (count, .stopped) }
             guard let next = found.next else { return (count, found.restWaits ? .restWaits : .done) }
             if let why = reading.waiting(for: book) {
@@ -467,7 +467,8 @@ import SwiftUI
     @concurrent private nonisolated static func next(_ kept: HeardWords, of book: Book, failed: [ClosedRange<Double>], marks: [ClosedRange<Double>],
                                                      listened: Listened, place: Double, charging: Bool) async -> (next: ClosedRange<Double>?, restWaits: Bool) {
         let made = kept.made(chapters: book.chapters, duration: book.duration) + failed
-        let asked = kept.asked == true
+        // Paused, only what is listened to is made: as off the charger, with the whole book not asked for.
+        let asked = kept.asked == true && !kept.paused
         let next = WordsOrder.next(duration: book.duration, chapters: book.chapters, made: made, marks: marks, listened: listened, place: place,
                                    charging: charging, asked: asked)
         guard next == nil, !charging, !asked else { return (next, false) }
@@ -501,7 +502,7 @@ import SwiftUI
             try Task.checkCancellation()
             try await keep(added, model, book.id, seconds: seconds, soon: true)
             try Task.checkCancellation()
-            await model.readAlong.show(added, of: book, working: added.paused ? nil : chapter, resting: added.paused ? "Paused. Carry on from the book\u{2019}s text in the library." : nil)
+            await model.readAlong.show(added, of: book, working: chapter)
             await model.log.write("words made", ["from": String(Int(stretch.lowerBound)), "seconds": String(Int(stretch.upperBound - stretch.lowerBound)), "took": String(format: "%.1f", Date.now.timeIntervalSince(began))])
             // Not waited for: the story is made beside the words, at its own pace while they are being made.
             StoryService.shared.ask(model, book, .piece)
@@ -583,7 +584,7 @@ private struct WordsFromAudioCard: View {
         let open = model.player.book?.id == book.id
         let percent = Int((made / max(1, book.duration) * 100).rounded(.down))
         let place = "\(percent)% of the book"
-        if kept?.paused == true { return "\(place) · Paused. Read-along works in what is done." }
+        if kept?.paused == true { return "\(place) · Paused. What you hear is still made as you go." }
         let missed = words.failures(book)
         if missed > 0, words.working != book.id { return "\(missed) \(missed == 1 ? "part" : "parts") could not be heard. Read-along works in what is done." }
         // Off the charger only what was heard is made, unless the listener asked for the whole book.
