@@ -243,7 +243,7 @@ struct CoverScreen: View {
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { scrub = min(1, max(0, $0.location.x / w)) }
                     .onEnded { _ in
-                        if let scrub { player.seek(to: player.chapterStart + scrub * length, why: "timeline") }
+                        if let scrub { player.seek(to: player.chapterStart + scrub * length) }
                         scrub = nil
                     })
             }
@@ -444,7 +444,7 @@ struct ChapterList: View {
                                 let end = index + 1 < book.chapters.count ? book.chapters[index + 1].start : book.duration
                                 let marks = model.openMarks.filter { $0.pressed >= chapter.start && $0.pressed < end }.count
                                 Button {
-                                    player.seek(to: chapter.start, why: "chapter list")
+                                    player.seek(to: chapter.start)
                                     dismiss()
                                 } label: {
                                     HStack(spacing: 12) {
