@@ -175,3 +175,28 @@ struct SentTests {
         #expect(await again.sent(to: "notes").isEmpty)
     }
 }
+
+struct SpreadsheetTests {
+    @Test func eachKeptMarkIsOneRowUnderAHeader() {
+        let book = walden()
+        let csv = Sending.spreadsheet([(book, [mark(book, at: 7_100, "I went to the woods.", note: "For the talk."), mark(book, at: 90, "", kept: false)])], zone: utc)
+        let lines = csv.split(separator: "\r\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(lines[0] == "Book,Author,Chapter,Time,Words,Note,Made")
+        #expect(lines[1] == "Walden,Henry David Thoreau,\"Where I Lived, and What I Lived For\",1:58:20,I went to the woods.,For the talk.,2026-11-30")
+        #expect(lines.count == 3 && lines[2].isEmpty)
+    }
+
+    @Test func aCommaQuoteOrLineBreakIsQuotedSoTheRowStaysWhole() {
+        let book = walden()
+        let csv = Sending.spreadsheet([(book, [mark(book, at: 60, "He said \"go\",\nthen left.")])], zone: utc)
+        #expect(csv.contains(",\"He said \"\"go\"\",\nthen left.\","))
+    }
+
+    @Test func severalBooksFollowEachOtherInOneFile() {
+        let one = walden(), two = Book(title: "Emma", author: "Jane Austen", narrator: "", files: [BookFile(name: "Emma.m4b", duration: 900, fingerprint: "e")], chapters: [], hasCover: false, added: day)
+        let csv = Sending.spreadsheet([(one, [mark(one, at: 60, "A.")]), (two, [mark(two, at: 61, "B.")])], zone: utc)
+        #expect(csv.split(separator: "\r\n").map { $0.split(separator: ",").first.map(String.init) ?? "" } == ["Book", "Walden", "Emma"])
+        #expect(Sending.spreadsheetName(titles: ["Walden"]) == "Walden marks.csv")
+        #expect(Sending.spreadsheetName(titles: ["Walden", "Emma"]) == "Gleeman marks, 2 books.csv")
+    }
+}

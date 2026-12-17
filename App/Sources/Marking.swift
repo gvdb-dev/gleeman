@@ -24,7 +24,7 @@ struct Shortcuts: AppShortcutsProvider {
             await model.log.write("mark with no book", ["source": source.rawValue])
             return
         }
-        let place = player.place, first = model.allMarks.isEmpty && !Model.firstMarkShown
+        let place = player.place, first = !Model.firstMarkShown
         player.touched()
         do {
             let made = try await model.marks.press(book: book.id, place: place, at: pressed, length: Settings.markLength)

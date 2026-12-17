@@ -15,6 +15,7 @@ struct SettingsScreen: View {
     @AppStorage("keepStarted") private var keepStarted = true
     @AppStorage("freeFinished") private var freeFinished = true
     @AppStorage("coverDepth") private var coverDepth = true
+    @State private var tipsAgain = false
     @State private var linking = false
     @State private var unlinking: LinkedFolder?
     @AppStorage("markLength") private var markLength = 30.0
@@ -98,7 +99,7 @@ struct SettingsScreen: View {
                     ("Keep the books I am listening to", AnyView(toggle($keepStarted).onChange(of: keepStarted) { tidy() }), "A linked book is copied to this iPhone when you start it."),
                     ("Free the space when I finish a book", AnyView(toggle($freeFinished).onChange(of: freeFinished) { tidy() }), "The book stays in your library and in its folder."),
                 ])
-                if shows("Advanced") || shows("Cover depth") || shows("Share the log") || (Self.developing && shows("Detailed log")) {
+                if shows("Advanced") || shows("Cover depth") || shows("Show the tips again") || shows("Share the log") || (Self.developing && shows("Detailed log")) {
                     VStack(spacing: 0) {
                         Button { withAnimation(.snappy) { advanced.toggle() } } label: {
                             HStack {
@@ -132,6 +133,19 @@ struct SettingsScreen: View {
                                 }
                                 .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 52)
                             }
+                            Divider().padding(.leading, 16)
+                            Button { Model.showTipsAgain(); tipsAgain = true } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Show the tips again").font(.system(size: 17))
+                                        Text(tipsAgain ? "They show again the next time you mark, read along or send." : "What a first mark, Read along and sending marks do, once more.").font(.system(size: 13)).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if tipsAgain { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary) }
+                                }
+                                .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 52).contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
                             Divider().padding(.leading, 16)
                             ShareLink(item: Model.root.appending(path: "events.jsonl")) {
                                 HStack {

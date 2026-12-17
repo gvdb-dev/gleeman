@@ -198,6 +198,7 @@ import UIKit
             await marking.checkTranscriber()
             await syncFolders()
             await refreshMarks()
+            settleTips()
             stats.celebrateIfDue(playing: player.isPlaying, covered: showingCover)
             try? await marks.emptyBin(now: .now)
             for start in extensions.onStart { start(self) }

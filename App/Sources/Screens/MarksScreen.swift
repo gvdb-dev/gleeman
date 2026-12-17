@@ -85,6 +85,9 @@ struct MarksScreen: View {
     @State private var copied = false
     @State private var trimming: Mark?
     @State private var choosingButton = false
+    @State private var tipping = false
+    @State private var sendingAll = false
+    @AppStorage("sendShown") private var sendShown = false
 
     /// The size of the Mark button for this book. The chosen size is dark: yellow is for marks only.
     private var shown: Book? { other.flatMap { $0.id == model.player.book?.id ? nil : $0 } }
@@ -155,13 +158,26 @@ struct MarksScreen: View {
                         .font(.system(size: 14)).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if ready.count > 0 { send(book) }
+                    if ready.count > 0 {
+                        if sendShown { send(book) } else {
+                            // The first send says every way marks can go, then opens the same choices as all marks do.
+                            Button { tipping = true } label: {
+                                Image(systemName: "square.and.arrow.up").font(.system(size: 16, weight: .semibold)).offset(y: -1).frame(width: 44, height: 44).background(Theme.field, in: .circle).foregroundStyle(Color.primary)
+                            }
+                            .accessibilityLabel("Send marks")
+                        }
+                    }
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.down").font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44).background(Theme.field, in: .circle).foregroundStyle(Color.primary)
                     }
                     .accessibilityLabel("Close")
                 }
                 .padding(.horizontal, 24).padding(.top, 26).padding(.bottom, 14)
+                // On the header, which stays while the send button changes from the first-time one to the menu.
+                .sheet(isPresented: $tipping) { SendTip { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { sendingAll = true } } }
+                .sheet(isPresented: $sendingAll) {
+                    SendAllSheet(model: model, all: model.allMarks.filter { $0.book == book.id }, shown: nil).presentationDetents([.medium, .large])
+                }
                 size(book, folds: !(marks.isEmpty && binned.isEmpty)).padding(.horizontal, 24).padding(.bottom, 10)
                 if marks.isEmpty && binned.isEmpty {
                     ScrollView {
@@ -294,6 +310,12 @@ struct MarksScreen: View {
                 ShareLink(item: note) {
                     Text("Markdown note")
                     Text("For Obsidian or any notes app.")
+                }
+            }
+            if let sheet = ready.sheet {
+                ShareLink(item: sheet) {
+                    Text("Spreadsheet")
+                    Text("CSV, one row a mark.")
                 }
             }
             Divider()

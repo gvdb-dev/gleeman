@@ -146,6 +146,38 @@ public enum Sending {
     }
 }
 
+extension Sending {
+    /// Kept marks as a spreadsheet: one row a mark, under a header, for Numbers, Excel or Notion.
+    public static func spreadsheet(_ books: [(book: Book, marks: [Mark])], zone: TimeZone = .current) -> String {
+        let made = DateFormatter()
+        made.locale = Locale(identifier: "en_US_POSIX")
+        made.timeZone = zone
+        made.dateFormat = "yyyy-MM-dd"
+        var rows = [["Book", "Author", "Chapter", "Time", "Words", "Note", "Made"]]
+        for (book, all) in books {
+            for mark in marks(all) {
+                rows.append([book.title, book.author, chapter(book, at: mark.pressed - 0.001), clock(mark.pressed), clean(mark.text), clean(mark.note), made.string(from: mark.made)])
+            }
+        }
+        return rows.map { $0.map(cell).joined(separator: ",") }.joined(separator: "\r\n") + "\r\n"
+    }
+
+    public static func spreadsheetName(titles: [String]) -> String {
+        titles.count == 1 ? "\(safe(titles[0])) marks.csv" : "Gleeman marks, \(titles.count) books.csv"
+    }
+
+    /// A place in the book as hours, minutes and seconds, as a spreadsheet reads a time.
+    static func clock(_ seconds: Double) -> String {
+        let whole = Int(max(0, seconds))
+        return String(format: "%d:%02d:%02d", whole / 3600, whole / 60 % 60, whole % 60)
+    }
+
+    /// One cell, in quotes when it holds a comma, a quote or a line break.
+    static func cell(_ text: String) -> String {
+        text.contains(where: { $0 == "," || $0 == "\"" || $0.isNewline }) ? "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : text
+    }
+}
+
 /// Marks as Readwise takes highlights.
 public enum Readwise {
     public struct Highlight: Codable, Equatable, Sendable {

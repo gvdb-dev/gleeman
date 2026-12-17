@@ -22,7 +22,7 @@ struct CoverScreen: View {
 
     enum Popup { case speed, sleep, sound }
     enum Sheet: String, Identifiable {
-        case chapters, marks
+        case chapters, marks, readAlong
         var id: String { rawValue }
     }
 
@@ -77,7 +77,12 @@ struct CoverScreen: View {
                             Color.clear
                                 .overlay(alignment: .bottomTrailing) {
                                     if book.text != nil, model.readAlong.text != nil, model.justFinished != book.id {
-                                        Button { player.setText(book.text, readsAlong: true, why: "read along button"); WordsFromAudio.shared.wordsOpened(model) } label: {
+                                        Button {
+                                            player.setText(book.text, readsAlong: true, why: "read along button")
+                                            WordsFromAudio.shared.wordsOpened(model)
+                                            // The first time for a book of one's own, say where the words come from. The sample's card already has.
+                                            if book.sample != true, !Model.readAlongShown, model.firstMark == nil { sheet = .readAlong }
+                                        } label: {
                                             Label("Read along", systemImage: "text.alignleft").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).frame(height: 40)
                                         }
                                         .glassEffect(.regular.tint(.black.opacity(0.4)).interactive(), in: .capsule)
@@ -151,10 +156,11 @@ struct CoverScreen: View {
             .preferredColorScheme(look.pale && !reading ? .light : .dark)
             .modifier(FirstMarkSheet(model: model, here: sheet == nil, scheme: outer) { sheet = .marks })
             .sheet(item: $sheet) { which in
-                Group {
-                    if which == .chapters { ChapterList(model: model) } else { MarksScreen(model: model) }
+                switch which {
+                case .chapters: ChapterList(model: model).preferredColorScheme(outer)
+                case .marks: MarksScreen(model: model).preferredColorScheme(outer)
+                case .readAlong: ReadAlongTip().preferredColorScheme(.light)
                 }
-                .preferredColorScheme(outer)
             }
         } else {
             Color.black.ignoresSafeArea().onAppear { dismiss() }
