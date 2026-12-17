@@ -238,8 +238,14 @@ enum SleepLength: Equatable {
     }
 
     /// The open book's text was added, taken away, or opened and closed on the playing screen.
-    func setText(_ file: BookTextFile?, readsAlong: Bool?) {
+    /// `why` names what asked, for the detailed log in development builds.
+    func setText(_ file: BookTextFile?, readsAlong: Bool?, why: String = "text changed") {
         guard var book else { return }
+        // Each time the words open or close in development builds, with what did it, since they have been found open after a lock.
+        if DetailedLog.on.load(ordering: .relaxed), (book.readsAlong == true) != (readsAlong == true) {
+            let fields = ["why": why, "place": String(format: "%.1f", place), "playing": isPlaying ? "yes" : "no"]
+            Task { await log.write(readsAlong == true ? "words opened" : "words closed", fields) }
+        }
         book.text = file
         book.readsAlong = readsAlong
         self.book = book

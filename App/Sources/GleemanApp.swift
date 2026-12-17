@@ -39,6 +39,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
         .onChange(of: phase) {
             guard let model = Model.shared else { return }
+            // In development builds, so a change made just before a lock shows in the log beside it.
+            if DetailedLog.on.load(ordering: .relaxed) {
+                let name = phase == .active ? "active" : phase == .inactive ? "inactive" : "background"
+                Task { await model.log.write("app now", ["phase": name]) }
+            }
             Task {
                 if phase == .active {
                     // Back after a break with the cover left open: the card may be due now.

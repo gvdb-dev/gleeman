@@ -169,7 +169,7 @@ import UIKit
     func read(_ book: Book) async {
         guard let book = await model.library.book(book.id), let file = book.text else { return }
         if model.player.book?.id == book.id {
-            model.player.setText(file, readsAlong: true)
+            model.player.setText(file, readsAlong: true, why: "text sheet")
             model.showingCover = true
         } else {
             try? await model.library.update(book.id) { $0.readsAlong = true }

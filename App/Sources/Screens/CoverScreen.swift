@@ -72,14 +72,14 @@ struct CoverScreen: View {
                     .opacity(reading ? 0 : 1)
                     VStack(spacing: 0) {
                         if reading {
-                            ReadingView(model: model, book: book, tone: look.tone, close: { player.setText(book.text, readsAlong: false) }, leave: { dismiss() })
+                            ReadingView(model: model, book: book, tone: look.tone, close: { player.setText(book.text, readsAlong: false, why: "close button") }, leave: { dismiss() })
                                 .padding(.top, 8).transition(.opacity)
                         } else {
                             // A tap on the cover opens the words, for a book that has them.
-                            Color.clear.contentShape(.rect).onTapGesture { if book.text != nil, model.readAlong.text != nil { player.setText(book.text, readsAlong: true) } }
+                            Color.clear.contentShape(.rect).onTapGesture { if book.text != nil, model.readAlong.text != nil { player.setText(book.text, readsAlong: true, why: "cover tap") } }
                                 .overlay(alignment: .bottomTrailing) {
                                     if book.text != nil, model.readAlong.text != nil, model.justFinished != book.id, !comeback {
-                                        Button { player.setText(book.text, readsAlong: true) } label: {
+                                        Button { player.setText(book.text, readsAlong: true, why: "read along button") } label: {
                                             Label("Read along", systemImage: "text.alignleft").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).frame(height: 40)
                                         }
                                         .glassEffect(.regular.tint(.black.opacity(0.4)).interactive(), in: .capsule)
@@ -145,7 +145,7 @@ struct CoverScreen: View {
             }.onEnded { drag in
                 if reading {
                     // On the words a swipe down brings the cover back first.
-                    if drag.translation.height > 110, abs(drag.translation.width) < 90 { player.setText(book.text, readsAlong: false) }
+                    if drag.translation.height > 110, abs(drag.translation.width) < 90 { player.setText(book.text, readsAlong: false, why: "swipe down") }
                     return
                 }
                 let height = UIScreen.main.bounds.height
