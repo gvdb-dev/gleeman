@@ -81,7 +81,7 @@ struct FirstMarkView: View {
                 .shadow(color: .black.opacity(0.07), radius: 10, y: 5)
                 .padding(.bottom, 16)
             }
-            tip("timer", "Too long or too short? Open the mark and move its ends, word by word.")
+            tip("timer", "Too long or too short? In its book\u{2019}s marks, hold the mark to move its ends, word by word.")
             tip("pencil", "Add a note, or send your marks to VoxCarrel or a file.")
             tip("gearshape", Settings.markLength == 30 ? "Half a minute is the default. Change it in Settings, Marks." : "Change how much a mark keeps in Settings, Marks.")
             Spacer(minLength: 8)

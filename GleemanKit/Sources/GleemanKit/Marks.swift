@@ -151,3 +151,22 @@ public actor MarkStore {
         try JSONEncoder().encode(kept).write(to: file(book), options: .atomic)
     }
 }
+
+/// One book's marks as its page shows them, newest made first: the new ones on top, then the kept ones under their chapters,
+/// the chapter with the newest mark first.
+public struct BookMarksPage: Sendable {
+    public let new: [Mark]
+    public let chapters: [(index: Int, marks: [Mark])]
+
+    public init(_ marks: [Mark], chapters: [Chapter]) {
+        let newest = marks.sorted { $0.made > $1.made }
+        new = newest.filter { !$0.reviewed }
+        var order: [Int] = [], grouped: [Int: [Mark]] = [:]
+        for mark in newest where mark.reviewed {
+            let index = chapterIndex(at: mark.pressed, in: chapters)
+            if grouped[index] == nil { order.append(index) }
+            grouped[index, default: []].append(mark)
+        }
+        self.chapters = order.map { ($0, grouped[$0] ?? []) }
+    }
+}

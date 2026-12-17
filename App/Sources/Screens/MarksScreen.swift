@@ -121,8 +121,7 @@ struct MarksScreen: View {
 
     var body: some View {
         if let book = shown ?? model.player.book {
-            let marks = shown == nil ? model.openMarks : ownMarks, new = marks.filter { !$0.reviewed }, kept = marks.filter(\.reviewed)
-            let chapters = Dictionary(grouping: kept) { chapterIndex(at: $0.pressed, in: book.chapters) }
+            let marks = shown == nil ? model.openMarks : ownMarks, page = BookMarksPage(marks, chapters: book.chapters), new = page.new
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     CoverView(book: book, model: model).frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 7))
@@ -160,9 +159,9 @@ struct MarksScreen: View {
                             title("New", action: "Keep all") { Task { await keepAll(new, in: book) } }
                             ForEach(new) { row($0, book) }
                         }
-                        ForEach(chapters.keys.sorted(), id: \.self) { index in
-                            title(book.chapters[index].title)
-                            ForEach(chapters[index] ?? []) { row($0, book) }
+                        ForEach(page.chapters, id: \.index) { chapter in
+                            title(book.chapters[chapter.index].title)
+                            ForEach(chapter.marks) { row($0, book) }
                         }
                         if !binned.isEmpty { bin(book) }
                     }
