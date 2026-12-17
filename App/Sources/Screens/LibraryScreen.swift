@@ -76,15 +76,14 @@ struct LibraryScreen: View {
     private var empty: some View {
         VStack(spacing: 0) {
             header.padding(.horizontal, 24).padding(.top, 6)
-            Spacer()
+            Spacer(minLength: 24)
             Text("Your books will be here.").font(.system(size: 30, design: .serif)).multilineTextAlignment(.center).padding(.bottom, 12)
             Text("Add audiobook files you own: M4B, M4A or MP3.").font(.system(size: 17)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.bottom, 26)
             Button { adding = true } label: {
                 Label("Add books", systemImage: "plus").font(.system(size: 17, weight: .semibold)).padding(.horizontal, 26).frame(height: 54)
                     .background(Color.primary, in: .capsule).foregroundStyle(Theme.ground)
             }
-            Text("You can also share a file to Gleeman from Files, or send one by AirDrop.").font(.system(size: 14)).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center).padding(.top, 22)
+            SampleOffer(model: model).padding(.top, 34)
             Spacer()
             Spacer()
         }
@@ -105,6 +104,7 @@ struct LibraryScreen: View {
                 .overlay { if searching { Capsule().stroke(Color.primary, lineWidth: 2) } }
                 .padding(.top, 10).padding(.bottom, 22)
                 if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    if let sample = model.sampleBook, model.books.count > 1 { SampleCard(model: model, sample: sample) }
                     shelf
                     MarksCard(model: model)
                     HStack(spacing: 8) {
@@ -120,6 +120,7 @@ struct LibraryScreen: View {
                             case .series(let series): stack(series)
                             }
                         }
+                        if model.books.count == 1, model.sampleBook != nil { addYours }
                     }
                     if listeningCard { ListeningCard(model: model).padding(.top, 34) }
                 } else {
@@ -230,7 +231,7 @@ struct LibraryScreen: View {
                         if let line = model.seriesLine(first) { Text(line).font(.system(size: 13, weight: .semibold)).lineLimit(1) }
                         Text(first.title).font(.system(size: 19, weight: .bold)).lineLimit(2)
                         Text(first.chapters[index].title == first.title ? first.author : first.chapters[index].title).font(.system(size: 14.5)).foregroundStyle(.secondary).lineLimit(1)
-                        Text("\(Words.length(end - seconds)) left in chapter").font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                        Text("\(Words.length(end - seconds)) left\(first.sample == true ? " \u{00B7} Sample" : " in chapter")").font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                         ProgressView(value: model.fraction(of: first)).tint(.primary).padding(.top, 6)
                     }
                     Spacer(minLength: 0)
@@ -275,6 +276,25 @@ struct LibraryScreen: View {
         }
     }
 
+    /// Beside the sample while it is the only book: the way to one's own.
+    private var addYours: some View {
+        Button { adding = true } label: {
+            // As big as a cover, at the top of its row like the covers.
+            RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    VStack(spacing: 6) {
+                        Image(systemName: "plus").font(.system(size: 24, weight: .light))
+                        Text("Add your books").font(.system(size: 14))
+                    }
+                    .foregroundStyle(.secondary)
+                }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
     private func tile(_ book: Book) -> some View {
         // A book that is not on this phone is faded, so that what plays without a connection stands out.
         let away = model.away.contains(book.id)
@@ -282,6 +302,12 @@ struct LibraryScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 CoverView(book: book, model: model).faded(away).clipShape(.rect(cornerRadius: 10))
                     .overlay(alignment: .bottomTrailing) { ring(model.fraction(of: book)).padding(7) }
+                    .overlay(alignment: .bottomLeading) {
+                        if book.sample == true {
+                            Text("SAMPLE").font(.system(size: 11, weight: .bold)).tracking(0.3).padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(.white.opacity(0.9), in: .rect(cornerRadius: 8)).foregroundStyle(.black).padding(10)
+                        }
+                    }
                     .shadow(color: .black.opacity(away ? 0.1 : 0.22), radius: 10, y: 8)
                 Text(book.title).font(.system(size: 15, weight: .semibold)).lineLimit(1).padding(.top, 9)
                 Text(model.whereLine(book) ?? [book.author, model.seriesLine(book, numberFirst: false)?.replacingOccurrences(of: " · Book", with: ", Book")].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 13)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)

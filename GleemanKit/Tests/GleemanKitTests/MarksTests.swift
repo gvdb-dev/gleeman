@@ -175,4 +175,13 @@ struct MarkWordsTests {
     @Test func withNoWordsItStopsAtThePress() {
         #expect(markEnd(pressed: 92, words: []) == 92)
     }
+
+    @Test func forgettingABookTakesAllItsMarks() async throws {
+        let store = MarkStore(folder: try emptyFolder()), book = UUID(), other = UUID()
+        _ = try await store.press(book: book, place: 100, at: .now)
+        _ = try await store.press(book: other, place: 100, at: .now)
+        try await store.forget(book)
+        #expect(try await store.marks(for: book).isEmpty)
+        #expect(try await store.marks(for: other).count == 1)
+    }
 }

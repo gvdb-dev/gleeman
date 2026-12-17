@@ -108,7 +108,14 @@ struct AddBooksScreen: View {
                     through(.nas)
                 }
                 Text("You can also share a file to Gleeman from Files, or send one by AirDrop.").font(.system(size: 13)).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.top, 18).padding(.bottom, 24)
+                    .frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.top, 18).padding(.bottom, model.sampleBook == nil ? 6 : 24)
+                if model.sampleBook == nil {
+                    Button { dismiss(); Task { await model.trySample() } } label: {
+                        Text("Try the Walden sample").font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity).frame(height: 44)
+                    }
+                    .padding(.bottom, 18)
+                }
             }
             .padding(.horizontal, 20)
         }

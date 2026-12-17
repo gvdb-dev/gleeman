@@ -138,6 +138,13 @@ public actor MarkStore {
         ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).compactMap { UUID(uuidString: String($0.dropLast(5))) }
     }
 
+    /// Takes every mark of a book away, for good: only for the sample, whose marks were practice.
+    public func forget(_ book: UUID) throws {
+        if lastPress?.book == book { lastPress = nil }
+        guard FileManager.default.fileExists(atPath: file(book).path) else { return }
+        try FileManager.default.removeItem(at: file(book))
+    }
+
     private func file(_ book: UUID) -> URL { folder.appending(path: "\(book.uuidString).json") }
 
     private func load(_ book: UUID) throws -> Kept {

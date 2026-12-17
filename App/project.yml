@@ -22,7 +22,8 @@ targets:
   Gleeman:
     type: application
     platform: iOS
-    sources: [Sources, Shared]
+    # Sample: the Walden sample offered on an empty library (LibriVox, public domain), with its words made once.
+    sources: [Sources, Shared, Sample]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.gvdb.Gleeman
