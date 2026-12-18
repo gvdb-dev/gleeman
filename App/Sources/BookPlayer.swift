@@ -11,9 +11,18 @@ enum SleepLength: Equatable {
 
 /// Plays one book, keeps its place, and answers the lock screen, headphones and calls.
 @MainActor @Observable final class BookPlayer {
-    private(set) var book: Book?
+    private(set) var book: Book? { didSet { keepChapter() } }
     private(set) var isPlaying = false
-    private(set) var place = 0.0
+    private(set) var place = 0.0 { didSet { keepChapter() } }
+    /// The chapter playing, changed only when it changes. What shows chapters but not the place (the car) watches this,
+    /// so it is not drawn again twice a second as `place` moves.
+    private(set) var chapterNow = 0
+    /// Play was asked for before a book was open.
+    @ObservationIgnored private var playWhenOpen = false
+    private func keepChapter() {
+        let now = chapter
+        if now != chapterNow { chapterNow = now }
+    }
     /// The place to the moment, for following the voice word by word. `place` only moves twice a second.
     var placeNow: Double {
         let seconds = player.currentTime().seconds
@@ -153,7 +162,7 @@ enum SleepLength: Equatable {
         speed = book.speed ?? Settings.defaultSpeed
         sleep(nil)
         artwork = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path).map(Self.artwork)
-        guard let item = await item(for: book) else { onOpen(book); return }
+        guard let item = await item(for: book) else { playWhenOpen = false; onOpen(book); return }
         item.audioTimePitchAlgorithm = .timeDomain
         sound = Settings.sounds.sound(for: book)
         soundScope = Settings.sounds.scope(for: book)
@@ -164,6 +173,10 @@ enum SleepLength: Equatable {
         showNowPlaying()
         await log.write("book opened", ["place": String(Int(place))])
         onOpen(book)
+        if playWhenOpen {
+            playWhenOpen = false
+            play()
+        }
     }
 
     /// iOS asks for the picture from a queue of its own, so this must not be tied to the main actor.
@@ -250,7 +263,12 @@ enum SleepLength: Equatable {
     }
 
     func play() {
-        guard let book else { return }
+        // Play asked for before any book is open (the car or headphones, as the app starts again): it plays once one is.
+        guard let book else {
+            playWhenOpen = true
+            Task { await log.write("play waits for the book") }
+            return
+        }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try AVAudioSession.sharedInstance().setActive(true)
