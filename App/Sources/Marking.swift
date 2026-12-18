@@ -85,7 +85,8 @@ struct Shortcuts: AppShortcutsProvider {
     }
 
     /// The words already made from a book's audio between two places, in book seconds, when the whole stretch has been made.
-    nonisolated static func heard(in book: Book, folder: URL, from: Double, to: Double) -> [TimedWord]? {
+    /// Off the main thread: a long book's file is tens of megabytes, and reading it there froze the app for a second a mark.
+    @concurrent nonisolated static func heard(in book: Book, folder: URL, from: Double, to: Double) async -> [TimedWord]? {
         guard let kept = HeardWords.read(folder.appending(path: HeardWords.fileName)),
               kept.made(chapters: book.chapters, duration: book.duration).contains(where: { $0.lowerBound <= from + 1 && $0.upperBound >= to - 1 }) else { return nil }
         return kept.words.filter { $0.start >= from && $0.start <= to }
@@ -122,7 +123,7 @@ struct Shortcuts: AppShortcutsProvider {
                 // Read on past the press so the mark can finish the sentence being spoken.
                 let from = max(0, pressed - length - 15), to = min(end + 22, book.files[index].duration)
                 let words: [TimedWord]
-                if let made = Self.heard(in: book, folder: model.library.folder(for: book.id), from: from + offset, to: to + offset) {
+                if let made = await Self.heard(in: book, folder: model.library.folder(for: book.id), from: from + offset, to: to + offset) {
                     // Words already made from the audio are used as they are: the mark has them at once, with no speech engine.
                     words = made.map { TimedWord(text: $0.text, start: $0.start - offset, end: $0.end - offset) }
                 } else {
