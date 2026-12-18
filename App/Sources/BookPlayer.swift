@@ -17,8 +17,8 @@ enum SleepLength: Equatable {
     /// The chapter playing, changed only when it changes. What shows chapters but not the place (the car) watches this,
     /// so it is not drawn again twice a second as `place` moves.
     private(set) var chapterNow = 0
-    /// Play was asked for before a book was open.
-    @ObservationIgnored private var playWhenOpen = false
+    /// When Play was asked for before a book was open. It is kept only briefly, for the book the app opens as it starts.
+    @ObservationIgnored private var playWhenOpen: Date?
     private func keepChapter() {
         let now = chapter
         if now != chapterNow { chapterNow = now }
@@ -128,13 +128,14 @@ enum SleepLength: Equatable {
 
     func open(_ book: Book) async {
         if self.book?.id == book.id { return }
-        pause()
+        // With no book open there is nothing to stop, and a Play waiting for this book must not be taken back.
+        if self.book != nil { pause() }
         playLog.stopped(at: place, now: .now)
         endStretch()
         await save()
         // Everything the new book needs is read before any of the player's state changes. A save that runs during these
         // waits (a pause's, or the periodic one) then finds the old book with its own records and writes them to its own folder.
-        let saved = await places.place(for: book.id)
+        let saved = await places.placeToOpen(for: book.id)
         var kept = await playLogs.log(for: book.id)
         // A stretch left open when the app was last stopped ends where it was last seen.
         if let open = kept.open { kept.stopped(at: open.to, now: open.ended) }
@@ -162,7 +163,7 @@ enum SleepLength: Equatable {
         speed = book.speed ?? Settings.defaultSpeed
         sleep(nil)
         artwork = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path).map(Self.artwork)
-        guard let item = await item(for: book) else { playWhenOpen = false; onOpen(book); return }
+        guard let item = await item(for: book) else { playWhenOpen = nil; onOpen(book); return }
         item.audioTimePitchAlgorithm = .timeDomain
         sound = Settings.sounds.sound(for: book)
         soundScope = Settings.sounds.scope(for: book)
@@ -173,9 +174,9 @@ enum SleepLength: Equatable {
         showNowPlaying()
         await log.write("book opened", ["place": String(Int(place))])
         onOpen(book)
-        if playWhenOpen {
-            playWhenOpen = false
-            play()
+        if let asked = playWhenOpen {
+            playWhenOpen = nil
+            if Date.now.timeIntervalSince(asked) < 15 { play() }
         }
     }
 
@@ -265,7 +266,7 @@ enum SleepLength: Equatable {
     func play() {
         // Play asked for before any book is open (the car or headphones, as the app starts again): it plays once one is.
         guard let book else {
-            playWhenOpen = true
+            playWhenOpen = .now
             Task { await log.write("play waits for the book") }
             return
         }
@@ -295,6 +296,7 @@ enum SleepLength: Equatable {
 
     func pause() {
         wantsToPlay = false
+        playWhenOpen = nil
         player.pause()
     }
 

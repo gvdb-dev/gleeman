@@ -139,10 +139,26 @@ import UIKit
     func speed(of book: Book) -> Double { player.book?.id == book.id ? player.speed : book.speed ?? Settings.defaultSpeed }
 
     /// Books that do not sound like English. Speech is turned into text in English only for now, so none is made for them.
+    /// Two pieces of the book in a row must sound unlike English: one can be music, credits or a quotation.
     private(set) var notEnglish: Set<UUID> = Set((UserDefaults.standard.stringArray(forKey: "notEnglish") ?? []).compactMap(UUID.init))
-    func heardNotEnglish(_ book: UUID) {
-        guard notEnglish.insert(book).inserted else { return }
+    @ObservationIgnored private var notEnglishDoubts: Set<UUID> = Set((UserDefaults.standard.stringArray(forKey: "notEnglishDoubts") ?? []).compactMap(UUID.init))
+    /// What a piece of the book sounded like: English clears any doubt, not English twice in a row leaves the book.
+    func heard(english: Bool?, in book: UUID) {
+        guard let english else { return }
+        if english { notEnglishDoubts.remove(book) }
+        else if notEnglishDoubts.contains(book) { notEnglishDoubts.remove(book); notEnglish.insert(book) }
+        else { notEnglishDoubts.insert(book) }
+        keepEnglish()
+    }
+    /// The listener says to try the book again.
+    func tryEnglishAgain(_ book: UUID) {
+        notEnglish.remove(book)
+        notEnglishDoubts.remove(book)
+        keepEnglish()
+    }
+    private func keepEnglish() {
         UserDefaults.standard.set(notEnglish.map(\.uuidString), forKey: "notEnglish")
+        UserDefaults.standard.set(notEnglishDoubts.map(\.uuidString), forKey: "notEnglishDoubts")
     }
     /// True once the phone has said whether it can, at launch. Until then `canTranscribe` is false only for want of an answer.
     private(set) var transcriberKnown = false

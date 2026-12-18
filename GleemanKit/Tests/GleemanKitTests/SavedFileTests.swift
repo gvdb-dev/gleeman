@@ -43,7 +43,7 @@ struct SavedFileTests {
         let url = folder.appending(path: "Places/\(book.uuidString).json")
         try locked(url)
         defer { try? unlocked(url) }
-        _ = await store.place(for: book)
+        _ = await store.placeToOpen(for: book)
         await #expect(throws: (any Error).self) { try await store.save(Place(seconds: 5), for: book) }
         try unlocked(url)
         #expect(await store.place(for: book).seconds == 36_000)
@@ -85,5 +85,41 @@ struct SavedFileTests {
         await #expect(throws: (any Error).self) { try await store.wait(WaitingPlace(book: UUID(), seconds: 5, finished: false, at: .now)) }
         try unlocked(url)
         #expect(try Data(contentsOf: url) == before)
+    }
+
+    @Test func aPlaceReadLaterStillIsNotSavedOverUntilTheBookIsOpenedAgain() async throws {
+        let folder = try emptyFolder(), store = PlaceStore(folder: folder), book = UUID()
+        try await store.save(Place(seconds: 36_000), for: book)
+        let url = folder.appending(path: "Places/\(book.uuidString).json")
+        try locked(url)
+        _ = await store.placeToOpen(for: book)
+        try unlocked(url)
+        // The library reads it fine now, but the player opened at the start: its place must not go over the real one.
+        #expect(await store.place(for: book).seconds == 36_000)
+        await #expect(throws: (any Error).self) { try await store.save(Place(seconds: 5), for: book) }
+        // Opened again, with the place read, it saves as before.
+        #expect(await store.placeToOpen(for: book).seconds == 36_000)
+        try await store.save(Place(seconds: 36_010), for: book)
+        #expect(await store.place(for: book).seconds == 36_010)
+    }
+
+    @Test func twoDamagedFilesInTheSameSecondAreBothMovedAside() throws {
+        let folder = try emptyFolder(), url = folder.appending(path: "x.json")
+        for _ in 0..<2 {
+            try Data("{".utf8).write(to: url)
+            #expect(SavedFile.read([String: Int].self, from: url) == .missing)
+        }
+        #expect(try damaged(in: folder).count == 2)
+    }
+
+    @Test func waitingPlacesAreSavedOnceTheFileCanBeReadAgain() async throws {
+        let folder = try emptyFolder(), book = UUID(), other = UUID()
+        try await WaitingStore(folder: folder).wait(WaitingPlace(book: book, seconds: 100, finished: false, at: Date(timeIntervalSince1970: 1_780_000_000)))
+        let url = folder.appending(path: "waiting.json")
+        try locked(url)
+        let store = WaitingStore(folder: folder)
+        try unlocked(url)
+        try await store.wait(WaitingPlace(book: other, seconds: 5, finished: false, at: .now))
+        #expect(Set(await store.places().map(\.book)) == [book, other])
     }
 }

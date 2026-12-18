@@ -16,7 +16,8 @@ public struct Place: Codable, Equatable, Sendable {
 /// One small file a book, written whole and swapped in. It outlives the book's audio.
 public actor PlaceStore {
     private let folder: URL
-    /// Books whose place file was there but could not be read: their place is not saved until it can be read again.
+    /// Books opened while their place file was there but could not be read. The player began them at the start, so their
+    /// place is not saved until the book is opened again with its place read, even if the file can be read meanwhile.
     private var unreadable: Set<UUID> = []
 
     public init(folder: URL) {
@@ -24,6 +25,12 @@ public actor PlaceStore {
     }
 
     public func place(for book: UUID) -> Place {
+        if case .kept(let place) = SavedFile.read(Place.self, from: file(book)) { return place }
+        return Place(saved: .distantPast)
+    }
+
+    /// The place to open a book at, for the player. One that cannot be read is begun at the start and not saved over.
+    public func placeToOpen(for book: UUID) -> Place {
         switch SavedFile.read(Place.self, from: file(book)) {
         case .kept(let place): unreadable.remove(book); return place
         case .missing: unreadable.remove(book); return Place(saved: .distantPast)

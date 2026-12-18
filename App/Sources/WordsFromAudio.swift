@@ -490,11 +490,13 @@ import SwiftUI
         do {
             let words = try await model.readAlong.words(in: book, stretch)
             try Task.checkCancellation()
-            // Speech that does not sound like English would come out as made-up English words: none are kept, and the book is left.
-            if Spoken.soundsEnglish(words) == false {
-                model.heardNotEnglish(book.id)
-                await model.log.write("not english", ["from": String(Int(stretch.lowerBound))])
-                return nil
+            // Speech that does not sound like English would come out as made-up English words: none are kept. Twice in a row,
+            // the book is left (one piece can be music or a quotation).
+            let english = Spoken.soundsEnglish(words)
+            model.heard(english: english, in: book.id)
+            if english == false {
+                await model.log.write("not english", ["from": String(Int(stretch.lowerBound)), "left": model.notEnglish.contains(book.id) ? "yes" : "no"])
+                return model.notEnglish.contains(book.id) ? nil : false
             }
             let took = Date.now.timeIntervalSince(began)
             if took > 0.5 {
@@ -568,7 +570,10 @@ private struct WordsFromAudioCard: View {
                     }
                 }
                 if model.notEnglish.contains(book.id) {
-                    EmptyView()
+                    TextCard.button("Try again") {
+                        model.tryEnglishAgain(book.id)
+                        Task { await words.start(model, book, charging: WordsFromAudio.charging, asked: true) }
+                    }.padding(.top, 14)
                 } else if let kept {
                     if !whole {
                         let open = model.player.book?.id == book.id

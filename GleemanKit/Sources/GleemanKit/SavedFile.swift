@@ -18,7 +18,7 @@ public enum SavedFile {
         guard FileManager.default.fileExists(atPath: url.path) else { return .missing }
         guard let data = try? Data(contentsOf: url) else { return .unreadable }
         if let value = try? decoder.decode(Value.self, from: data) { return .kept(value) }
-        let aside = url.deletingLastPathComponent().appending(path: url.lastPathComponent + ".damaged-\(Int(Date.now.timeIntervalSince1970))")
+        let aside = url.deletingLastPathComponent().appending(path: url.lastPathComponent + ".damaged-\(Int(Date.now.timeIntervalSince1970))-\(UUID().uuidString.prefix(8))")
         do { try FileManager.default.moveItem(at: url, to: aside) } catch { return .unreadable }
         return .missing
     }

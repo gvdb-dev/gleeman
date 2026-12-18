@@ -481,8 +481,8 @@ public struct WaitingPlace: Codable, Equatable, Sendable {
 public actor WaitingStore {
     private let file: URL
     private var waiting: [UUID: WaitingPlace]
-    /// The file was there but could not be read: it is not written over.
-    private let unreadable: Bool
+    /// The file was there but could not be read: it is not written over until it can be, and then what it held is kept too.
+    private var unreadable: Bool
 
     public init(folder: URL) {
         file = folder.appending(path: "waiting.json")
@@ -508,7 +508,13 @@ public actor WaitingStore {
         try save()
     }
     private func save() throws {
-        guard !unreadable else { throw SavedFileUnreadable(file) }
+        if unreadable {
+            switch SavedFile.read([UUID: WaitingPlace].self, from: file) {
+            case .kept(let kept): waiting = kept.merging(waiting) { $0.at > $1.at ? $0 : $1 }; unreadable = false
+            case .missing: unreadable = false
+            case .unreadable: throw SavedFileUnreadable(file)
+            }
+        }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(waiting).write(to: file, options: .atomic)
     }

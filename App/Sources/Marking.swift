@@ -150,13 +150,12 @@ struct Shortcuts: AppShortcutsProvider {
         }
     }
 
-    /// Words heard in a book that does not sound like English are not given to the mark: they would be made-up English.
-    /// A mark is a minute or so, so it needs more words to tell than a five-minute piece of the book.
+    /// Words heard in a stretch that does not sound like English are not given to the mark: they would be made-up English.
+    /// A mark is a minute or so, so it needs more words to tell than a piece of the book, and it never decides for the
+    /// whole book: the pieces of the book do that.
     private func notEnglish(_ words: [TimedWord], _ book: Book) async -> Bool {
         guard Spoken.soundsEnglish(words, atLeast: 25) == false else { return false }
-        model.heardNotEnglish(book.id)
         await model.log.write("not english", ["mark": "yes"])
-        await model.refreshMarks()
         return true
     }
 }
