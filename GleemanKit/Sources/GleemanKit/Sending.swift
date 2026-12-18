@@ -126,6 +126,23 @@ public enum Sending {
 
     public static func noteName(_ title: String) -> String { "\(safe(title)) highlights.md" }
 
+    /// What is in a book's note in the folder before it is written.
+    public enum NoteOnDisk: Equatable, Sendable {
+        case none
+        case text(String)
+        /// There, but not readable now (in iCloud and not on this phone): it must not be written over.
+        case unreadable
+    }
+
+    /// The note to write, or nil when the old one could not be read, so what the listener wrote in it is never lost.
+    public static func note(_ fresh: String, over old: NoteOnDisk) -> String? {
+        switch old {
+        case .none: kept(fresh, over: nil)
+        case .text(let text): kept(fresh, over: text)
+        case .unreadable: nil
+        }
+    }
+
     /// A note as it is kept in a folder: the marks, the line, then whatever the listener wrote below the line before.
     public static func kept(_ fresh: String, over old: String?) -> String {
         let own = old.flatMap { $0.range(of: line + "\n").map { String(old![$0.upperBound...]) } } ?? ""

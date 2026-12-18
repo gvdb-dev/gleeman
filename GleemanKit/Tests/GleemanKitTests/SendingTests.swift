@@ -199,4 +199,15 @@ struct SpreadsheetTests {
         #expect(Sending.spreadsheetName(titles: ["Walden"]) == "Walden marks.csv")
         #expect(Sending.spreadsheetName(titles: ["Walden", "Emma"]) == "Gleeman marks, 2 books.csv")
     }
+
+struct NoteOnDiskTests {
+    @Test func aNoteThatCannotBeReadIsNotWrittenOver() {
+        #expect(Sending.note("new marks\n", over: .unreadable) == nil)
+    }
+
+    @Test func aNoteThatWasReadKeepsWhatWasWrittenBelowTheLine() {
+        #expect(Sending.note("new marks\n", over: .text("old\n\(Sending.line)\nMine.\n")) == "new marks\n\(Sending.line)\nMine.\n")
+        #expect(Sending.note("new marks\n", over: .none) == "new marks\n\(Sending.line)\n")
+    }
+}
 }
