@@ -30,7 +30,7 @@ public actor TimeLog {
     /// A stretch of nothing, or longer than a day (a clock moved), adds nothing.
     public func add(seconds: Double, book: UUID, endingAt end: Date, calendar: Calendar = .current) throws {
         guard seconds > 0, seconds <= 86_400 else { return }
-        var days = load()
+        guard var days = read() else { throw SavedFileUnreadable(file) }
         var to = end, left = seconds
         while left > 0 {
             let hourStart = calendar.dateInterval(of: .hour, for: to.addingTimeInterval(-0.001))?.start ?? to
@@ -52,10 +52,16 @@ public actor TimeLog {
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
-    private func load() -> [String: TimeDay] {
+    private func load() -> [String: TimeDay] { read() ?? [:] }
+
+    /// The days on disk, or nil while the file is there but cannot be read: then nothing is kept, and it is tried again next time.
+    private func read() -> [String: TimeDay]? {
         if let kept { return kept }
-        let read = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: TimeDay].self, from: $0) } ?? [:]
-        kept = read
-        return read
+        switch SavedFile.read([String: TimeDay].self, from: file) {
+        case .kept(let days): kept = days
+        case .missing: kept = [:]
+        case .unreadable: return nil
+        }
+        return kept
     }
 }

@@ -16,17 +16,23 @@ public struct Place: Codable, Equatable, Sendable {
 /// One small file a book, written whole and swapped in. It outlives the book's audio.
 public actor PlaceStore {
     private let folder: URL
+    /// Books whose place file was there but could not be read: their place is not saved until it can be read again.
+    private var unreadable: Set<UUID> = []
 
     public init(folder: URL) {
         self.folder = folder.appending(path: "Places")
     }
 
     public func place(for book: UUID) -> Place {
-        guard let data = try? Data(contentsOf: file(book)), let place = try? JSONDecoder().decode(Place.self, from: data) else { return Place(saved: .distantPast) }
-        return place
+        switch SavedFile.read(Place.self, from: file(book)) {
+        case .kept(let place): unreadable.remove(book); return place
+        case .missing: unreadable.remove(book); return Place(saved: .distantPast)
+        case .unreadable: unreadable.insert(book); return Place(saved: .distantPast)
+        }
     }
 
     public func save(_ place: Place, for book: UUID) throws {
+        guard !unreadable.contains(book) else { throw SavedFileUnreadable(file(book)) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try JSONEncoder().encode(place).write(to: file(book), options: .atomic)
     }
