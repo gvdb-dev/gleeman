@@ -364,6 +364,10 @@ import SwiftUI
         }
     }
 
+    /// The open book was played. A book opened before it was ever played had nothing to begin with then: its making begins
+    /// now, so what is heard turns into text (and Read along appears) without opening the book again.
+    func played(_ model: Model) { transcriberKnown(model) }
+
     /// The phone has said whether it can turn speech into words: the open book's making, if it was waiting on that, begins.
     func transcriberKnown(_ model: Model) {
         guard let book = model.player.book, !book.files.isEmpty, task == nil else { return }

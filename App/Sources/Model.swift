@@ -196,6 +196,7 @@ import UIKit
         player.onPlay = { [weak self] in
             self?.justFinished = nil
             if let book = self?.player.book { self?.stats.started(book.id) }
+            if let self { WordsFromAudio.shared.played(self) }
             Task { await self?.activity.show(why: "play") }
         }
         player.onPause = { [weak self] in self?.stats.stopped(); Task { await self?.activity.paused() } }
