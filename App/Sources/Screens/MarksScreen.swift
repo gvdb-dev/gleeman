@@ -145,7 +145,7 @@ struct MarksScreen: View {
 
     var body: some View {
         if let book = shown ?? model.player.book {
-            let marks = shown == nil ? model.openMarks : ownMarks, page = BookMarksPage(marks, chapters: book.chapters), new = page.new
+            let marks = shown == nil ? model.openMarks : ownMarks, page = BookMarksPage(marks, chapters: book.chapters)
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     CoverView(book: book, model: model).frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 7))
@@ -153,7 +153,7 @@ struct MarksScreen: View {
                         Text("Marks").font(.system(size: 28, weight: .bold)).tracking(-0.5)
                         HStack(spacing: 4) {
                             Text(book.title).lineLimit(1)
-                            Text("· \(marks.isEmpty ? "No marks yet" : "\(marks.count) \(marks.count == 1 ? "mark" : "marks")")").fixedSize().monospacedDigit()
+                            Text("· \(marks.isEmpty ? "No marks yet" : "\(marks.count) \(marks.count == 1 ? "mark" : "marks")")\(page.new > 0 && !marks.isEmpty ? " · \(page.new) new" : "")").fixedSize().monospacedDigit()
                         }
                         .font(.system(size: 14)).foregroundStyle(.secondary)
                     }
@@ -192,14 +192,7 @@ struct MarksScreen: View {
                     .padding(.horizontal, 22)
                 } else {
                     List {
-                        if !new.isEmpty {
-                            title("New", action: "Keep all") { Task { await keepAll(new, in: book) } }
-                            ForEach(new) { row($0, book) }
-                        }
-                        ForEach(page.chapters, id: \.index) { chapter in
-                            title(book.chapters[chapter.index].title)
-                            ForEach(chapter.marks) { row($0, book) }
-                        }
+                        ForEach(page.marks) { row($0, book) }
                         if !binned.isEmpty { bin(book) }
                     }
                     .listStyle(.plain).scrollContentBackground(.hidden).scrollDismissesKeyboard(.interactively)
@@ -231,18 +224,8 @@ struct MarksScreen: View {
         }
     }
 
-    private func title(_ text: String, action: String? = nil, _ run: @escaping () -> Void = {}) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(text.uppercased()).font(.system(size: 13, weight: .semibold)).kerning(1).foregroundStyle(.secondary).lineLimit(1)
-            Spacer()
-            if let action { Button(action, action: run).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Color.primary).buttonStyle(.borderless) }
-        }
-        .listRowSeparator(.hidden).listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: 12, leading: 24, bottom: 2, trailing: 24))
-    }
-
     private func row(_ mark: Mark, _ book: Book) -> some View {
-        MarkRow(mark: mark, book: book, model: model, replay: replay) {
+        MarkRow(mark: mark, book: book, model: model, replay: replay, seen: { Task { await seen(mark, in: book) } }) {
             // A mark is trimmed against its audio, so a book whose copy has been freed waits.
             guard model.library.hasAudio(book), model.file(of: book, at: max(0, mark.pressed - 0.001)) != nil else { return }
             replay.stop()
@@ -330,10 +313,11 @@ struct MarksScreen: View {
         .accessibilityLabel("Send marks")
     }
 
-    private func keepAll(_ marks: [Mark], in book: Book) async {
-        for mark in marks { try? await model.marks.update(mark.id, in: book.id) { $0.reviewed = true } }
+    /// Playing a mark is looking at it: its new dot goes.
+    private func seen(_ mark: Mark, in book: Book) async {
+        guard !mark.reviewed else { return }
+        try? await model.marks.update(mark.id, in: book.id) { $0.reviewed = true }
         await load(book)
-        await model.kept(in: book)
     }
 
     private func bin(_ mark: Mark, in book: Book) async {
@@ -357,6 +341,7 @@ private struct MarkRow: View {
     let book: Book
     let model: Model
     let replay: MarkPlayer
+    let seen: () -> Void
     let trim: () -> Void
     @State private var note = ""
     @FocusState private var writing: Bool
@@ -372,10 +357,12 @@ private struct MarkRow: View {
                     WordsWaiting(line: waiting)
                 }
                 HStack(spacing: 7) {
+                    // Not looked at yet.
+                    if !mark.reviewed { Circle().fill(Theme.mark).frame(width: 7, height: 7).accessibilityLabel("New") }
                     Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 11))
-                    Text(chapter).lineLimit(1).frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+                    Text(Words.clock(mark.trimmed == true ? mark.start : mark.pressed)).foregroundStyle(Color.primary)
                     Text("·")
-                    Text(Words.clock(mark.trimmed == true ? mark.start : mark.pressed))
+                    Text(chapter).lineLimit(1).frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: true, vertical: false)
                     Text("·")
                     Text("\(Int((mark.end - mark.start).rounded())) s")
                     // Words that are the book's own wording, not what was heard.
@@ -396,6 +383,7 @@ private struct MarkRow: View {
                 inFile.start = max(0, mark.start - file.start)
                 inFile.end = max(0, mark.end - file.start)
                 replay.toggle(inFile, file: file.url, book: model.player)
+                seen()
             }
             .onLongPressGesture(minimumDuration: 0.4) { trim() }
             .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)

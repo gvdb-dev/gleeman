@@ -94,10 +94,8 @@ struct AllMarksTests {
         let keptTwo = mark(walden, at: 8_000, "Kept in chapter two.", made: now.addingTimeInterval(-5_000))
         let keptOne = mark(walden, at: 300, "Kept in chapter one, recently.", made: now.addingTimeInterval(-1_000))
         let page = BookMarksPage([early, late, keptOld, keptTwo, keptOne], chapters: walden.chapters)
-        #expect(page.new.map(\.id) == [late.id, early.id])
-        // Chapters come in the order of their newest mark, and each chapter's marks newest first.
-        #expect(page.chapters.map(\.index) == [0, 1])
-        #expect(page.chapters[0].marks.map(\.id) == [keptOne.id, keptOld.id])
-        #expect(page.chapters[1].marks.map(\.id) == [keptTwo.id])
+        // One list, by when each was made, kept or new: looking at a mark never moves it.
+        #expect(page.marks.map(\.id) == [late.id, early.id, keptOne.id, keptTwo.id, keptOld.id])
+        #expect(page.new == 2)
     }
 }
