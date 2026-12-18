@@ -135,6 +135,9 @@ import UIKit
     @ObservationIgnored private var asked: UUID?
     /// False on a phone, or for a language, that cannot turn speech into words.
     var canTranscribe = false
+    /// The speed a book plays at: the open book's as it is now, any other's as it was left.
+    func speed(of book: Book) -> Double { player.book?.id == book.id ? player.speed : book.speed ?? Settings.defaultSpeed }
+
     /// Books that do not sound like English. Speech is turned into text in English only for now, so none is made for them.
     private(set) var notEnglish: Set<UUID> = Set((UserDefaults.standard.stringArray(forKey: "notEnglish") ?? []).compactMap(UUID.init))
     func heardNotEnglish(_ book: UUID) {

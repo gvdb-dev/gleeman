@@ -45,7 +45,7 @@ import UIKit
     private func watch() {
         guard interface != nil, let model = Model.shared else { return }
         withObservationTracking {
-            _ = (model.books, model.away, model.progress, model.openMarks, model.player.chapter, model.player.speed, model.player.sleepLength, model.player.book?.id)
+            _ = (model.books, model.away, model.progress, model.openMarks, model.player.chapterNow, model.player.speed, model.player.sleepLength, model.player.book?.id)
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.fill()
@@ -63,7 +63,7 @@ import UIKit
             list.emptyViewSubtitleVariants = [none ? "Fetch books on your iPhone first." : "Add books on your iPhone."]
         }
         continuing.updateSections([CPListSection(items: inProgress(books).map { book in
-            let item = row(book, line: continueLine(book, place: model.seconds(into: book)), model)
+            let item = row(book, line: continueLine(book, place: model.seconds(into: book), speed: model.speed(of: book)), model)
             item.playbackProgress = model.fraction(of: book)
             return item
         })])

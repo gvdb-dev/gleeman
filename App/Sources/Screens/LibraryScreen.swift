@@ -231,7 +231,7 @@ struct LibraryScreen: View {
                         if let line = model.seriesLine(first) { Text(line).font(.system(size: 13, weight: .semibold)).lineLimit(1) }
                         Text(first.title).font(.system(size: 19, weight: .bold)).lineLimit(2)
                         Text(first.chapters[index].title == first.title ? first.author : first.chapters[index].title).font(.system(size: 14.5)).foregroundStyle(.secondary).lineLimit(1)
-                        Text("\(Words.length(end - seconds)) left\(first.sample == true ? " \u{00B7} Sample" : " in chapter")").font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                        Text("\(Words.length(listenersTime(end - seconds, speed: model.speed(of: first)))) left\(first.sample == true ? " \u{00B7} Sample" : " in chapter")").font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                         ProgressView(value: model.fraction(of: first)).tint(.primary).padding(.top, 6)
                     }
                     Spacer(minLength: 0)
@@ -259,7 +259,7 @@ struct LibraryScreen: View {
                                 CoverView(book: book, model: model).frame(width: 48, height: 48).clipShape(.rect(cornerRadius: 6))
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(book.title).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
-                                    Text("\(Words.length(book.duration - model.seconds(into: book))) left").font(.system(size: 12.5)).foregroundStyle(.secondary).monospacedDigit()
+                                    Text("\(Words.length(listenersTime(book.duration - model.seconds(into: book), speed: model.speed(of: book)))) left").font(.system(size: 12.5)).foregroundStyle(.secondary).monospacedDigit()
                                 }
                                 Spacer(minLength: 0)
                             }
@@ -537,7 +537,7 @@ struct SeriesList: View {
                     .overlay(alignment: .topTrailing) { CloudMark(model: model, book: book, size: 22).padding(-7) }.shadow(color: .black.opacity(0.2), radius: 6, y: 4)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(book.title).font(.system(size: 17, weight: .semibold)).lineLimit(2)
-                    Text("\(Text(marks.next ? "Next \u{00B7} " : "").fontWeight(.semibold).foregroundStyle(Color.primary))\(model.whereLine(book) ?? (book.isWaiting ? "Not fetched yet" : book.finished ? "Finished · \(Words.length(book.duration))" : begun ? "\(Words.length(book.duration - seconds)) left" : Words.length(book.duration)))")
+                    Text("\(Text(marks.next ? "Next \u{00B7} " : "").fontWeight(.semibold).foregroundStyle(Color.primary))\(model.whereLine(book) ?? (book.isWaiting ? "Not fetched yet" : book.finished ? "Finished · \(Words.length(book.duration))" : begun ? "\(Words.length(listenersTime(book.duration - seconds, speed: model.speed(of: book)))) left" : Words.length(book.duration)))")
                         .font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                     if begun { ProgressView(value: fraction).tint(.primary).frame(width: 120).padding(.top, 5) }
                 }
