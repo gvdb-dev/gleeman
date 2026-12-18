@@ -79,7 +79,7 @@ struct SettingsScreen: View {
                       + model.extensions.marksGoTo.flatMap { $0(model) }.map { ($0.name, $0.control, $0.note) },
                       pro: Set(model.extensions.marksGoTo.flatMap { $0(model) }.filter(\.pro).map(\.name)))
                 group("Or by hand", model.extensions.marksByHand.flatMap { $0(model) }.map { ($0.name, $0.control, $0.note) }
-                      + [("Save all marks as a file", AnyView(share("square.and.arrow.up")), all.marks == 0 ? "No kept marks yet." : "\(all.marks) \(all.marks == 1 ? "mark" : "marks") in \(all.books) \(all.books == 1 ? "book" : "books"). For VoxCarrel, or to keep a copy.")])
+                      + [("Save all marks as a file", AnyView(share("square.and.arrow.up")), all.marks == 0 ? "No marks yet." : "\(all.marks) \(all.marks == 1 ? "mark" : "marks") in \(all.books) \(all.books == 1 ? "book" : "books"). For VoxCarrel, or to keep a copy.")])
                 ForEach(Array(model.extensions.settings.enumerated()), id: \.offset) { _, section in
                     let rows = section.rows(model)
                     group(section.name, rows.map { ($0.name, $0.control, $0.note) }, pro: Set(rows.filter(\.pro).map(\.name)))
@@ -273,7 +273,7 @@ struct SettingsScreen: View {
             : "Notes stutters, the headphones, the sound, the network and the Mac, for finding a problem."
     }
 
-    /// Shares every book's kept marks as one file. Nothing to press until there is a mark to send.
+    /// Shares every book's marks as one file. Nothing to press until there is a mark to send.
     @ViewBuilder private func share(_ symbol: String) -> some View {
         if let file = all.file {
             ShareLink(item: file) { Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect) }

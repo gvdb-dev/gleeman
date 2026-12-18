@@ -10,9 +10,9 @@ private func book(_ title: String, _ author: String) -> Book {
          chapters: [Chapter(title: "One", start: 0), Chapter(title: "Two", start: 7_000)], hasCover: false, added: now)
 }
 
-private func mark(_ book: Book, at pressed: Double, _ text: String, note: String = "", made: Date = now, kept: Bool = true) -> Mark {
+private func mark(_ book: Book, at pressed: Double, _ text: String, note: String = "", made: Date = now, kept: Bool = true, binned: Bool = false) -> Mark {
     Mark(id: UUID(), book: book.id, start: pressed - 30, end: pressed, pressed: pressed, text: text, textFrom: .phone, note: note,
-         made: made, changed: made, reviewed: kept, binned: nil)
+         made: made, changed: made, reviewed: kept, binned: binned ? made : nil)
 }
 
 struct AllMarksTests {
@@ -72,11 +72,11 @@ struct AllMarksTests {
 
     @Test func allBooksMakeOneNoteWithAHeadingForEach() {
         let walden = book("Walden", "Henry David Thoreau"), emma = book("Emma", "Jane Austen")
-        let note = Sending.markdown(all: [(walden, [mark(walden, at: 100, "Simplify, simplify."), mark(walden, at: 200, "Not kept.", kept: false)]), (emma, [mark(emma, at: 8_000, "Silly things.", note: "Ha.")])], zone: utc.timeZone)
+        let note = Sending.markdown(all: [(walden, [mark(walden, at: 100, "Simplify, simplify."), mark(walden, at: 200, "Binned.", binned: true)]), (emma, [mark(emma, at: 8_000, "Silly things.", note: "Ha.")])], zone: utc.timeZone)
         #expect(note.hasPrefix("---\ntitle: \"Gleeman marks\"\nbooks: 2\nhighlights: 2\n---\n"))
         #expect(note.contains("\n# Walden\n\nHenry David Thoreau\n\n## One\n\n> Simplify, simplify.\n"))
         #expect(note.contains("\n# Emma\n\nJane Austen\n\n## Two\n\n> Silly things.\n\n**Note:** Ha.\n"))
-        #expect(!note.contains("Not kept."))
+        #expect(!note.contains("Binned."))
         #expect(note.range(of: "# Walden")!.lowerBound < note.range(of: "# Emma")!.lowerBound)
     }
 

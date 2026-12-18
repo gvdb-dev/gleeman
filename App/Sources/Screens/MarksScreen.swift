@@ -291,7 +291,7 @@ struct MarksScreen: View {
         for (index, action) in model.extensions.markActions.enumerated() { notes[index] = await action.note(model, book) }
     }
 
-    /// Where this book's kept marks can go. VoxCarrel first.
+    /// Where this book's marks can go. VoxCarrel first.
     private func send(_ book: Book) -> some View {
         Menu {
             if let file = ready.file {

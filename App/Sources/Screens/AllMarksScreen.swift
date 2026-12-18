@@ -271,8 +271,8 @@ struct SendAllSheet: View {
         let chosen = onlyShown ? shown ?? all : all
         VStack(alignment: .leading, spacing: 0) {
             Text(ready.count == 0 ? "Send all your marks" : "Send \(ready.count) \(ready.count == 1 ? "mark" : "marks")").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
-            Text(ready.count == 0 ? "Marks go out once you keep them. Keep new marks in their book first."
-                                  : "\(ready.count) kept \(ready.count == 1 ? "mark" : "marks") from \(books.count) \(books.count == 1 ? "book" : "books"), each under its book, with its chapter, time and your note.")
+            Text(ready.count == 0 ? "A mark goes out once it has its words or a note."
+                                  : "\(ready.count) \(ready.count == 1 ? "mark" : "marks") from \(books.count) \(books.count == 1 ? "book" : "books"), each under its book, with its chapter, time and your note.")
                 .font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 4).padding(.bottom, 14)
             if let shown {
                 HStack(spacing: 8) {

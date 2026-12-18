@@ -144,6 +144,8 @@ struct Shortcuts: AppShortcutsProvider {
                 }
                 await model.log.write("mark words", ["words": String(words.count), "took": String(format: "%.1f", Date.now.timeIntervalSince(began))])
                 await model.refreshMarks()
+                // With its words the mark can go out: to Readwise and the notes folder, when they are sent by themselves.
+                await model.kept(in: book)
             } catch {
                 await model.log.write("mark words failed", ["why": "\(error)"])
             }

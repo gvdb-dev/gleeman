@@ -34,9 +34,9 @@ public struct MarksFile: Codable, Equatable, Sendable {
 
 /// What leaves Gleeman, and in what form: a file for VoxCarrel, a Markdown note, plain text.
 public enum Sending {
-    /// The marks of a book that go out: kept ones that say something, in the book's order. New and binned marks stay.
+    /// The marks of a book that go out: every one that says something, new or kept, in the book's order. Binned marks stay.
     public static func marks(_ marks: [Mark]) -> [Mark] {
-        marks.filter { $0.reviewed && $0.binned == nil && !(clean($0.text).isEmpty && clean($0.note).isEmpty) }.sorted { $0.start < $1.start }
+        marks.filter { $0.binned == nil && !(clean($0.text).isEmpty && clean($0.note).isEmpty) }.sorted { $0.start < $1.start }
     }
 
     static func clean(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }

@@ -16,11 +16,11 @@ private func mark(_ book: Book, at pressed: Double, _ text: String, note: String
 }
 
 struct WhatGoesOutTests {
-    @Test func onlyKeptMarksGoOutInBookOrder() {
+    @Test func everyMarkOutOfTheBinGoesOutInBookOrderKeptOrNew() {
         let book = walden()
-        let late = mark(book, at: 8_000, "Simplify, simplify."), early = mark(book, at: 768, "Quiet desperation.")
-        let out = Sending.marks([late, mark(book, at: 900, "New, not looked at.", kept: false), mark(book, at: 950, "Binned.", binned: true), early])
-        #expect(out.map(\.id) == [early.id, late.id])
+        let late = mark(book, at: 8_000, "Simplify, simplify."), early = mark(book, at: 768, "Quiet desperation."), new = mark(book, at: 900, "New, not looked at.", kept: false)
+        let out = Sending.marks([late, new, mark(book, at: 950, "Binned.", binned: true), early])
+        #expect(out.map(\.id) == [early.id, new.id, late.id])
     }
 
     @Test func aKeptMarkWithNoWordsAndNoNoteStaysBehind() {
@@ -45,7 +45,12 @@ struct MarksFileTests {
 
     @Test func aBookWithNothingToSendIsLeftOut() {
         let book = walden()
-        #expect(Sending.file([(book, [mark(book, at: 100, "New.", kept: false)])], now: day).books.isEmpty)
+        #expect(Sending.file([(book, [mark(book, at: 100, "Binned.", binned: true), mark(book, at: 200, "")])], now: day).books.isEmpty)
+    }
+
+    @Test func aNewMarkWaitsForReadwiseOnlyUntilItHasWords() {
+        let book = walden(), waiting = mark(book, at: 100, "", kept: false), heard = mark(book, at: 200, "Heard.", kept: false)
+        #expect(Readwise.waiting([waiting, heard], sent: []).map(\.id) == [heard.id])
     }
 
     @Test func theFileIsReadBackAsItWasWritten() throws {
@@ -144,7 +149,7 @@ struct ReadwiseTests {
 
     @Test func marksWithNoWordsWaitAndMarksAlreadySentAreNotSentAgain() {
         let book = walden(), sent = mark(book, at: 100, "Sent."), fresh = mark(book, at: 200, "Fresh.")
-        let waiting = Readwise.waiting([sent, fresh, mark(book, at: 300, "", note: "No words yet."), mark(book, at: 400, "New.", kept: false)], sent: [sent.id])
+        let waiting = Readwise.waiting([sent, fresh, mark(book, at: 300, "", note: "No words yet."), mark(book, at: 400, "Binned.", binned: true)], sent: [sent.id])
         #expect(waiting.map(\.id) == [fresh.id])
     }
 
