@@ -78,6 +78,9 @@ struct MarksScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var replay = MarkPlayer()
     @State private var binned: [Mark] = []
+    /// Marks just binned: gone from the list in the same moment as the swipe, before the bin is written, so the list
+    /// never sees its rows change in two steps (which brings the app down).
+    @State private var going: Set<UUID> = []
     @State private var undo: Mark?
     @State private var showBinned = false
     @State private var ready = ReadyToSend()
@@ -192,7 +195,7 @@ struct MarksScreen: View {
                     .padding(.horizontal, 22)
                 } else {
                     List {
-                        ForEach(page.marks) { row($0, book) }
+                        Section { ForEach(page.marks.filter { !going.contains($0.id) }) { row($0, book) } }
                         if !binned.isEmpty { bin(book) }
                     }
                     .listStyle(.plain).scrollContentBackground(.hidden).scrollDismissesKeyboard(.interactively)
@@ -236,7 +239,10 @@ struct MarksScreen: View {
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 10, leading: 24, bottom: 0, trailing: 24))
             .swipeActions(edge: .trailing) {
-                Button(role: .destructive) { Task { await bin(mark, in: book) } } label: { Label("Bin", systemImage: "trash") }
+                Button(role: .destructive) {
+                    withAnimation { _ = going.insert(mark.id) }
+                    Task { await bin(mark, in: book) }
+                } label: { Label("Bin", systemImage: "trash") }
             }
     }
 
@@ -333,6 +339,7 @@ struct MarksScreen: View {
         try? await model.marks.restore(mark.id, in: book.id)
         undo = nil
         await load(book)
+        going.remove(mark.id)
     }
 }
 
