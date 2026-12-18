@@ -64,6 +64,7 @@ extension Model {
         guard mark.text.isEmpty, mark.textFrom == .none else { return nil }
         if !library.hasAudio(book) { return WordsWaiting.away }
         if transcriberKnown && !canTranscribe { return WordsWaiting.cannot }
+        if notEnglish.contains(book.id) { return WordsWaiting.notEnglish }
         return WordsWaiting.coming
     }
 }
@@ -73,6 +74,7 @@ struct WordsWaiting: View {
     static let coming = "The words are on their way and appear here by themselves."
     static let away = "The words come when the book is back on this iPhone."
     static let cannot = "This iPhone can\u{2019}t turn speech into text yet. The mark is kept and still plays."
+    static let notEnglish = "This book doesn\u{2019}t sound like English, and only English speech turns into text for now. The mark is kept and still plays."
     let line: String
 
     var body: some View {

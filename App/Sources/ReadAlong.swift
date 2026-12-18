@@ -428,7 +428,7 @@ import UIKit
                 pace = length / took
                 UserDefaults.standard.set(pace, forKey: "readAlong.pace")
             }
-            found += words.map { TimedWord(text: $0.text, start: $0.start + offset, end: $0.end + offset) }
+            found += words.map { TimedWord(text: $0.text, start: $0.start + offset, end: $0.end + offset, confidence: $0.confidence) }
         }
         return found
     }

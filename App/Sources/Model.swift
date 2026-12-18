@@ -135,6 +135,12 @@ import UIKit
     @ObservationIgnored private var asked: UUID?
     /// False on a phone, or for a language, that cannot turn speech into words.
     var canTranscribe = false
+    /// Books that do not sound like English. Speech is turned into text in English only for now, so none is made for them.
+    private(set) var notEnglish: Set<UUID> = Set((UserDefaults.standard.stringArray(forKey: "notEnglish") ?? []).compactMap(UUID.init))
+    func heardNotEnglish(_ book: UUID) {
+        guard notEnglish.insert(book).inserted else { return }
+        UserDefaults.standard.set(notEnglish.map(\.uuidString), forKey: "notEnglish")
+    }
     /// True once the phone has said whether it can, at launch. Until then `canTranscribe` is false only for want of an answer.
     private(set) var transcriberKnown = false
 

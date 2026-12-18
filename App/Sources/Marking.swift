@@ -93,7 +93,7 @@ struct Shortcuts: AppShortcutsProvider {
 
     private func findWords(for mark: Mark, in book: Book) {
         // A linked book whose copy has been freed waits until it is on this phone again.
-        guard !book.files.isEmpty, model.library.hasAudio(book) else { return }
+        guard !book.files.isEmpty, model.library.hasAudio(book), !model.notEnglish.contains(book.id) else { return }
         // In a book of several files the words are looked for in the file the mark was pressed in.
         let index = book.locate(max(0, mark.pressed - 0.001)).file, offset = book.offset(ofFile: index)
         let url = model.library.folder(for: book.id).appending(path: book.files[index].name)
@@ -107,6 +107,7 @@ struct Shortcuts: AppShortcutsProvider {
                     _ = try await transcriber.prepare()
                     let from = max(0, mark.start - offset)
                     let words = try await transcriber.words(in: url, from: max(0, from - 2), to: min(end + 2, book.files[index].duration))
+                    if await notEnglish(words, book) { return }
                     guard !Task.isCancelled, let held = WordTrim(words: words, start: from, end: end) else { return }
                     let line = held.text, start = mark.start, last = mark.end
                     try await model.marks.update(mark.id, in: book.id) { kept in
@@ -127,6 +128,7 @@ struct Shortcuts: AppShortcutsProvider {
                 } else {
                     _ = try await transcriber.prepare()
                     words = try await transcriber.words(in: url, from: from, to: to)
+                    if await notEnglish(words, book) { return }
                 }
                 guard !Task.isCancelled, !words.isEmpty else { return }
                 let start = markStart(pressed: pressed, words: words, length: length)
@@ -145,5 +147,15 @@ struct Shortcuts: AppShortcutsProvider {
                 await model.log.write("mark words failed", ["why": "\(error)"])
             }
         }
+    }
+
+    /// Words heard in a book that does not sound like English are not given to the mark: they would be made-up English.
+    /// A mark is a minute or so, so it needs more words to tell than a five-minute piece of the book.
+    private func notEnglish(_ words: [TimedWord], _ book: Book) async -> Bool {
+        guard Spoken.soundsEnglish(words, atLeast: 25) == false else { return false }
+        model.heardNotEnglish(book.id)
+        await model.log.write("not english", ["mark": "yes"])
+        await model.refreshMarks()
+        return true
     }
 }

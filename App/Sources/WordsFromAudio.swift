@@ -437,7 +437,7 @@ import SwiftUI
         let reading: ReadAlong = model.readAlong
         var count = 0
         while !Task.isCancelled, stop.map({ !$0() }) ?? (model.player.book?.id == id) {
-            guard let book = await model.library.book(id), !book.files.isEmpty, let kept = await load(model, id) else { return (count, .done) }
+            guard let book = await model.library.book(id), !book.files.isEmpty, !model.notEnglish.contains(id), let kept = await load(model, id) else { return (count, .done) }
             // A pause stops the making ahead, on the charger or of the whole book. The open book's words are still made as it
             // is listened to, so read-along never waits on a pause.
             if kept.paused, stop != nil { return (count, .done) }
@@ -490,6 +490,12 @@ import SwiftUI
         do {
             let words = try await model.readAlong.words(in: book, stretch)
             try Task.checkCancellation()
+            // Speech that does not sound like English would come out as made-up English words: none are kept, and the book is left.
+            if Spoken.soundsEnglish(words) == false {
+                model.heardNotEnglish(book.id)
+                await model.log.write("not english", ["from": String(Int(stretch.lowerBound))])
+                return nil
+            }
             let took = Date.now.timeIntervalSince(began)
             if took > 0.5 {
                 pace = (stretch.upperBound - stretch.lowerBound) / took
@@ -545,7 +551,9 @@ private struct WordsFromAudioCard: View {
             VStack(spacing: 0) {
                 TextCard {
                     Text("Turn the audio into text").font(.system(size: 17, weight: .semibold))
-                    if kept != nil {
+                    if model.notEnglish.contains(book.id) {
+                        TextCard.note("This book doesn\u{2019}t sound like English, and only English speech turns into text for now.")
+                    } else if kept != nil {
                         if whole {
                             TextCard.note("The whole book is done.")
                         } else {
@@ -559,7 +567,9 @@ private struct WordsFromAudioCard: View {
                         TextCard.note("Gleeman listens to the audiobook and writes its words down, on this iPhone. " + cost(made: 0))
                     }
                 }
-                if let kept {
+                if model.notEnglish.contains(book.id) {
+                    EmptyView()
+                } else if let kept {
                     if !whole {
                         let open = model.player.book?.id == book.id
                         if kept.asked != true, !kept.paused, !WordsFromAudio.charging, !(open && words.phase == .making) {

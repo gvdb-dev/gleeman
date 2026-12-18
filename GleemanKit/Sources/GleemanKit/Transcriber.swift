@@ -6,7 +6,7 @@ public actor Transcriber {
     public init() {}
 
     private static func module() -> SpeechTranscriber {
-        SpeechTranscriber(locale: Locale(identifier: "en_US"), transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange])
+        SpeechTranscriber(locale: Locale(identifier: "en_US"), transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange, .transcriptionConfidence])
     }
 
     /// Whether this device can transcribe at all, and whether its model is here.
@@ -62,7 +62,7 @@ public actor Transcriber {
             for run in result.text.runs {
                 let text = String(result.text[run.range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty, let time = run.audioTimeRange else { continue }
-                words.append(TimedWord(text: text, start: offset + time.start.seconds, end: offset + time.end.seconds))
+                words.append(TimedWord(text: text, start: offset + time.start.seconds, end: offset + time.end.seconds, confidence: run.transcriptionConfidence))
             }
         }
         return words
