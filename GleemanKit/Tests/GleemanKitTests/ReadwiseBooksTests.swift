@@ -73,6 +73,50 @@ private func log(_ stretches: [(Double, Double, Double, Double)], of book: UUID 
     }
 }
 
+/// What the line under Send my listening has to say.
+@Suite struct ComingSessionTests {
+    private func heard(_ log: PlayLog, id: UUID = UUID(), sample: Bool = false) -> HeardBook {
+        HeardBook(id: id, title: "Walden", author: "Henry David Thoreau", seconds: 40_000, finished: nil, sample: sample, log: log)
+    }
+    private func listening(since: Date? = at(-1)) async -> ReadwiseListening {
+        let one = ReadwiseListening(folder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)) { _ in throw ReadwiseListening.Problem.offline }
+        if let since { await one.turnOn(since: since) }
+        return one
+    }
+
+    @Test func oneJustStoppedGoesTenMinutesAfterItsEnd() async {
+        #expect(await listening().coming([heard(log([(0, 5, 0, 300)]))], now: at(6)) == .after(at(15)))
+    }
+    @Test func aShortPauseIsCountedFromTheLastStop() async {
+        #expect(await listening().coming([heard(log([(0, 0.8, 0, 51), (2, 2.5, 48, 78)]))], now: at(3)) == .after(at(12.5)))
+    }
+    @Test func onceTenMinutesAreOverNothingIsComing() async {
+        #expect(await listening().coming([heard(log([(0, 5, 0, 300)]))], now: at(15)) == nil)
+    }
+    @Test func theOnePlayingComesFirst() async {
+        var one = log([(0, 5, 0, 300)])
+        one.started(at: 300, now: at(6), car: false)
+        #expect(await listening().coming([heard(one), heard(log([(0, 5, 0, 300)]))], now: at(6.1)) == .playing)
+    }
+    @Test func underAMinuteIsTooShort() async {
+        #expect(await listening().coming([heard(log([(0, 0.5, 0, 30)]))], now: at(1)) == .tooShort)
+    }
+    @Test func aLongOneCountsBeforeAShortOne() async {
+        #expect(await listening().coming([heard(log([(0, 5, 0, 300), (6, 6.5, 2000, 2030)]))], now: at(7)) == .after(at(15)))
+    }
+    @Test func aBookKeptToOneselfAndTheSampleAreNotMentioned() async {
+        let id = UUID(), one = await listening(), mine = heard(log([(0, 5, 0, 300)]), id: id)
+        await one.know(mine)
+        await one.keepToMyself(id)
+        #expect(await one.coming([mine, heard(log([(0, 5, 0, 300)]), sample: true)], now: at(6)) == nil)
+    }
+    @Test func nothingIsComingWhileItIsOffOrFromBeforeItWasTurnedOn() async {
+        let book = heard(log([(0, 5, 0, 300)]))
+        #expect(await listening(since: nil).coming([book], now: at(6)) == nil)
+        #expect(await listening(since: at(5.5)).coming([book], now: at(6)) == nil)
+    }
+}
+
 @Suite struct ReadwiseMatchTests {
     private func book(_ id: Int, _ title: String, _ author: String?, shelf: String = "want_to_read") -> ReadwiseBook {
         ReadwiseBook(id: id, title: title, author: author, shelf: shelf)

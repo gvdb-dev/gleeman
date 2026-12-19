@@ -28,6 +28,12 @@ public struct ListeningSession: Codable, Equatable, Sendable, Identifiable {
     /// The sessions in a log that are over: nothing played for ten minutes after. Each comes with the entries it was made of,
     /// also one too short to send, so that those are dealt with once. A move of more than a minute ends one and starts the next.
     public static func finished(in log: PlayLog, seen: Set<UUID>, since: Date, now: Date, zone: String) -> [(session: ListeningSession, visits: [UUID])] {
+        let playing = log.open?.id
+        return all(in: log, seen: seen, since: since, zone: zone).filter { item in !item.visits.contains { $0 == playing } && now.timeIntervalSince(item.session.ended) >= longestBreak }
+    }
+
+    /// Every session in a log, also one that may still go on.
+    static func all(in log: PlayLog, seen: Set<UUID>, since: Date, zone: String) -> [(session: ListeningSession, visits: [UUID])] {
         var all: [(session: ListeningSession, visits: [UUID])] = []
         let played = (log.visits + (log.open.map { [$0] } ?? [])).filter { $0.kind == .played && $0.began >= since && !seen.contains($0.id) }.sorted { $0.began < $1.began }
         for visit in played {
@@ -41,9 +47,18 @@ public struct ListeningSession: Codable, Equatable, Sendable, Identifiable {
                 all.append((ListeningSession(id: visit.id, from: visit.from, to: visit.to, began: visit.began, ended: visit.ended, paused: 0, zone: zone), [visit.id]))
             }
         }
-        let playing = log.open?.id
-        return all.filter { item in !item.visits.contains { $0 == playing } && now.timeIntervalSince(item.session.ended) >= longestBreak }
+        return all
     }
+}
+
+/// What is next to go to Readwise Books, before its session is over.
+public enum ComingSession: Equatable, Sendable {
+    /// One is being listened to now.
+    case playing
+    /// The last one goes once this has passed.
+    case after(Date)
+    /// The last one is under a minute so far.
+    case tooShort
 }
 
 /// A book as Readwise Books has it.
@@ -399,6 +414,20 @@ public actor ReadwiseListening {
         }
         state.seen = state.seen.filter { now.timeIntervalSince($0.value) < PlayLog.keepFor * 2 }
         if state != before { save() }
+    }
+
+    /// The session that is not over yet, if any. Nothing is said of a book kept to oneself or of the sample.
+    public func coming(_ books: [HeardBook], now: Date) -> ComingSession? {
+        guard let since = current().since.map({ max($0, state.floor ?? .distantPast) }) else { return nil }
+        var last: Date?, short = false
+        for book in books where !book.sample && state.books[book.id]?.kept != true {
+            for (session, visits) in ListeningSession.all(in: book.log, seen: Set(state.seen.keys), since: since, zone: "") {
+                if let open = book.log.open?.id, visits.contains(open) { return .playing }
+                guard now.timeIntervalSince(session.ended) < ListeningSession.longestBreak else { continue }
+                if session.isLongEnough { last = max(last ?? .distantPast, session.ended) } else { short = true }
+            }
+        }
+        return last.map { .after($0.addingTimeInterval(ListeningSession.longestBreak)) } ?? (short ? .tooShort : nil)
     }
 
     // MARK: Sending
