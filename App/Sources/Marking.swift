@@ -24,13 +24,15 @@ struct Shortcuts: AppShortcutsProvider {
             await model.log.write("mark with no book", ["source": source.rawValue])
             return
         }
-        let place = player.place, first = !Model.firstMarkShown
+        // During Previously the moment being heard is marked, not the book's place.
+        let replay = model.previously.playing && model.previously.book == book.id
+        let place = replay ? model.previously.at : player.place, first = !Model.firstMarkShown
         player.touched()
         do {
             let made = try await model.marks.press(book: book.id, place: place, at: pressed, length: Settings.markLength)
             await model.log.write(made.isNew ? "mark" : "mark joined", ["source": source.rawValue, "place": String(format: "%.1f", place)])
             await model.log.write("mark saved", ["source": source.rawValue, "ms": String(Int(Date.now.timeIntervalSince(pressed) * 1000))])
-            Confirmation.give(playing: player.isPlaying)
+            Confirmation.give(playing: player.isPlaying || replay)
             model.justMarked = .now
             if first && made.isNew { model.firstMark = made.mark.id }
             await model.refreshMarks()
@@ -50,15 +52,15 @@ struct Shortcuts: AppShortcutsProvider {
     /// the charger) is told when it is in.
     func checkTranscriber() async {
         guard !model.transcriberKnown else { return }
+        let support = await transcriber.support()
+        model.canTranscribe = support["available"] == "yes"
+        await model.log.write("transcriber", support)
         model.transcriberChecked()
     }
 
     /// Marks left without words, by a crash or a phone that was busy, are tried again.
     func findMissingWords() async {
         await checkTranscriber()
-        let support = await transcriber.support()
-        model.canTranscribe = support["available"] == "yes"
-        await model.log.write("transcriber", support)
         for mark in await model.marks.wordless(since: .now.addingTimeInterval(-7 * 86400)) {
             guard let book = await model.library.book(mark.book) else { continue }
             findWords(for: mark, in: book)

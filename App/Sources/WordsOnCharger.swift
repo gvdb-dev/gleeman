@@ -138,6 +138,7 @@ import SwiftUI
             await take(open, model, why: why, stop: stop, began: began)
         }
         yieldAsked = false
+        var pending: Task<Void, Never>?
         for id in ChargerQueue.books(model.books) {
             if stop() || Task.isCancelled { break }
             guard let book = await model.library.book(id), id != model.player.book?.id else { continue }
@@ -146,6 +147,9 @@ import SwiftUI
             while true {
                 // The listener asking for the open book's words ends this book's turn at the piece in hand.
                 let (seconds, ended) = await words.makeAway(model, book, stop: { [self] in stop() || yieldAsked })
+                // Not waited for here, so the next book is not held up: it is made once at most, however often it is asked.
+                // The making of this book has ended, so any new words at all are put in its story.
+                pending = StoryService.shared.ask(model, book, .ended)
                 let reason = stopping(model, began) ?? (Task.isCancelled ? "task ended" : yieldAsked ? "gave way to the open book" : ended)
                 await model.log.write("words on charger", ["book": id.uuidString, "seconds": String(Int(seconds)), "started": why, "stopped": reason])
                 guard yieldAsked, !stop(), !Task.isCancelled else { break }
@@ -156,6 +160,11 @@ import SwiftUI
                 if stop() || Task.isCancelled { break }
             }
         }
+        // A run that ends of itself is over when the last story asked for is made, so the system does not stop it part way.
+        // One that was stopped (a book opened or played, the charger out, the time up) gives way at once.
+        guard !stop(), !Task.isCancelled else { return }
+        await pending?.value
+        await StoryService.shared.settled()
     }
 
     /// The open book's own making is handed it, beginning at once, and waited for, so two never listen at once.

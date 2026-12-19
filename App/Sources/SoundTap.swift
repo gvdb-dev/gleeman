@@ -59,12 +59,19 @@ enum SoundTap {
         item.audioMix = mix
     }
 
-    private nonisolated static func makeTap(log: EventLog) -> MTAudioProcessingTap? {
+    /// A tap of its own for another item, such as Previously's, or nil when the book plays as recorded. It shares only the
+    /// wanted settings with the book's tap. It works before the item's own volume (pre-effects), so a fade made with
+    /// volume ramps is not lifted back up by "Even out the volume".
+    @MainActor static func tap(log: EventLog) -> MTAudioProcessingTap? {
+        SoundState(packed: now).isIdle ? nil : makeTap(log: log, flags: kMTAudioProcessingTapCreationFlag_PreEffects)
+    }
+
+    private nonisolated static func makeTap(log: EventLog, flags: MTAudioProcessingTapCreationFlags = kMTAudioProcessingTapCreationFlag_PostEffects) -> MTAudioProcessingTap? {
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0, clientInfo: Unmanaged.passRetained(Tap(log: log)).toOpaque(),
             init: tapStarted, finalize: tapEnded, prepare: tapPrepared, unprepare: nil, process: tapProcessed)
         var tap: MTAudioProcessingTap?
-        let status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap)
+        let status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, flags, &tap)
         return status == noErr ? tap : nil
     }
 }

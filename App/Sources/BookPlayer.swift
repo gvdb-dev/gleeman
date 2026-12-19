@@ -46,6 +46,16 @@ enum SleepLength: Equatable {
     /// Where the stretch being played now began, or was last counted to.
     @ObservationIgnored private var stretch = ListeningStretch()
 
+    /// Play or pause was asked for, before anything is done: Previously stops.
+    @ObservationIgnored var onWillPlay: () -> Void = {}
+    @ObservationIgnored var onWillPause: () -> Void = {}
+    /// A play or play/pause press from headphones, the lock screen or the car. True when it was taken (Previously stopped),
+    /// and the book is not started.
+    @ObservationIgnored var onRemotePlay: () -> Bool = { false }
+    /// When Previously last stopped or finished after being heard. A play within 10 minutes of it goes on from the place
+    /// itself, without going back a little; it is used once.
+    @ObservationIgnored var replayStopped: Date?
+    static let replayKeepsPlace: TimeInterval = 600
     @ObservationIgnored var onPlay: () -> Void = {}
     @ObservationIgnored var onPause: () -> Void = {}
     @ObservationIgnored var onNextTrack: (Date) -> Void = { _ in }
@@ -67,7 +77,8 @@ enum SleepLength: Equatable {
     @ObservationIgnored private var heard: [ClosedRange<Double>] = []
     @ObservationIgnored private var jumps = Jumps()
     @ObservationIgnored private var fading: Task<Void, Never>?
-    @ObservationIgnored private var pausedAt = Date.distantPast
+    /// When the open book was last paused: the start of the break the comeback card measures.
+    @ObservationIgnored private(set) var pausedAt = Date.distantPast
     @ObservationIgnored private var wantsToPlay = false
     @ObservationIgnored private var cutOff = false
     @ObservationIgnored private var stopped = Date.distantPast
@@ -157,6 +168,7 @@ enum SleepLength: Equatable {
         playLog = kept
         listened = record
         recordsFor = book.id
+        replayStopped = nil
         jumps.forget()
         offerChanged()
         stretch = ListeningStretch()
@@ -220,6 +232,13 @@ enum SleepLength: Equatable {
     /// The size of the Mark button while the open book plays.
     var markButton: MarkButton { book?.markButton(app: Settings.markButton) ?? Settings.markButton }
 
+    /// The listener's Show Cast switch for the open book, kept on the copy the player holds. The library is changed by the caller.
+    func setShowCast(_ on: Bool?) {
+        guard var book else { return }
+        book.showCast = on
+        self.book = book
+    }
+
     /// The listener's choice of Mark button for the open book.
     func setMarkButton(_ size: MarkButton) {
         guard var book else { return }
@@ -270,6 +289,7 @@ enum SleepLength: Equatable {
             Task { await log.write("play waits for the book") }
             return
         }
+        onWillPlay()
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try AVAudioSession.sharedInstance().setActive(true)
@@ -277,7 +297,9 @@ enum SleepLength: Equatable {
             Task { await log.write("audio session failed", ["why": "\(error)"]) }
         }
         if !isPlaying, !wantsToPlay {
-            if Settings.restartEarlier {
+            let skipRestart = replayStopped.map { Date.now.timeIntervalSince($0) < Self.replayKeepsPlace } ?? false
+            replayStopped = nil
+            if Settings.restartEarlier, !skipRestart {
                 let back = restartPlace(from: place, pausedFor: Date.now.timeIntervalSince(pausedAt), chapters: book.chapters)
                 if back < place { move(to: back, why: "restart earlier") }
             }
@@ -295,6 +317,7 @@ enum SleepLength: Equatable {
     }
 
     func pause() {
+        onWillPause()
         wantsToPlay = false
         playWhenOpen = nil
         player.pause()
@@ -550,9 +573,9 @@ enum SleepLength: Equatable {
                 return .success
             }
         }
-        on(remote.playCommand, "play") { player, _ in player.play() }
+        on(remote.playCommand, "play") { player, _ in if !player.onRemotePlay() { player.play() } }
         on(remote.pauseCommand, "pause") { player, _ in player.pause() }
-        on(remote.togglePlayPauseCommand, "toggle") { player, _ in player.toggle() }
+        on(remote.togglePlayPauseCommand, "toggle") { player, _ in if !player.onRemotePlay() { player.toggle() } }
         on(remote.nextTrackCommand, "next") { $0.onNextTrack($1) }
         on(remote.previousTrackCommand, "previous") { player, _ in player.previousChapter() }
         on(remote.skipForwardCommand, "forward") { player, _ in player.skip(Settings.skipForward, why: "remote forward") }

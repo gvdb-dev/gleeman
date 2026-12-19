@@ -47,6 +47,11 @@ import UIKit
         get { saved.data(forKey: "sounds").flatMap { try? JSONDecoder().decode(SoundChoices.self, from: $0) } ?? SoundChoices() }
         set { saved.set(try? JSONEncoder().encode(newValue), forKey: "sounds") }
     }
+    /// When each book's comeback card was put away, so it stays away for the rest of that break.
+    static var cardDismissals: CardDismissals {
+        get { saved.data(forKey: "cardDismissedAt").flatMap { try? JSONDecoder().decode(CardDismissals.self, from: $0) } ?? CardDismissals() }
+        set { saved.set(try? JSONEncoder().encode(newValue), forKey: "cardDismissedAt") }
+    }
 }
 
 /// Everything the screens share: the library, the player and the marks.
@@ -62,6 +67,10 @@ import UIKit
     let log: EventLog
     let player: BookPlayer
     let activity = LiveActivity()
+    /// The free replay of the end of the last session, on a playhead of its own.
+    let previously = Previously()
+    /// What the open book's comeback card and Where Was I? show, made when its cover appears.
+    let comeback = Comeback()
     /// The time listened, goals and badges.
     let stats: Stats
     /// What has been added to the app; nothing, in the open app.
@@ -104,6 +113,8 @@ import UIKit
     private(set) var launched = false
     /// The book the app opens for itself at launch, until that opening has been told of: it is not the listener's doing.
     @ObservationIgnored var launchOpen: UUID?
+    /// Each book's book rule for Cast, from its story; a book with no story yet has nil. Read once, and again when a story is made.
+    private(set) var castKinds: [UUID: CastShown?] = [:]
     /// Seconds into each book, for the library's rings and shelf.
     private(set) var progress: [UUID: Double] = [:]
     /// The folders the listener linked.
@@ -193,9 +204,17 @@ import UIKit
 
     func start() {
         MarkIntent.run = { [weak self] source, pressed in await self?.marking.mark(from: source, pressed: pressed) }
+        player.onWillPlay = { [weak self] in self?.previously.stop() }
+        player.onWillPause = { [weak self] in self?.previously.stop() }
+        player.onRemotePlay = { [weak self] in
+            guard let previously = self?.previously, previously.playing || previously.preparing else { return false }
+            previously.stop()
+            return true
+        }
+        previously.onFinish = { [weak self] book, range in self?.comeback.replayed(book, range) }
         player.onPlay = { [weak self] in
             self?.justFinished = nil
-            if let book = self?.player.book { self?.stats.started(book.id) }
+            if let book = self?.player.book { self?.stats.started(book.id); self?.comeback.played(book.id) }
             if let self { WordsFromAudio.shared.played(self) }
             Task { await self?.activity.show(why: "play") }
         }
@@ -238,6 +257,12 @@ import UIKit
         for book in all { seconds[book.id] = await places.place(for: book.id).seconds }
         books = all
         progress = seconds
+        comeback.keep(only: Set(all.map(\.id)))
+        let unread = all.filter { castKinds[$0.id] == nil }.map { ($0.id, library.folder(for: $0.id).appending(path: Story.fileName)) }
+        if !unread.isEmpty {
+            let read = await Task.detached { unread.map { ($0.0, Story.kind(at: $0.1)) } }.value
+            for (id, kind) in read { castKinds[id] = .some(kind) }
+        }
         folders = await library.folders()
         away = Set(all.filter { $0.link != nil && !library.hasAudio($0) }.map(\.id))
         loaded = true
@@ -315,6 +340,23 @@ import UIKit
         await log.write("book removed")
         await refresh()
         await refreshMarks()
+    }
+
+    /// A book's story was made: its book rule may have changed.
+    func storyMade(_ id: UUID, kind: CastShown) {
+        castKinds[id] = .some(kind)
+    }
+
+    /// The listener's Show Cast switch for a book: on or off, whatever its book rule says. Choosing what the rule gives
+    /// keeps no choice, so the book follows its rule again. While the rule is undecided every choice is kept.
+    func setShowCast(_ book: Book, _ on: Bool) async {
+        let kind = castKinds[book.id] ?? nil
+        let kept: Bool? = (kind == .on && on) || (kind == .off && !on) ? nil : on
+        try? await library.update(book.id) { $0.showCast = kept }
+        if player.book?.id == book.id { player.setShowCast(kept) }
+        await log.write("show cast", ["on": String(on)])
+        await refresh()
+        if let open = player.book, open.id == book.id { await comeback.prepare(self, open, again: true) }
     }
 
     func setFinished(_ book: Book, _ finished: Bool) async {

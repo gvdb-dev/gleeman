@@ -282,6 +282,7 @@ import SwiftUI
         }
         failed[book.id] = nil
         changes += 1
+        StoryService.shared.ask(model, book, .ended)
         return true
     }
 
@@ -400,6 +401,9 @@ import SwiftUI
                 let (made, ending) = await make(model, id)
                 // The making ended, paused, rests or was stopped: what was made is written now.
                 writeNow(model, id)
+                // The making ended or paused: the story is made again with what was made. A piece made after a rest follows
+                // the listening, and is left to the story's own pace.
+                if made > 0, !rested, let book = await model.library.book(id) { StoryService.shared.ask(model, book, .ended) }
                 guard !Task.isCancelled, ending == .restWaits else { break }
                 phase = .resting
                 rested = true
@@ -523,6 +527,8 @@ import SwiftUI
             try Task.checkCancellation()
             await model.readAlong.show(added, of: book, working: chapter)
             await model.log.write("words made", ["from": String(Int(stretch.lowerBound)), "seconds": String(Int(stretch.upperBound - stretch.lowerBound)), "took": String(format: "%.1f", Date.now.timeIntervalSince(began))])
+            // Not waited for: the story is made beside the words, at its own pace while they are being made.
+            StoryService.shared.ask(model, book, .piece)
             return true
         } catch is CancellationError {
             return nil
