@@ -227,19 +227,19 @@ public enum Readwise {
         }
     }
 
-    public static func request(token: String, _ highlights: [Highlight]) throws -> URLRequest {
+    public static func request(key: ReadwiseKey, _ highlights: [Highlight]) throws -> URLRequest {
         var request = URLRequest(url: URL(string: "https://readwise.io/api/v2/highlights/")!)
         request.httpMethod = "POST"
-        request.setValue("Token \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(key.header, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(["highlights": highlights])
         return request
     }
 
-    /// Asks Readwise whether a token is good: it answers 204 when it is.
-    public static func check(token: String) -> URLRequest {
+    /// Asks Readwise whether a key is good: it answers 204 when it is.
+    public static func check(key: ReadwiseKey) -> URLRequest {
         var request = URLRequest(url: URL(string: "https://readwise.io/api/v2/auth/")!)
-        request.setValue("Token \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(key.header, forHTTPHeaderField: "Authorization")
         return request
     }
 }

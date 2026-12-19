@@ -154,7 +154,7 @@ struct ReadwiseTests {
     }
 
     @Test func theRequestCarriesTheTokenAndTheHighlights() throws {
-        let book = walden(), request = try Readwise.request(token: "abc", Readwise.highlights(book, [mark(book, at: 768, "Quiet desperation.")]))
+        let book = walden(), request = try Readwise.request(key: .token("abc"), Readwise.highlights(book, [mark(book, at: 768, "Quiet desperation.")]))
         #expect(request.url?.absoluteString == "https://readwise.io/api/v2/highlights/" && request.httpMethod == "POST")
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Token abc")
         #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
