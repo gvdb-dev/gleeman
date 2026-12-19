@@ -98,7 +98,11 @@ enum Spelling {
     // names.py:9
     static let speech = #"(said|asked|told|thought|replied|answered|shouted|screamed|called|whispered|noted|observed|insisted|"#
         + #"admitted|announced|explained|swore|wondered|realized|knew|saw|watched|looked|turned|ran|went|took|"#
-        + #"pointed|reached|nodded|smiled|grabbed|fired|led|moved|got|had|was|did|felt|heard)"#
+        + #"pointed|reached|nodded|smiled|grabbed|fired|led|moved|got|had|was|did|felt|heard|"#
+        // The same in the present tense, for books told in it (20 Dec 2026).
+        + #"says|asks|tells|thinks|replies|answers|shouts|screams|calls|whispers|notes|observes|insists|"#
+        + #"admits|announces|explains|swears|wonders|realizes|knows|sees|watches|looks|turns|runs|goes|takes|walks|"#
+        + #"points|reaches|nods|smiles|grabs|fires|leads|moves|gets|has|is|does|feels|hears)"#
     static let spatial = #"(at|to|from|in|into|through|toward|towards|near|over|via|onto|of)"#
 
     // linker.py:10, 11, 40 to 43
@@ -135,6 +139,15 @@ enum Spelling {
             .joined(separator: " ")
     }
 
+    /// A heard word as `clean` writes it, but keeping titles: "Jean-Paul's," is "Jean Paul".
+    static func bare(_ word: String) -> String {
+        let letters = word.replacingOccurrences(of: "\u{2019}", with: "'").drop { !$0.isLetter && !$0.isNumber }
+        var t = letters
+        while let c = t.last, !c.isLetter, !c.isNumber { t.removeLast() }
+        if t.hasSuffix("'s") { t.removeLast(2) }
+        return t.split { $0 == "-" || $0.isWhitespace }.joined(separator: " ")
+    }
+
     /// Lowercase letters, digits and single spaces. book_graph.py:22.
     static func norm(_ s: String) -> String {
         let t = String(s.lowercased().map { c -> Character in
@@ -143,9 +156,28 @@ enum Spelling {
         return words(t).joined(separator: " ")
     }
 
+    /// The parts of the text within 80 characters of a use of the name, in order, with a bar between them: all `agency` looks at.
+    /// Searching these in place of a whole chapter for each name takes half the time off a long book.
+    private static func around(_ name: String, _ text: String) -> String {
+        let t = text as NSString
+        var out = "", from = 0, start = -1, end = -1
+        while from < t.length {
+            let r = t.range(of: name, options: .literal, range: NSRange(location: from, length: t.length - from))
+            if r.location == NSNotFound { break }
+            from = r.location + max(1, r.length)
+            let a = max(0, r.location - 80), b = min(t.length, r.location + r.length + 80)
+            if a <= end { end = b; continue }
+            if end > 0 { out += t.substring(with: NSRange(location: start, length: end - start)) + "|" }
+            (start, end) = (a, b)
+        }
+        if end > 0 { out += t.substring(with: NSRange(location: start, length: end - start)) }
+        return out
+    }
+
     /// +1 for each speech or agency frame around the name, -1 for each place frame. names.py:33.
     static func agency(_ name: String, _ text: String) -> Int {
-        let n = Rx.escape(name)
+        let n = Rx.escape(name), text = around(name, text)
+        if text.isEmpty { return 0 }
         var s = 0
         s += Rx(#"\b\#(n)(?:'s)?\s+\#(speech)\b"#).count(text)
         s += Rx(#"\b\#(speech)\s+(?:the\s+)?(?:\w+\s+)?\#(n)\b"#).count(text)

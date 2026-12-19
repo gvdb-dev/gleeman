@@ -330,7 +330,7 @@ struct CastEditsTests {
     @Test func aStoryFromBeforeSpellingsIsAnOldVersion() throws {
         let json = #"{"people":[],"scenes":[],"links":[],"kind":"on","madeFrom":0,"music":false}"#
         #expect(try JSONDecoder().decode(Story.self, from: Data(json.utf8)).version == 1)
-        #expect(Story.currentVersion == 2)
+        #expect(Story.currentVersion == 3)
         #expect(story([]).version == Story.currentVersion)
     }
 

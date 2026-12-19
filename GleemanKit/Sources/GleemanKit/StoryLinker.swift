@@ -7,6 +7,8 @@ enum Linker {
     struct History {
         var caps: [(String, String)] = []
         var fem: Set<String> = []
+        /// Names that are plain words too: after a name they are the word ("Cameron rose").
+        var alsoWords: Set<String> = []
 
         // linker.py:125 and 142
         static let capsRx = Rx(#"(?<![.!?] )(?<!^)\b([A-Z][a-z]{2,}) ([A-Z][a-z]{3,})\b"#)
@@ -14,7 +16,7 @@ enum Linker {
 
         mutating func read(_ lines: [StoryNames.Line]) {
             for l in lines {
-                caps += History.capsRx.groups(l.text).map { ($0[0], $0[1]) }
+                caps += History.capsRx.groups(l.text).filter { !alsoWords.contains($0[1]) }.map { ($0[0], $0[1]) }
                 fem.formUnion(History.femRx.found(l.text))
             }
         }
@@ -92,7 +94,7 @@ enum Linker {
             let here = spellings.filter { s.contains($0) && rx(#"\b\#(escaped[$0]!)\b"#).search(s) }
             for a in here {
                 for b in here where a != b && gid[a] != gid[b] {
-                    let pair = rx(#"\b\#(escaped[a]!)\b,? (?:and|or|told|asked|said to|to|at|with|and then) (?:\w+ )?\#(escaped[b]!)\b"#)
+                    let pair = rx(#"\b\#(escaped[a]!)\b,? (?:and|or|told|tells|asked|asks|said to|says to|to|at|with|and then) (?:\w+ )?\#(escaped[b]!)\b"#)
                     if pair.search(s) { veto.insert(Pair(gid[a]!, gid[b]!)) }
                 }
             }
@@ -101,7 +103,7 @@ enum Linker {
         for (i, l) in lines.enumerated() {
             for n in spellings where l.text.contains(n) {
                 let e = escaped[n]!
-                if rx(#"\b\#(e),? (?:said|asked|replied|answered|told)\b|\b(?:said|asked|replied) \#(e)\b"#).search(l.text) {
+                if rx(#"\b\#(e),? (?:said|asked|replied|answered|told|says|asks|replies|answers|tells)\b|\b(?:said|asked|replied|says|asks|replies) \#(e)\b"#).search(l.text) {
                     if !(speakers[sceneOf[i]]?.contains(gid[n]!) ?? false) { speakers[sceneOf[i], default: []].append(gid[n]!) }
                 }
             }
@@ -111,7 +113,7 @@ enum Linker {
         }
 
         // rule 3: full-name bigrams in the book so far join a first-name group to its surname group (linker.py:123 to 151)
-        var here = History()
+        var here = History(alsoWords: history.alsoWords)
         here.read(lines)
         let caps = history.caps + here.caps
         let fem = history.fem.union(here.fem)
@@ -120,7 +122,11 @@ enum Linker {
         var found: [String: Int?] = [:]
         func find(_ tok: String) -> Int? {
             if let f = found[tok] { return f }
-            let f = groups.firstIndex { g in Spelling.sameSpelling(tok, Spelling.core(g[0]).token) || g.contains { tok == Spelling.words($0).first } }
+            // Heard differently, a name keeps its first sound: "Galavko" is Golovko, and "Lamaron" is not Cameron.
+            let f = groups.firstIndex { g in
+                let core = Spelling.core(g[0]).token
+                return (Spelling.sameSpelling(tok, core) && Spelling.sound(tok).first == Spelling.sound(core).first) || g.contains { tok == Spelling.words($0).first }
+            }
             found[tok] = f
             return f
         }

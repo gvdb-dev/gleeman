@@ -127,7 +127,7 @@ struct StoryPeopleTests {
     }
 
     @Test func placesAreNotPeople() {
-        let people = book(rep(3, Said("Moscow said no.", "Moscow|place")) + [Said("Moscow said yes.", "Moscow")]
+        let people = book(rep(3, Said("They left Moscow again.", "Moscow|place")) + [Said("They thought of Moscow.", "Moscow")]
             + rep(3, Said("Then Vatutin said no.", "Vatutin"))).people
         #expect(people.map(\.name) == ["Vatutin"])
     }
@@ -146,15 +146,104 @@ struct StoryPeopleTests {
         #expect(people.first?.spellings == ["Madame Ruffanche": 4, "Madame": 3])
     }
 
-    /// Eve, tagged 3 times, counts wherever she is capitalised mid-sentence; not at a line start, after a full stop or a quote.
+    /// Eve, tagged 3 times and never said as a plain word, counts wherever she is said: at a line start, after a full stop, in a
+    /// quote, and each time when a line has her more than once.
     @Test func knownNamesPropagate() {
         let lines = rep(3, Said("Eve said hello.", "Eve")) + rep(4, Said("Then Eve went home."))
-            + [Said("Eve went home."), Said("He left. Eve went home."), Said("\u{201C}Eve went home.\u{201D}"), Said("He said \"Eve went.\""), Said("He waited… Eve went.")]
+            + [Said("Eve went home."), Said("He left. Eve went home."), Said("\u{201C}Eve went home.\u{201D}"), Said("He said \"Eve went.\""), Said("He waited\u{2026} Eve went.")]
             + rep(3, Said("Then Eve and Eve went home."))
         let people = book(lines).people
         #expect(people.map(\.name) == ["Eve"])
-        #expect(people.first?.spellings == ["Eve": 13])
-        #expect(people.first?.mentions.count == 13)
+        #expect(people.first?.spellings == ["Eve": 18])
+        #expect(people.first?.mentions.count == 18)
+    }
+
+    /// A long line with the name tagged once still counts its other uses.
+    @Test func everyUseInALineCounts() {
+        let people = book(rep(3, Said("Then Eve said no. She left. Then Eve said yes, and Eve said so again.", "Eve"))).people
+        #expect(people.first?.spellings == ["Eve": 9])
+    }
+
+    /// Rose is also a word: at the start of a sentence nothing tells them apart, so only her uses inside one count.
+    @Test func aNameThatIsAWordIsNotCountedAtASentenceStart() {
+        let lines = rep(3, Said("Then Rose said hello.", "Rose")) + rep(4, Said("Rose petals fell."))
+            + rep(4, Said("He gave her a rose."))
+        #expect(book(lines).people.first?.spellings == ["Rose": 3])
+    }
+
+    /// Two known names said together are one full name, tagged or not.
+    @Test func knownNamesSaidTogetherAreAFullName() {
+        let lines = rep(3, Said("Then Jack said no.", "Jack")) + rep(6, Said("Then Ryan said yes.", "Ryan"))
+            + rep(3, Said("They asked for Jack Ryan again."))
+        let people = book(lines).people
+        #expect(people.map(\.name) == ["Jack Ryan"])
+        #expect(people.first?.spellings == ["Ryan": 6, "Jack": 3, "Jack Ryan": 3])
+    }
+
+    /// "Violette Lamaron" does not put Violette with Cameron, whose name only ends like hers.
+    @Test func aSurnameThatOnlyEndsTheSameIsNotTheSame() {
+        let lines = rep(5, Said("Then Violette said no.", "Violette")) + rep(6, Said("Then Cameron nodded.", "Cameron"))
+            + rep(2, Said("They asked for Violette Lamaron again."))
+        #expect(Set(book(lines).people.map(\.name)) == ["Violette", "Cameron"])
+    }
+
+    /// Someone the book knows counts in a chapter that only names them in passing.
+    @Test func aKnownPersonCountsInEveryChapter() {
+        let people = book([("Chapter 1.", rep(5, Said("Then Lily said no.", "Lily"))), ("Chapter 2.", rep(1, Said("It was all for Lily, of course.", "Lily")) + rep(4, Said("The rain fell.")))]).people
+        #expect(people.first?.spellings == ["Lily": 6])
+        #expect(people.first?.mentions.count == 6 && people.first?.mentionSpellings.count == 6)
+    }
+
+    /// "Cameron Rose", when he stood up, is not a full name and does not join the two.
+    @Test func aNameThenAWordIsNotAFullName() {
+        let lines = rep(5, Said("Then Cameron nodded.", "Cameron")) + rep(5, Said("Then Rose said yes.", "Rose")) + rep(3, Said("She held a rose."))
+            + rep(2, Said("And then Cameron Rose to go.", "Cameron Rose"))
+        let people = book(lines).people
+        #expect(Set(people.map(\.name)) == ["Cameron", "Rose"])
+        #expect(people.first { $0.name == "Cameron" }?.spellings == ["Cameron": 7])
+    }
+
+    /// Two names kept apart early on are joined when a later chapter ties them together, here by a full name heard a little wrong.
+    @Test func aLaterChapterJoinsTwoNamesFromBefore() {
+        let apart = ("Chapter 1.", rep(8, Said("Then Misha said no.", "Misha")) + rep(5, Said("Then Filitov said yes.", "Filitov")))
+        let tied = ("Chapter 2.", rep(3, Said("Then Misha thought so.", "Misha")) + rep(2, Said("They asked for Misha Filitoff again.")) + rep(4, Said("Then Filitov thought so.", "Filitov")))
+        let people = book([apart, tied]).people
+        #expect(people.map(\.spellings) == [["Misha": 13, "Filitov": 9]])
+    }
+
+    /// A book told in the present tense has people too, and two who speak in one scene stay two.
+    @Test func thePresentTenseCounts() {
+        let people = book(rep(4, Said("Then Dana walks home.", "Dana")) + rep(3, Said("Then Boretski says no.", "Boretski"))).people
+        #expect(people.map(\.name) == ["Dana", "Boretski"])
+    }
+
+    /// Tagged a place most of the time, but she says and asks: a person. Moscow, which once "looked" at something, is not.
+    @Test func whoActsLikeAPersonIsOneWhateverTheTaggerSays() {
+        let lines = rep(3, Said("Then Ivana says no.", "Ivana")) + rep(9, Said("They sat with Ivana again.", "Ivana|place"))
+            + rep(3, Said("They thought of Moscow again.", "Moscow")) + rep(40, Said("They thought of Moscow again.", "Moscow|place"))
+            + [Said("That winter Moscow looked away.", "Moscow|place")]
+        #expect(book(lines).people.map(\.name) == ["Ivana"])
+    }
+
+    /// The tagger only knows "Bungo Pete"; Bungo alone is him too.
+    @Test func theFirstWordOfAFullNameIsKnownAlone() {
+        let people = book(rep(4, Said("Then Bungo Pete said no.", "Bungo Pete")) + rep(6, Said("Then Bungo turned away."))).people
+        #expect(people.map(\.spellings) == [["Bungo Pete": 4, "Bungo": 6]])
+    }
+
+    /// "The Kazakh" and "a Luger" are not people, whatever the tagger says; a name that has "the" before it once is.
+    @Test func whatIsSaidWithAnArticleIsNotAPerson() {
+        let lines = rep(3, Said("Then the Kazakh said no.", "Kazakh")) + rep(5, Said("Then Kazakh money said yes.", "Kazakh"))
+            + rep(9, Said("Then Mara said no.", "Mara")) + [Said("She was not the Mara he knew.", "Mara")]
+        #expect(book(lines).people.map(\.name) == ["Mara"])
+    }
+
+    /// The same, when another first name goes with the surname: a family, left apart.
+    @Test func aSurnameOfTwoPeopleIsLeftAlone() {
+        let one = ("Chapter 1.", rep(6, Said("Then Jim said no.", "Jim")) + rep(3, Said("Then Jim Bledsoe said yes.", "Jim Bledsoe")))
+        let two = ("Chapter 2.", rep(6, Said("Then Mary said no.", "Mary")) + rep(3, Said("Then Mary Bledsoe said yes.", "Mary Bledsoe")))
+        let people = book([one, two]).people
+        #expect(Set(people.map(\.name)) == ["Jim Bledsoe", "Mary Bledsoe"])
     }
 
     @Test func narratorFromTheChapterTitle() {
@@ -165,7 +254,8 @@ struct StoryPeopleTests {
         #expect(charlie?.name == "Charlie" && charlie?.narrator == true)
         let narrated = b.lines.filter { $0.text.contains("I walked") || $0.text.contains(" me ") }.map(\.start)
         #expect(charlie?.narrated == narrated)
-        #expect(charlie?.mentions.count == 3)
+        // Three in the lines, and the spoken chapter title.
+        #expect(charlie?.mentions.count == 4)
     }
 
     /// Any length of title: the first 3 capitalised words after "Chapter N" are tried.
@@ -193,5 +283,48 @@ struct StoryPeopleTests {
         // The narrator: 1 + 12 / 4 = 4, ahead of Charlie's 3 mentions.
         #expect(people.first?.name == "The narrator")
         #expect(people.map(\.id) == [1, 2])
+    }
+
+    // MARK: When each mention is said
+
+    private func words(_ text: String, from: Double = 0) -> [TimedWord] {
+        text.split(separator: " ").enumerated().map { TimedWord(text: String($1), start: from + Double($0), end: from + Double($0) + 0.9) }
+    }
+
+    private func person(_ id: Int, _ said: [String], at: Double = 0) -> Person {
+        Person(id: id, name: said[0], spellings: Dictionary(said.map { ($0, 1) }, uniquingKeysWith: +), mentions: said.map { _ in at }, narrator: false, narrated: [], mentionSpellings: said)
+    }
+
+    /// The line starts at 0; each name is said where its own word is, the second use of a name at the second word.
+    @Test func eachMentionHasItsOwnMoment() {
+        let said = words("Then Mara asked Brann, and Mara\u{2019}s brother left.")
+        let people = StoryPeople.timed([person(1, ["Mara", "Mara"]), person(2, ["Brann"])], words: said)
+        #expect(people[0].mentions == [1, 5])
+        #expect(people[1].mentions == [3])
+    }
+
+    /// A full name takes its own words, so the first name alone is the other one.
+    @Test func aFullNameIsTimedBeforeItsParts() {
+        let people = StoryPeople.timed([person(1, ["Mara", "Mara Quint"])], words: words("Then Mara Quint left. Nobody saw Mara go."))
+        #expect(people[0].mentions == [1, 6])
+        #expect(people[0].mentionSpellings == ["Mara Quint", "Mara"])
+    }
+
+    /// A spelling the words do not have, such as one from the EPUB, is timed at the word heard for it, or stays at its line's start.
+    @Test func aSpellingNotInTheWordsIsTimedByItsSound() {
+        let people = StoryPeople.timed([person(1, ["Golovko", "Petrov"])], words: words("Then Galavko left."))
+        #expect(people[0].mentions == [0, 1])
+        #expect(people[0].mentionSpellings == ["Petrov", "Golovko"])
+    }
+
+    /// Two sentences of one line with the name are two passages, each found from its own mention.
+    @Test func eachMentionShowsItsOwnSentence() {
+        let said = words("Mara left early. Nobody saw. Then Mara came back.")
+        let people = StoryPeople.timed([person(1, ["Mara", "Mara"])], words: said)
+        var listened = Listened()
+        listened.add(from: 0, to: 60)
+        #expect(castPassages(people[0], words: said, listened: listened, place: 60).map(\.text) == ["Then Mara came back.", "Mara left early."])
+        // Heard only as far as the first: the second is not there.
+        #expect(castPassages(people[0], words: said, listened: listened, place: 4).map(\.text) == ["Mara left early."])
     }
 }

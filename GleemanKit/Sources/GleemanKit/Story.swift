@@ -55,8 +55,9 @@ public struct Story: Codable, Equatable, Sendable {
     /// A silence this long or longer between two words starts a new scene.
     static let sceneGap = 2.5
 
-    /// How the story was made. A story file from an older way is made again: version 2 keeps the spelling of each mention.
-    public static let currentVersion = 2
+    /// How the story was made. A story file from an older way is made again: version 2 keeps the spelling of each mention,
+    /// version 3 counts every use of a name and keeps the moment each is said.
+    public static let currentVersion = 3
     public var version: Int
     public var people: [Person]
     public var scenes: [Scene]
@@ -103,7 +104,7 @@ public struct Story: Codable, Equatable, Sendable {
     public static func build(words: [TimedWord], hits: [NameHit], chapters: [Chapter], music: Bool, musicMeasured: Bool = false) -> Story {
         let words = words.sorted { $0.start < $1.start }
         let lines = StoryNames.lines(words)
-        let people = StoryPeople.people(hits: hits, lines: lines, chapters: chapters)
+        let people = StoryPeople.timed(StoryPeople.people(hits: hits, lines: lines, chapters: chapters), words: words)
         let scenes = scenes(words: words, chapters: chapters, music: music, people: people)
         let inputs = ruleInputs(lines: lines, hits: hits, people: people)
         return Story(people: people, scenes: scenes, links: links(scenes), kind: bookKind(namesPerThousand: inputs.namesPerThousand, recurringAtTwoHours: inputs.recurring),

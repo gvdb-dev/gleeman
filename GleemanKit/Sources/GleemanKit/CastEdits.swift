@@ -361,9 +361,13 @@ struct CastBook {
         return line.start <= full.start + 0.001 && line.end >= full.end - 0.001
     }
 
-    /// The sentence the mention is in: the first in its line with the name, or the line.
+    /// The sentence the mention is in: the one said at `t`, else the first in its line with the name, or the line.
     func passage(_ t: Double, _ spelling: String) -> CastPassage? {
         guard let line = line(at: t) else { return nil }
+        // The sentence said at that moment. A story from before mentions had their own moment only has the line's start.
+        if let s = Self.find(t, in: sentences), t > line.start + 0.001 || Self.names(s.text, spelling) {
+            return CastPassage(at: t, text: s.text, range: s.start...max(s.start, s.end))
+        }
         var lo = 0, hi = sentences.count
         while lo < hi {
             let mid = (lo + hi) / 2
