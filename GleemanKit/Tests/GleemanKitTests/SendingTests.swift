@@ -168,6 +168,37 @@ struct ReadwiseTests {
     }
 }
 
+struct ChangedMarkTests {
+    private let book = walden()
+
+    @Test func aNoteAddedAfterAMarkWentIsStillToSend() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        var one = mark(book, at: 768, "Quiet desperation.")
+        let store = SentStore(folder: folder)
+        try await store.tell([one])
+        #expect(Readwise.changed([one], said: await store.told()).isEmpty)
+        one.note = "Yes."
+        #expect(Readwise.changed([one], said: await SentStore(folder: folder).told()).map(\.id) == [one.id])
+        #expect(Readwise.changed([one], said: [:]).isEmpty)
+    }
+
+    @Test func onlyWhatChangedIsSaid() throws {
+        var one = mark(book, at: 768, "Quiet desperation.", note: "Yes.")
+        let old = Readwise.Said(one)
+        one.note = ""
+        let request = try Readwise.update(key: .token("abc"), 13, from: old, to: .init(one))
+        #expect(request.url?.absoluteString == "https://readwise.io/api/v2/highlights/13/" && request.httpMethod == "PATCH")
+        #expect(try JSONDecoder().decode([String: String].self, from: #require(request.httpBody)) == ["note": ""])
+    }
+
+    @Test func theHighlightIsFoundByWhenAndWhereItWasMade() throws {
+        let one = mark(book, at: 768, "Quiet desperation."), said = Readwise.Said(one)
+        #expect(Readwise.find(key: .token("abc"), one).url?.query() == "highlighted_at__gt=2026-11-30T00:53:19Z&highlighted_at__lt=2026-11-30T00:53:21Z")
+        #expect(Readwise.found(Data(#"{"results":[{"id":12,"location":5},{"id":13,"location":738}]}"#.utf8), said: said) == 13)
+        #expect(Readwise.found(Data(#"{"results":[]}"#.utf8), said: said) == nil)
+    }
+}
+
 struct SentTests {
     @Test func whatWasSentIsRememberedAcrossLaunches() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

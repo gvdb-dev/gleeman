@@ -16,6 +16,8 @@ public struct ListeningSession: Codable, Equatable, Sendable, Identifiable {
     var tried: Int?
     /// What Readwise calls it, once it is there.
     var there: Int?
+    /// The one it takes the place of, in the book that was chosen before. That one goes only once this one is there.
+    var old: Int?
 
     /// A break this long ends a session.
     public static let longestBreak = 600.0
@@ -93,7 +95,8 @@ public struct ReadwiseBook: Codable, Equatable, Sendable, Identifiable {
             let theirs = surnames(book.author ?? "")
             return writers.isEmpty || theirs.isEmpty || !writers.isDisjoint(with: theirs)
         }
-        if writers.isEmpty { return .some(near) }
+        // One file of a book in several parts has places of its own, and its end is not the end of the book.
+        if writers.isEmpty || title.contains(/(?i)[(\[]\s*(?:(?:part|pt|disc|disk|cd|teil)\.?\s*\d+|\d+\s*(?:of|\/)\s*\d+)/) { return .some(near) }
         let exact = near.filter { plain($0.title) == name }
         if exact.count == 1, !surnames(exact[0].author ?? "").isEmpty { return .one(exact[0]) }
         return near.isEmpty ? .none : .some(near)
@@ -154,7 +157,10 @@ public actor ReadwiseListening {
         public var data: Data
         public init(status: Int, data: Data) { self.status = status; self.data = data }
     }
-    public enum Problem: Error, Equatable { case offline, signedOut, noBooks, busy }
+    public enum Problem: Error, Equatable { case offline, signedOut, noBooks, busy
+        /// Readwise would not take something about one book. The others went.
+        case refused(Int)
+    }
     public typealias Asking = @Sendable (@Sendable (ReadwiseKey) throws -> URLRequest) async throws -> Answer
 
     public struct Entry: Codable, Equatable, Sendable {
@@ -188,6 +194,32 @@ public actor ReadwiseListening {
         }
 
         public var needsChoice: Bool { !kept && !waiting.isEmpty && (choices != nil || removedThere) }
+
+        /// Whatever is missing takes its usual value, so a field added later does not make an older record unreadable.
+        public init(from decoder: any Decoder) throws {
+            let from = try decoder.container(keyedBy: CodingKeys.self)
+            title = try from.decodeIfPresent(String.self, forKey: .title) ?? ""
+            author = try from.decodeIfPresent(String.self, forKey: .author) ?? ""
+            seconds = try from.decodeIfPresent(Double.self, forKey: .seconds) ?? 0
+            match = try from.decodeIfPresent(ReadwiseBook.self, forKey: .match)
+            choices = try from.decodeIfPresent([ReadwiseBook].self, forKey: .choices)
+            kept = try from.decodeIfPresent(Bool.self, forKey: .kept) ?? false
+            removedThere = try from.decodeIfPresent(Bool.self, forKey: .removedThere) ?? false
+            waiting = try from.decodeIfPresent([ListeningSession].self, forKey: .waiting) ?? []
+            sent = try from.decodeIfPresent([ListeningSession].self, forKey: .sent) ?? []
+            refused = try from.decodeIfPresent(Int.self, forKey: .refused) ?? 0
+            takeBack = try from.decodeIfPresent([Int].self, forKey: .takeBack) ?? []
+            bringBack = try from.decodeIfPresent(Bool.self, forKey: .bringBack) ?? false
+            finish = try from.decodeIfPresent(Date.self, forKey: .finish)
+            finishTold = try from.decodeIfPresent(Date.self, forKey: .finishTold)
+        }
+
+        /// Lets go of what waits. What waited to move to another book stays where it is.
+        mutating func letGo() {
+            sent += waiting.compactMap { one in one.old.map { var back = one; back.there = $0; back.old = nil; back.tried = nil; return back } }
+            waiting = []
+            finish = nil
+        }
     }
 
     public struct State: Codable, Equatable, Sendable {
@@ -208,6 +240,18 @@ public actor ReadwiseListening {
         public var waiting: Int { books.values.reduce(0) { $0 + ($1.kept ? 0 : $1.waiting.count) } }
         public var needsChoice: Int { books.values.count { $0.needsChoice } }
         public init() {}
+
+        public init(from decoder: any Decoder) throws {
+            let from = try decoder.container(keyedBy: CodingKeys.self)
+            since = try from.decodeIfPresent(Date.self, forKey: .since)
+            asked = try from.decodeIfPresent(Bool.self, forKey: .asked) ?? false
+            shelf = try from.decodeIfPresent(Bool.self, forKey: .shelf) ?? true
+            feed = try from.decodeIfPresent(Bool.self, forKey: .feed) ?? false
+            lastSent = try from.decodeIfPresent(Date.self, forKey: .lastSent)
+            books = try from.decodeIfPresent([UUID: Entry].self, forKey: .books) ?? [:]
+            floor = try from.decodeIfPresent(Date.self, forKey: .floor)
+            seen = try from.decodeIfPresent([UUID: Date].self, forKey: .seen) ?? [:]
+        }
     }
 
     public private(set) var state: State
@@ -258,11 +302,14 @@ public actor ReadwiseListening {
 
     public func turnOn(since: Date) { _ = current(); state.since = since; state.asked = true; save() }
 
-    /// What waited is let go of: turning it on again starts from then.
+    /// What waited is let go of: turning it on again starts from then, or with the last 30 days if the listener says so.
+    /// One that was tried may be there already, so it is not offered again.
     public func turnOff() {
         state.since = nil
         state.asked = true
-        for id in state.books.keys { state.books[id]!.waiting = []; state.books[id]!.finish = nil }
+        let free = Set(state.books.values.flatMap(\.waiting).filter { $0.tried == nil && $0.old == nil }.map(\.ended))
+        state.seen = state.seen.filter { !free.contains($0.value) }
+        for id in state.books.keys { state.books[id]!.letGo() }
         save()
     }
 
@@ -291,8 +338,7 @@ public actor ReadwiseListening {
     public func choose(_ book: ReadwiseBook?, for id: UUID) {
         guard var entry = state.books[id] else { return }
         if entry.match?.id != book?.id, entry.match != nil, book != nil {
-            entry.takeBack += entry.sent.compactMap(\.there)
-            entry.waiting = (entry.sent.map { var one = $0; one.there = nil; return one } + entry.waiting).sorted { $0.began < $1.began }
+            entry.waiting = (entry.sent.map { var one = $0; one.old = one.there; one.there = nil; return one } + entry.waiting).sorted { $0.began < $1.began }
             entry.sent = []
             entry.finishTold = nil
         }
@@ -313,8 +359,7 @@ public actor ReadwiseListening {
 
     public func keepToMyself(_ id: UUID) {
         state.books[id]?.kept = true
-        state.books[id]?.waiting = []
-        state.books[id]?.finish = nil
+        state.books[id]?.letGo()
         state.books[id]?.choices = nil
         save()
     }
@@ -371,7 +416,11 @@ public actor ReadwiseListening {
     private func round(now: Date) async throws {
         var library: [ReadwiseBook]?
         let order = state.books.keys.sorted { (state.books[$0]?.waiting.first?.began ?? .distantFuture) < (state.books[$1]?.waiting.first?.began ?? .distantFuture) }
-        for id in order where state.books[id]?.takeBack.isEmpty == false { try await takeBack(id) }
+        // What Readwise will not take of one book does not hold up the others.
+        var refused: Problem?
+        for id in order where state.books[id]?.takeBack.isEmpty == false {
+            do { try await takeBack(id) } catch Problem.refused(let status) { refused = .refused(status) }
+        }
         // The books already known are looked up together, as Readwise answers only so many questions a minute.
         let known = Set(order.compactMap { wanted($0)?.match?.id }).sorted()
         var found: [Int: [String: Any]] = [:]
@@ -379,10 +428,17 @@ public actor ReadwiseListening {
             let some = known[start..<min(start + 100, known.count)]
             for raw in try await results("GET", "books", ["ids": some.map(String.init).joined(separator: ","), "limit": "100"]) { if let id = raw["id"] as? Int { found[id] = raw } }
         }
+        // One that has waited long may have gone from another phone, or from this one before it was restored from a backup.
+        let long = order.compactMap(wanted).flatMap(\.waiting).filter { $0.tried == nil && now.timeIntervalSince($0.ended) > 3600 }
+        var there: [[String: Any]] = []
+        if !long.isEmpty { there = try await sessions(around: long) }
         for id in order {
-            try await send(id, library: &library, found: found, now: now)
-            if state.books[id]?.takeBack.isEmpty == false { try await takeBack(id) }
+            do {
+                try await send(id, library: &library, found: found, there: there, now: now)
+                if state.books[id]?.takeBack.isEmpty == false { try await takeBack(id) }
+            } catch Problem.refused(let status) { refused = .refused(status) }
         }
+        if let refused { throw refused }
     }
 
     /// A book with something to send, if it may be. Asked again after every wait: the listener may have changed their mind.
@@ -401,7 +457,7 @@ public actor ReadwiseListening {
         }
     }
 
-    private func send(_ id: UUID, library: inout [ReadwiseBook]?, found: [Int: [String: Any]], now: Date) async throws {
+    private func send(_ id: UUID, library: inout [ReadwiseBook]?, found: [Int: [String: Any]], there: [[String: Any]], now: Date) async throws {
         // Three looks at most: one that finds the book gone, one that finds it again, one that sends.
         for look in 0..<3 {
             guard let entry = wanted(id) else { return }
@@ -423,6 +479,9 @@ public actor ReadwiseListening {
                 return
             }
             guard try await prepare(id, book, raw) else { return }
+            for one in state.books[id]?.waiting ?? [] where one.tried == nil {
+                if let number = Self.find(one, in: book.id, among: there) { settle(one, of: id, in: book.id, as: number) }
+            }
             try await sessions(id, to: book.id, now: now)
             try await finish(id, book.id)
             return
@@ -463,7 +522,7 @@ public actor ReadwiseListening {
         let total = Self.total(entry), deleted = book.shelf == "deleted"
         if (raw["manual_total_seconds"] as? Int ?? 0) < total {
             // Refused while a reading session is open there: the sessions wait for the next time.
-            guard try await results("PATCH", "books", items: [["id": book.id, "manual_total_seconds": total]]).first?["status"] as? String == "updated" else { return false }
+            guard try await results("PATCH", "books", items: [["id": book.id, "manual_total_seconds": total]]).first?["status"] as? String == "updated" else { throw Problem.refused(200) }
         }
         guard let entry = stillWanted(id, book.id) else { return false }
         // Only a book chosen by hand gets this far from the deleted shelf.
@@ -504,8 +563,10 @@ public actor ReadwiseListening {
                     state.books[id]!.waiting[index].tried = nil
                     gone = true
                 } else {
-                    state.books[id]!.waiting.remove(at: index)
+                    var back = state.books[id]!.waiting.remove(at: index)
                     state.books[id]!.refused += 1
+                    // It could not move, so it stays where it was.
+                    if let old = back.old { back.there = old; back.old = nil; back.tried = nil; state.books[id]!.sent.append(back) }
                 }
             }
             if gone, state.books[id]?.match?.id == book { state.books[id]?.match = nil }
@@ -527,6 +588,11 @@ public actor ReadwiseListening {
             var done = one
             done.there = there
             done.tried = nil
+            if let old = one.old {
+                done.old = nil
+                entry.sent.removeAll { $0.there == old }
+                entry.takeBack.append(old)
+            }
             entry.sent.append(done)
         }
         state.books[id] = entry
@@ -536,18 +602,28 @@ public actor ReadwiseListening {
     private func findTried(_ id: UUID) async throws {
         let tried = Dictionary(grouping: state.books[id]?.waiting.filter { $0.tried != nil } ?? []) { $0.tried! }
         for (book, some) in tried.sorted(by: { $0.key < $1.key }) {
-            let first = some.map(\.began).min()!, last = some.map(\.began).max()!
-            let there = try await all("sessions", ["book_ids": String(book), "started_after": Self.stamp(first.addingTimeInterval(-5)), "started_before": Self.stamp(last.addingTimeInterval(5))])
+            let there = try await sessions(around: some, in: book)
             for one in some {
-                let same = there.first { raw in
-                    guard let began = Self.date(raw["started_at"]), raw["seconds_at_start"] as? Int == Int(one.from) else { return false }
-                    return abs(began.timeIntervalSince(one.began)) < 2
-                }
-                if let number = same?["id"] as? Int { settle(one, of: id, in: book, as: number) }
+                if let number = Self.find(one, in: book, among: there) { settle(one, of: id, in: book, as: number) }
                 else if let index = state.books[id]?.waiting.firstIndex(where: { $0.id == one.id && $0.tried == book }) { state.books[id]!.waiting[index].tried = nil }
             }
             save()
         }
+    }
+
+    /// What Readwise has from the days of these sessions.
+    private func sessions(around some: [ListeningSession], in book: Int? = nil) async throws -> [[String: Any]] {
+        var query = ["started_after": Self.stamp(some.map(\.began).min()!.addingTimeInterval(-5)), "started_before": Self.stamp(some.map(\.began).max()!.addingTimeInterval(5))]
+        query["book_ids"] = book.map(String.init)
+        return try await all("sessions", query)
+    }
+
+    /// The same session there, by when it began and from where.
+    private static func find(_ one: ListeningSession, in book: Int, among there: [[String: Any]]) -> Int? {
+        there.first { raw in
+            guard raw["book_id"] as? Int == book, let began = date(raw["started_at"]), raw["seconds_at_start"] as? Int == Int(one.from) else { return false }
+            return abs(began.timeIntervalSince(one.began)) < 2
+        }?["id"] as? Int
     }
 
     private func finish(_ id: UUID, _ book: Int) async throws {
@@ -571,7 +647,8 @@ public actor ReadwiseListening {
     /// The book with this ISBN, added to the listener's books there when it is not among them.
     public func book(isbn: String) async throws -> ReadwiseBook? {
         guard let id = try await results("POST", "books", items: [["product": ["isbn": isbn]]]).first?["book_id"] as? Int else { return nil }
-        return try await results("GET", "books", ["ids": String(id)]).first.flatMap(Self.book)
+        // It is added now, so it can be used even if it cannot be read back yet.
+        return (try? await results("GET", "books", ["ids": String(id)]))?.first.flatMap(Self.book) ?? ReadwiseBook(id: id, title: "ISBN \(isbn)", author: nil, shelf: "want_to_read")
     }
 
     private func all(_ what: String, _ query: [String: String]) async throws -> [[String: Any]] {
@@ -616,6 +693,8 @@ public actor ReadwiseListening {
         case 200..<300: break
         case 401: throw Problem.signedOut
         case 403: throw Problem.noBooks
+        case 408, 429: throw Problem.busy
+        case 400..<500: throw Problem.refused(answer.status)
         default: throw Problem.busy
         }
         guard let reply = try? JSONSerialization.jsonObject(with: answer.data) as? [String: Any] else { throw Problem.busy }

@@ -285,6 +285,19 @@ public enum Shelf {
         return fits.count == 1 ? fits[0] : nil
     }
 
+    /// The same for many books at once, each listed one given to one book only. The listed ones are laid out by title first, so a
+    /// large library against a large server does not compare every book with every other. Runs off the main thread.
+    @concurrent public static func twins(of books: [Book], in listed: [ShelfBook]) async -> [UUID: String] {
+        let byTitle = Dictionary(grouping: listed) { key($0.title) }
+        var taken: Set<String> = [], found: [UUID: String] = [:]
+        for book in books {
+            guard let twin = twin(of: book, in: (byTitle[key(book.title)] ?? []).filter { !taken.contains($0.id) }) else { continue }
+            found[book.id] = twin.id
+            taken.insert(twin.id)
+        }
+        return found
+    }
+
     /// Stands in for a fingerprint, which needs the file itself.
     public static func fingerprint(connection: UUID, item: String) -> String { "shelf:\(connection.uuidString)/\(item)" }
 

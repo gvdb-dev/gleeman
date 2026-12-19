@@ -218,6 +218,55 @@ public enum Readwise {
         Sending.marks(marks).filter { !Sending.clean($0.text).isEmpty && !sent.contains($0.id) }
     }
 
+    /// A mark as it was last said to Readwise, which leaves a highlight it has alone when it is sent again.
+    public struct Said: Codable, Equatable, Sendable {
+        public var text: String
+        public var note: String
+        public var location: Int
+        public init(_ mark: Mark) {
+            text = String(Sending.clean(mark.text).prefix(longest))
+            note = String(Sending.clean(mark.note).prefix(longest))
+            location = Int(max(0, mark.start))
+        }
+    }
+
+    /// Marks that went and were given a note, another text or other ends since. One sent before this was kept track of is not known to have changed.
+    public static func changed(_ marks: [Mark], said: [UUID: Said]) -> [Mark] {
+        Sending.marks(marks).filter { mark in !Sending.clean(mark.text).isEmpty && said[mark.id].map { $0 != Said(mark) } == true }
+    }
+
+    /// Asks for the highlights made in the second a mark was made.
+    public static func find(key: ReadwiseKey, _ mark: Mark) -> URLRequest {
+        let stamp = ISO8601DateFormatter(), made = Date(timeIntervalSince1970: mark.made.timeIntervalSince1970.rounded(.down))
+        var address = URLComponents(string: "https://readwise.io/api/v2/highlights/")!
+        address.queryItems = [.init(name: "highlighted_at__gt", value: stamp.string(from: made - 1)), .init(name: "highlighted_at__lt", value: stamp.string(from: made + 1))]
+        var request = URLRequest(url: address.url!)
+        request.setValue(key.header, forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    /// The highlight a mark became, or nil when the listener has deleted it there, or it cannot be told from another.
+    public static func found(_ answer: Data, said: Said) -> Int? {
+        struct Page: Decodable { struct One: Decodable { var id: Int; var location: Int? }; var results: [One] }
+        guard let page = try? JSONDecoder().decode(Page.self, from: answer) else { return nil }
+        let fits = page.results.filter { $0.location == said.location }
+        return fits.count == 1 ? fits[0].id : nil
+    }
+
+    /// Says only what changed, so that what the listener changed there is left alone.
+    public static func update(key: ReadwiseKey, _ id: Int, from old: Said, to new: Said) throws -> URLRequest {
+        var fields: [String: String] = [:]
+        if new.text != old.text { fields["text"] = new.text }
+        if new.note != old.note { fields["note"] = new.note }
+        if new.location != old.location { fields["location"] = String(new.location) }
+        var request = URLRequest(url: URL(string: "https://readwise.io/api/v2/highlights/\(id)/")!)
+        request.httpMethod = "PATCH"
+        request.setValue(key.header, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(fields)
+        return request
+    }
+
     public static func highlights(_ book: Book, _ marks: [Mark]) -> [Highlight] {
         let stamp = ISO8601DateFormatter()
         return marks.map { mark in
@@ -248,8 +297,13 @@ public enum Readwise {
 public actor SentStore {
     private let file: URL
     private var all: [String: Set<UUID>]
+    /// What Readwise was told of each mark, in a file of its own, as earlier versions read the first one.
+    private let words: URL
+    private var said: [UUID: Readwise.Said]
 
     public init(folder: URL) {
+        words = folder.appending(path: "sent-words.json")
+        said = (try? Data(contentsOf: words)).flatMap { try? JSONDecoder().decode([UUID: Readwise.Said].self, from: $0) } ?? [:]
         file = folder.appending(path: "sent.json")
         all = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: Set<UUID>].self, from: $0) } ?? [:]
     }
@@ -260,5 +314,14 @@ public actor SentStore {
         all[place, default: []].formUnion(marks)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(all).write(to: file, options: .atomic)
+    }
+
+    public func told() -> [UUID: Readwise.Said] { said }
+
+    public func tell(_ marks: [Mark]) throws {
+        guard !marks.isEmpty else { return }
+        for mark in marks { said[mark.id] = Readwise.Said(mark) }
+        try FileManager.default.createDirectory(at: words.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(said).write(to: words, options: .atomic)
     }
 }

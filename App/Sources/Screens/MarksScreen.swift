@@ -352,6 +352,8 @@ private struct MarkRow: View {
     let trim: () -> Void
     @State private var note = ""
     @FocusState private var writing: Bool
+    /// The note was changed and has not been sent on yet.
+    @State private var noted = false
 
     var body: some View {
         let playing = replay.playing == mark.id
@@ -412,6 +414,20 @@ private struct MarkRow: View {
                 try? await model.marks.update(mark.id, in: book.id) { $0.note = note }
                 await model.refreshMarks()
             }
+            noted = true
+        }
+        // Once the note is written, not at every letter, it goes where the mark went.
+        .onChange(of: writing) { if !writing { send() } }
+        .onDisappear(perform: send)
+    }
+
+    private func send() {
+        guard noted else { return }
+        noted = false
+        let note = note
+        Task {
+            try? await model.marks.update(mark.id, in: book.id) { $0.note = note }
+            await model.kept(in: book)
         }
     }
 

@@ -118,6 +118,12 @@ private actor Pretend {
         books[id] = ["id": id, "title": title, "author": author, "status": shelf]
         if let total { books[id]!["manual_total_seconds"] = total }
     }
+    /// A book no call about goes well, and what is answered.
+    var sore: (book: Int, status: Int)?
+    /// Says no to a new length, as while a reading session is open there.
+    var keepsLength = false
+    func hurt(_ book: Int, _ status: Int) { sore = (book, status) }
+    func keepLength() { keepsLength = true }
     func fail(_ status: Int?) { self.status = status }
     func lose(_ call: String?) { loseAnswerTo = call }
     func during(_ call: String, _ what: @escaping @Sendable () async -> Void) { meanwhile = (call, what) }
@@ -148,6 +154,7 @@ private actor Pretend {
         if let status { return (status, Data(#"{"error":{"code":"x","message":"x","details":[]}}"#.utf8)) }
         let query = Dictionary((parts.queryItems ?? []).map { ($0.name, $0.value!) }) { $1 }
         let items = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["items"] as? [[String: Any]] ?? []
+        if let sore, items.contains(where: { ($0["book_id"] ?? $0["id"]) as? Int == sore.book }) { return (sore.status, Data("{}".utf8)) }
         var results: [[String: Any]] = []
         switch call {
         case "GET books":
@@ -171,13 +178,14 @@ private actor Pretend {
         case "PATCH books":
             for item in items {
                 let id = item["id"] as! Int
+                if keepsLength, item["manual_total_seconds"] != nil { results.append(["id": id, "status": "error", "error": ["code": "invalid_value"]]); continue }
                 guard books[id] != nil else { results.append(["id": id, "status": "error", "error": ["code": "not_found"]]); continue }
                 books[id]!.merge(item) { $1 }
                 results.append(["id": id, "status": "updated"])
             }
         case "GET sessions":
-            let id = Int(query["book_ids"]!)!
-            results = sessions.values.filter { $0["book_id"] as! Int == id }
+            let id = query["book_ids"].map { Int($0)! }, after = query["started_after"] ?? "", before = query["started_before"] ?? "9"
+            results = sessions.values.filter { (id == nil || $0["book_id"] as! Int == id) && ($0["started_at"] as! String) > after && ($0["started_at"] as! String) < before }
         case "POST sessions":
             precondition(items.count <= 10)
             for item in items {
@@ -454,6 +462,103 @@ private actor Pretend {
         await it.take([heard(two)], now: at(60), zone: "UTC")
         try await it.send(now: at(60))
         #expect(await server.spans() == ["101:0-600", "101:600-1200"])
+    }
+
+    @Test func whatWaitedWhenItWasTurnedOffIsOfferedAgain() async throws {
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        await it.disconnected()
+        #expect(await it.last30Days([heard(one)], now: at(60)).sessions == 1)
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        try await it.send(now: at(60))
+        #expect(await server.spans().count == 1)
+    }
+
+    @Test(arguments: [true, false]) func aMoveNotYetMadeLeavesTheSessionsWhereTheyWere(off: Bool) async throws {
+        await server.add(7, "Emma", "Jane Austen", shelf: "want_to_read")
+        await server.add(9, "Something else", "Jane Austen", shelf: "want_to_read")
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        try await it.send(now: at(60))
+        await it.choose(walden, for: emma)
+        await server.fail(500)
+        _ = try? await it.send(now: at(61))
+        await server.fail(nil)
+        if off { await it.turnOff(); await it.turnOn(since: at(62)) } else { await it.keepToMyself(emma) }
+        try await it.send(now: at(63))
+        #expect(await server.spans() == ["7:0-600"])
+    }
+
+    @Test func aPartOfABookIsNotTakenForTheWholeOfIt() {
+        let whole = ReadwiseBook(id: 1, title: "Oathbringer", author: "Brandon Sanderson", shelf: "want_to_read")
+        for title in ["Oathbringer (1 of 6)", "Oathbringer [Part 2]", "Oathbringer (Disc 3)", "Oathbringer (2/6)"] {
+            #expect(ReadwiseBook.match(title: title, author: "Brandon Sanderson", in: [whole]) == .some([whole]), "\(title)")
+            #expect(ReadwiseBook.match(title: title, author: "Brandon Sanderson", in: []) == .some([]), "\(title)")
+        }
+        for title in ["Oathbringer (Unabridged)", "Oathbringer (Stormlight Archive, Book 3)"] {
+            #expect(ReadwiseBook.match(title: title, author: "Brandon Sanderson", in: [whole]) == .one(whole), "\(title)")
+        }
+    }
+
+    @Test func aRecordFromBeforeAFieldWasAddedIsStillRead() async throws {
+        let it = make(), other = UUID()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        await it.know(heard([], title: "Walden", id: other))
+        await it.keepToMyself(other)
+        let file = folder.appending(path: "readwise-books.json")
+        var kept = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        kept["feed"] = nil
+        kept["books"] = (kept["books"] as? [Any])?.map { item -> Any in
+            guard var entry = item as? [String: Any] else { return item }
+            entry["refused"] = nil
+            entry["takeBack"] = nil
+            return entry
+        }
+        try JSONSerialization.data(withJSONObject: kept).write(to: file)
+        let again = make()
+        #expect(await again.state.isOn)
+        #expect(await again.state.waiting == 1)
+        #expect(await again.state.books[other]?.kept == true)
+    }
+
+    @Test func aPhoneRestoredFromAnOlderBackupSendsNothingTwice() async throws {
+        let it = make(), file = folder.appending(path: "readwise-books.json")
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        let backup = try Data(contentsOf: file)
+        try await it.send(now: at(60))
+        try backup.write(to: file)
+        let restored = make()
+        #expect(await restored.state.waiting == 1)
+        try await restored.send(now: at(1500))
+        #expect(await server.spans().count == 1)
+        #expect(await restored.state.books[emma]?.sent.count == 1)
+    }
+
+    @Test func oneBookReadwiseWillNotTakeDoesNotHoldUpTheOthers() async throws {
+        await server.add(7, "Emma", "Jane Austen", shelf: "want_to_read")
+        await server.add(8, "Walden", "Henry David Thoreau", shelf: "want_to_read")
+        await server.hurt(7, 400)
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one), heard(two, title: "Walden", author: "Henry David Thoreau", id: UUID())], now: at(60), zone: "UTC")
+        await #expect(throws: (any Error).self) { try await it.send(now: at(60)) }
+        #expect(await server.spans() == ["8:0-600", "8:600-1200"])
+        #expect(await it.state.waiting == 1)
+    }
+
+    @Test func aLengthReadwiseWillNotTakeIsSaid() async throws {
+        await server.add(7, "Emma", "Jane Austen", shelf: "currently_reading")
+        await server.keepLength()
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        await #expect(throws: (any Error).self) { try await it.send(now: at(60)) }
+        #expect(await it.state.waiting == 1)
     }
 
     private let walden = ReadwiseBook(id: 9, title: "Something else", author: "Jane Austen", shelf: "want_to_read")
