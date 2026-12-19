@@ -144,6 +144,45 @@ private func log(_ stretches: [(Double, Double, Double, Double)], of book: UUID 
     }
 }
 
+@Suite struct ReadwiseNumberTests {
+    private let emma = BookNumbers(isbn: "978-0-14-143958-7", asin: nil)
+    private func book(_ id: Int, _ title: String, isbn: String? = nil, asin: String? = nil, shelf: String = "want_to_read") -> ReadwiseBook {
+        ReadwiseBook(id: id, title: title, author: "Jane Austen", shelf: shelf, numbers: BookNumbers(isbn: isbn, asin: asin))
+    }
+
+    @Test func anISBNIsKeptInOneForm() {
+        #expect(emma?.isbn == "9780141439587")
+        #expect(BookNumbers(isbn: "0-14-143958-0", asin: nil)?.isbn == "9780141439587")
+        #expect(BookNumbers(isbn: "urn:isbn:9780141439587", asin: " b002ri9176 ") == BookNumbers(isbn: "9780141439587", asin: "B002RI9176"))
+    }
+    @Test func aWrongNumberIsNone() {
+        #expect(BookNumbers(isbn: "9780141439588", asin: nil) == nil)
+        #expect(BookNumbers(isbn: "unknown", asin: "n/a") == nil)
+        #expect(BookNumbers(isbn: "0000000000", asin: "") == nil)
+    }
+    @Test func theSameNumberIsTheBookWhateverItsTitle() {
+        let all = [book(1, "Emma: A Novel in Three Volumes", isbn: "9780141439587"), book(2, "Persuasion")]
+        #expect(ReadwiseBook.match(title: "Austen - Emma", author: "", numbers: emma, in: all) == .one(all[0]))
+        let kindle = [book(3, "Emma (Penguin Classics)", asin: "B002RI9176")]
+        #expect(ReadwiseBook.match(title: "Emma 1815", author: "Jane Austen", numbers: BookNumbers(isbn: nil, asin: "B002RI9176"), in: kindle) == .one(kindle[0]))
+    }
+    @Test func theNumberSettlesTwoThatFit() {
+        let all = [book(1, "Emma"), book(2, "Emma (Annotated)", isbn: "9780141439587")]
+        #expect(ReadwiseBook.match(title: "Emma (Annotated)", author: "Jane Austen", numbers: emma, in: [book(1, "Emma (Annotated)"), all[1]]) == .one(all[1]))
+    }
+    @Test func aNumberAgainstAClearTitleIsAsked() {
+        let all = [book(1, "Emma"), book(2, "Persuasion", isbn: "9780141439587")]
+        #expect(ReadwiseBook.match(title: "Emma", author: "Jane Austen", numbers: emma, in: all) == .some([all[1], all[0]]))
+    }
+    @Test func onePartOfABookIsStillAsked() {
+        let all = [book(1, "Emma", isbn: "9780141439587")]
+        #expect(ReadwiseBook.match(title: "Emma (Part 1 of 3)", author: "Jane Austen", numbers: emma, in: all) == .some(all))
+    }
+    @Test func theDeletedShelfIsLeftOut() {
+        #expect(ReadwiseBook.match(title: "Emma", author: "Jane Austen", numbers: emma, in: [book(1, "Emma", isbn: "9780141439587", shelf: "deleted")]) == .none)
+    }
+}
+
 /// Stands in for Readwise Books: keeps books and sessions, and answers as its pages say it does.
 private actor Pretend {
     var books: [Int: [String: Any]] = [:]
@@ -172,6 +211,11 @@ private actor Pretend {
     func lose(_ call: String?) { loseAnswerTo = call }
     func during(_ call: String, _ what: @escaping @Sendable () async -> Void) { meanwhile = (call, what) }
     func know(_ id: Int) { alias = id }
+    /// The book there that a number of any edition leads to.
+    private var editions: [String: Int] = [:]
+    private(set) var products: [[String: String]] = []
+    func edition(_ number: String, is id: Int) { editions[number] = id }
+    func count() -> Int { books.count }
     func forget(_ id: Int) { books[id] = nil }
     func clearCalls() { calls = [] }
     func shelf(_ id: Int) -> String? { books[id]?["status"] as? String }
@@ -211,9 +255,15 @@ private actor Pretend {
                     results.append(["status": "existing", "book_id": alias])
                     continue
                 }
-                next += 1
                 var book = item
                 let product = book.removeValue(forKey: "product") as! [String: Any]
+                products.append(product as! [String: String])
+                if let id = ["isbn", "asin"].compactMap({ product[$0] as? String }).compactMap({ editions[$0] }).first {
+                    if books[id]!["status"] as? String == "deleted" { books[id]!["status"] = "want_to_read" }
+                    results.append(["status": "existing", "book_id": id])
+                    continue
+                }
+                next += 1
                 book["id"] = next; book["title"] = product["title"] ?? "By ISBN"; book["author"] = product["author"] ?? "Someone"
                 book["status"] = item["status"] ?? "want_to_read"
                 books[next] = book
@@ -227,6 +277,8 @@ private actor Pretend {
                 books[id]!.merge(item) { $1 }
                 results.append(["id": id, "status": "updated"])
             }
+        case "DELETE books":
+            for id in query["ids"]!.split(separator: ",").compactMap({ Int($0) }) { books[id]!["status"] = "deleted"; results.append(["id": id, "status": "deleted"]) }
         case "GET sessions":
             let id = query["book_ids"].map { Int($0)! }, after = query["started_after"] ?? "", before = query["started_before"] ?? "9"
             results = sessions.values.filter { (id == nil || $0["book_id"] as! Int == id) && ($0["started_at"] as! String) > after && ($0["started_at"] as! String) < before }
@@ -255,8 +307,8 @@ private actor Pretend {
     private func make() -> ReadwiseListening {
         ReadwiseListening(folder: folder) { [server] make in let (status, data) = try await server.answer(make(.token("t"))); return .init(status: status, data: data) }
     }
-    private func heard(_ stretches: [(Double, Double, Double, Double)], title: String = "Emma", author: String = "Jane Austen", finished: Date? = nil, id: UUID? = nil, sample: Bool = false) -> HeardBook {
-        HeardBook(id: id ?? emma, title: title, author: author, seconds: 6000.4, finished: finished, sample: sample, log: log(stretches, of: id ?? emma))
+    private func heard(_ stretches: [(Double, Double, Double, Double)], title: String = "Emma", author: String = "Jane Austen", finished: Date? = nil, id: UUID? = nil, sample: Bool = false, numbers: BookNumbers? = nil) -> HeardBook {
+        HeardBook(id: id ?? emma, title: title, author: author, seconds: 6000.4, finished: finished, sample: sample, log: log(stretches, of: id ?? emma), numbers: numbers)
     }
     private let one = [(0.0, 10.0, 0.0, 600.0)]
     private let two = [(0.0, 10.0, 0.0, 600.0), (30.0, 40.0, 600.0, 1200.0)]
@@ -280,6 +332,38 @@ private actor Pretend {
         #expect(await server.posted("publish_to_feed") == ["0"])
         #expect(await server.posted("timezone") == ["Europe/London"])
         #expect(await it.state.books[emma]?.sent.count == 1)
+    }
+
+    @Test func aBookNotThereIsAddedByItsNumbersAndItsName() async throws {
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one, numbers: BookNumbers(isbn: "9780141439587", asin: "B002RI9176"))], now: at(60), zone: "UTC")
+        try await it.send(now: at(60))
+        #expect(await server.products == [["isbn": "9780141439587", "asin": "B002RI9176", "title": "Emma", "author": "Jane Austen"]])
+        #expect(await server.spans() == ["101:0-600"])
+    }
+
+    @Test func anotherEditionUnderAnotherNameIsUsedAndNotAddedAgain() async throws {
+        let it = make()
+        await server.add(7, "Emma: A Novel in Three Volumes", "Austen Jane", shelf: "currently_reading", total: 7000)
+        await server.edition("9780141439587", is: 7)
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one, title: "Highbury", numbers: BookNumbers(isbn: "9780141439587", asin: nil))], now: at(60), zone: "UTC")
+        try await it.send(now: at(60))
+        #expect(await server.count() == 1)
+        #expect(await server.spans() == ["7:0-600"])
+    }
+
+    @Test func aRemovedBookFoundByItsNumberGoesBackAndIsAsked() async throws {
+        let it = make()
+        await server.add(7, "Emma: A Novel in Three Volumes", "Austen Jane", shelf: "deleted", total: 7000)
+        await server.edition("9780141439587", is: 7)
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one, title: "Highbury", numbers: BookNumbers(isbn: "9780141439587", asin: nil))], now: at(60), zone: "UTC")
+        try await it.send(now: at(60))
+        #expect(await server.shelf(7) == "deleted")
+        #expect(await server.spans().isEmpty)
+        #expect(await it.state.books[emma]?.needsChoice == true)
     }
 
     @Test func nothingGoesTwiceEvenAfterTheAppStartsAgain() async throws {

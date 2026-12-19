@@ -70,8 +70,10 @@ public struct ReadwiseBook: Codable, Equatable, Sendable, Identifiable {
     public var shelf: String
     public var cover: URL?
     public var finished: Date?
+    public var numbers: BookNumbers?
 
-    public init(id: Int, title: String, author: String?, shelf: String, cover: URL? = nil, finished: Date? = nil) {
+    public init(id: Int, title: String, author: String?, shelf: String, cover: URL? = nil, finished: Date? = nil, numbers: BookNumbers? = nil) {
+        self.numbers = numbers
         self.id = id
         self.title = title
         self.author = author
@@ -101,19 +103,24 @@ public struct ReadwiseBook: Codable, Equatable, Sendable, Identifiable {
         case some([ReadwiseBook])
     }
 
-    /// Finds a book of Gleeman's among the listener's own there. Anything short of one clear answer is asked.
-    public static func match(title: String, author: String, in all: [ReadwiseBook]) -> Match {
+    /// Finds a book of Gleeman's among the listener's own there, by its numbers first and then by its name. Anything short of one
+    /// clear answer is asked, also when the number says one book and the name another.
+    public static func match(title: String, author: String, numbers: BookNumbers? = nil, in all: [ReadwiseBook]) -> Match {
+        let same = numbers.map { mine in all.filter { $0.shelf != "deleted" && $0.numbers?.shares(with: mine) == true } } ?? []
+        func asked(_ others: [ReadwiseBook]) -> Match { .some(same + others.filter { !same.contains($0) }) }
         let writers = surnames(author), name = plain(title), short = plain(main(title))
-        guard !name.isEmpty else { return .some([]) }
+        guard !name.isEmpty else { return same.count == 1 ? .one(same[0]) : asked([]) }
         let near = all.filter { book in
             guard book.shelf != "deleted", plain(main(book.title)) == short else { return false }
             let theirs = surnames(book.author ?? "")
             return writers.isEmpty || theirs.isEmpty || !writers.isDisjoint(with: theirs)
         }
         // One file of a book in several parts has places of its own, and its end is not the end of the book.
-        if writers.isEmpty || title.contains(/(?i)[(\[]\s*(?:(?:part|pt|disc|disk|cd|teil)\.?\s*\d+|\d+\s*(?:of|\/)\s*\d+)/) { return .some(near) }
+        if title.contains(/(?i)[(\[]\s*(?:(?:part|pt|disc|disk|cd|teil)\.?\s*\d+|\d+\s*(?:of|\/)\s*\d+)/) { return asked(near) }
+        if writers.isEmpty { return same.count == 1 ? .one(same[0]) : asked(near) }
         let exact = near.filter { plain($0.title) == name }
-        if exact.count == 1, !surnames(exact[0].author ?? "").isEmpty { return .one(exact[0]) }
+        if exact.count == 1, !surnames(exact[0].author ?? "").isEmpty { return same.isEmpty || same.contains(exact[0]) ? .one(exact[0]) : asked(exact) }
+        if !same.isEmpty { return same.count == 1 ? .one(same[0]) : asked(near) }
         return near.isEmpty ? .none : .some(near)
     }
 
@@ -152,8 +159,10 @@ public struct HeardBook: Sendable {
     public var finished: Date?
     public var sample: Bool
     public var log: PlayLog
+    public var numbers: BookNumbers?
 
-    public init(id: UUID, title: String, author: String, seconds: Double, finished: Date?, sample: Bool, log: PlayLog) {
+    public init(id: UUID, title: String, author: String, seconds: Double, finished: Date?, sample: Bool, log: PlayLog, numbers: BookNumbers? = nil) {
+        self.numbers = numbers
         self.id = id
         self.title = title
         self.author = author
@@ -182,6 +191,7 @@ public actor ReadwiseListening {
         public var title: String
         public var author: String
         public var seconds: Double
+        public var numbers: BookNumbers?
         /// The book there.
         public var match: ReadwiseBook?
         /// Set while only the listener can say which book it is: the ones that fit, or none.
@@ -202,7 +212,8 @@ public actor ReadwiseListening {
         var finish: Date?
         var finishTold: Date?
 
-        public init(title: String, author: String, seconds: Double) {
+        public init(title: String, author: String, seconds: Double, numbers: BookNumbers? = nil) {
+            self.numbers = numbers
             self.title = title
             self.author = author
             self.seconds = seconds
@@ -216,6 +227,7 @@ public actor ReadwiseListening {
             title = try from.decodeIfPresent(String.self, forKey: .title) ?? ""
             author = try from.decodeIfPresent(String.self, forKey: .author) ?? ""
             seconds = try from.decodeIfPresent(Double.self, forKey: .seconds) ?? 0
+            numbers = try from.decodeIfPresent(BookNumbers.self, forKey: .numbers)
             match = try from.decodeIfPresent(ReadwiseBook.self, forKey: .match)
             choices = try from.decodeIfPresent([ReadwiseBook].self, forKey: .choices)
             kept = try from.decodeIfPresent(Bool.self, forKey: .kept) ?? false
@@ -342,7 +354,7 @@ public actor ReadwiseListening {
     /// Lets a book be chosen for, or kept to oneself, before any of it has been sent.
     public func know(_ book: HeardBook) {
         guard !book.sample, state.books[book.id] == nil else { return }
-        state.books[book.id] = Entry(title: book.title, author: book.author, seconds: book.seconds)
+        state.books[book.id] = Entry(title: book.title, author: book.author, seconds: book.seconds, numbers: book.numbers)
         save()
     }
 
@@ -409,6 +421,7 @@ public actor ReadwiseListening {
             entry.title = book.title
             entry.author = book.author
             entry.seconds = book.seconds
+            entry.numbers = book.numbers ?? entry.numbers
             if let finished = book.finished, finished >= since, finished != entry.finishTold, !entry.kept, !(entry.sent.isEmpty && entry.waiting.isEmpty) { entry.finish = finished } else { entry.finish = nil }
             state.books[book.id] = entry
         }
@@ -519,13 +532,13 @@ public actor ReadwiseListening {
 
     private func find(_ id: UUID, in library: [ReadwiseBook]) async throws {
         guard let entry = wanted(id), entry.match == nil else { return }
-        switch ReadwiseBook.match(title: entry.title, author: entry.author, in: library) {
+        switch ReadwiseBook.match(title: entry.title, author: entry.author, numbers: entry.numbers, in: library) {
         case .one(let book): state.books[id]?.match = book
         case .some(let books): state.books[id]?.choices = books
         case .none:
             // Adding it would bring back a book the listener took off their shelves, so that is asked.
             let gone = library.filter { $0.shelf == "deleted" }.map { var one = $0; one.shelf = ""; return one }
-            let old: ReadwiseBook? = switch ReadwiseBook.match(title: entry.title, author: entry.author, in: gone) {
+            let old: ReadwiseBook? = switch ReadwiseBook.match(title: entry.title, author: entry.author, numbers: entry.numbers, in: gone) {
             case .one(let book): book
             case .some(let books): books.first
             case .none: nil
@@ -537,8 +550,19 @@ public actor ReadwiseListening {
                 break
             }
             // No shelf is sent: Readwise may know the book by another name, on a shelf that is not to change. It is read back next.
-            let item: [String: Any] = ["product": ["title": String(entry.title.prefix(511)), "author": String(entry.author.prefix(511))]]
-            let made = try await results("POST", "books", items: [item]).first?["book_id"] as? Int
+            // The numbers go first: one of any edition leads to the book that is there already.
+            var product = ["title": String(entry.title.prefix(511)), "author": String(entry.author.prefix(511))]
+            product["isbn"] = entry.numbers?.isbn
+            product["asin"] = entry.numbers?.asin
+            let made = try await results("POST", "books", items: [["product": product]]).first?["book_id"] as? Int
+            // It led to a book the listener took off their shelves, and put it back. It is taken off again, and asked about.
+            if let made, let old = library.first(where: { $0.id == made && $0.shelf == "deleted" }) {
+                state.books[id]?.match = old
+                state.books[id]?.removedThere = true
+                save()
+                _ = try await results("DELETE", "books", ["ids": String(made)])
+                return
+            }
             guard let now = wanted(id), now.match == nil else { return }
             if let made { state.books[id]?.match = ReadwiseBook(id: made, title: entry.title, author: entry.author, shelf: "want_to_read") } else { state.books[id]?.choices = [] }
         }
@@ -749,6 +773,7 @@ public actor ReadwiseListening {
         guard let id = raw["id"] as? Int else { return nil }
         let product = raw["product"] as? [String: Any], cover = (product?["cover_thumbnail_url"] ?? product?["cover_url"]) as? String
         return ReadwiseBook(id: id, title: raw["title"] as? String ?? "No title", author: raw["author"] as? String, shelf: raw["status"] as? String ?? "unsorted",
-                            cover: cover.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil }, finished: date(raw["finished_reading_at"]))
+                            cover: cover.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil }, finished: date(raw["finished_reading_at"]),
+                            numbers: BookNumbers(isbn: product?["isbn"] as? String, asin: product?["asin"] as? String))
     }
 }

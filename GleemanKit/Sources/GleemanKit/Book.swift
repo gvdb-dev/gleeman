@@ -64,6 +64,8 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     public var suggested: Sound?
     /// True for the Walden sample the app offers on an empty library: tagged as one, and offered for removal once a book of the listener's own arrives.
     public var sample: Bool?
+    /// Its ISBN and ASIN, where its files or the Mac say them.
+    public var numbers: BookNumbers?
 
     public init(id: UUID = UUID(), title: String, author: String, narrator: String, series: String? = nil, seriesNumber: Double? = nil,
                 files: [BookFile], chapters: [Chapter], hasCover: Bool, added: Date = .now, lastPlayed: Date? = nil,

@@ -72,6 +72,13 @@ public actor Library {
         try save(next)
     }
 
+    /// Notes the numbers of many books with one save, and none when nothing is new.
+    public func note(_ numbers: [UUID: BookNumbers]) throws {
+        var next = kept
+        for index in next.books.indices { if let found = numbers[next.books[index].id] { next.books[index].numbers = found } }
+        if next.books != kept.books { try save(next) }
+    }
+
     /// Deletes the book's audio and cover. Its marks and its place are kept.
     public func remove(_ id: UUID) throws {
         guard let book = book(id) else { return }
