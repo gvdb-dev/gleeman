@@ -108,7 +108,11 @@ private actor Pretend {
     var status: Int?
     /// Does what it is asked, then the answer is lost on the way back.
     var loseAnswerTo: String?
+    /// Runs while an answer is on its way, for what the listener does meanwhile.
+    var meanwhile: (call: String, what: @Sendable () async -> Void)?
     private var next = 100
+    /// What adding a book there finds under another name.
+    var alias: Int?
 
     func add(_ id: Int, _ title: String, _ author: String, shelf: String, total: Int? = nil) {
         books[id] = ["id": id, "title": title, "author": author, "status": shelf]
@@ -116,6 +120,8 @@ private actor Pretend {
     }
     func fail(_ status: Int?) { self.status = status }
     func lose(_ call: String?) { loseAnswerTo = call }
+    func during(_ call: String, _ what: @escaping @Sendable () async -> Void) { meanwhile = (call, what) }
+    func know(_ id: Int) { alias = id }
     func forget(_ id: Int) { books[id] = nil }
     func clearCalls() { calls = [] }
     func shelf(_ id: Int) -> String? { books[id]?["status"] as? String }
@@ -123,7 +129,19 @@ private actor Pretend {
     func spans() -> [String] { sessions.values.map { "\($0["book_id"]!):\($0["seconds_at_start"]!)-\($0["seconds_at_end"]!)" }.sorted() }
     func posted(_ key: String) -> [String] { sessions.values.map { "\($0[key]!)" } }
 
-    func answer(_ request: URLRequest) throws -> (Int, Data) {
+    func answer(_ request: URLRequest) async throws -> (Int, Data) {
+        let call = "\(request.httpMethod!) \(request.url!.lastPathComponent)"
+        if let now = meanwhile, now.call == call {
+            meanwhile = nil
+            // Done there first, then something happens here before the answer arrives.
+            let answer = try reply(request)
+            await now.what()
+            return answer
+        }
+        return try reply(request)
+    }
+
+    private func reply(_ request: URLRequest) throws -> (Int, Data) {
         let parts = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!, name = parts.path.split(separator: "/").last!
         let call = "\(request.httpMethod!) \(name)"
         calls.append(call)
@@ -137,6 +155,11 @@ private actor Pretend {
             results = books.values.filter { ids?.contains($0["id"] as! Int) ?? true }.sorted { $0["id"] as! Int > $1["id"] as! Int }
         case "POST books":
             for item in items {
+                if let alias {
+                    if let status = item["status"] { books[alias]!["status"] = status }
+                    results.append(["status": "existing", "book_id": alias])
+                    continue
+                }
                 next += 1
                 var book = item
                 let product = book.removeValue(forKey: "product") as! [String: Any]
@@ -344,6 +367,15 @@ private actor Pretend {
         #expect(await server.spans().isEmpty)
     }
 
+    @Test func whatLiesPastTheEndOfTheBookIsLeftOut() async throws {
+        let it = make()
+        await it.turnOn(since: at(-1))
+        // The file was replaced by a shorter one since: it is 6000.4 seconds now.
+        await it.take([heard([(0, 10, 5700, 6300), (30, 40, 7000, 7600)])], now: at(60), zone: "UTC")
+        try await it.send(now: at(60))
+        #expect(await server.spans() == ["101:5700-6000"])
+    }
+
     @Test func theSampleIsNeverSent() async throws {
         let it = make()
         await it.turnOn(since: at(-1))
@@ -397,6 +429,175 @@ private actor Pretend {
         try await it.send(now: at(60))
         #expect(await server.calls.isEmpty)
         #expect(await it.state.waiting == 0)
+    }
+
+    @Test func aBookCanBeKeptToMyselfBeforeAnythingWasSent() async throws {
+        let it = make()
+        await it.know(heard([]))
+        await it.keepToMyself(emma)
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        try await it.send(now: at(60))
+        #expect(await server.calls.isEmpty)
+    }
+
+    @Test func connectingAgainAsksAgainAndSendsNothingTwice() async throws {
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        try await it.send(now: at(60))
+        await it.disconnected()
+        let state = await it.state
+        #expect(!state.asked && !state.isOn)
+        #expect(await it.last30Days([heard(two)], now: at(60)).sessions == 1)
+        await it.turnOn(since: at(-1))
+        await it.take([heard(two)], now: at(60), zone: "UTC")
+        try await it.send(now: at(60))
+        #expect(await server.spans() == ["101:0-600", "101:600-1200"])
+    }
+
+    private let walden = ReadwiseBook(id: 9, title: "Something else", author: "Jane Austen", shelf: "want_to_read")
+
+    @Test func aChoiceMadeWhileTheLibraryLoadsStands() async throws {
+        await server.add(7, "Emma", "Jane Austen", shelf: "want_to_read")
+        await server.add(9, "Something else", "Jane Austen", shelf: "want_to_read")
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        await server.during("GET books") { [emma, walden] in await it.choose(walden, for: emma) }
+        try await it.send(now: at(60))
+        try await it.send(now: at(61))
+        #expect(await server.spans() == ["9:0-600"])
+        #expect(await server.shelf(7) == "want_to_read")
+    }
+
+    @Test func keepingItToMyselfWhileTheLibraryLoadsAddsNothing() async throws {
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        await server.during("GET books") { [emma] in await it.keepToMyself(emma) }
+        try await it.send(now: at(60))
+        #expect(await server.calls == ["GET books"])
+    }
+
+    @Test func aLostAnswerThenAnotherChoiceLeavesOneSession() async throws {
+        await server.add(7, "Emma", "Jane Austen", shelf: "want_to_read")
+        await server.add(9, "Something else", "Jane Austen", shelf: "want_to_read")
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        await server.lose("POST sessions")
+        _ = try? await it.send(now: at(60))
+        await it.choose(walden, for: emma)
+        try await it.send(now: at(61))
+        #expect(await server.spans() == ["9:0-600"])
+    }
+
+    @Test func aBookReadwiseKnowsByAnotherNameKeepsItsShelf() async throws {
+        await server.add(7, "Emma, a novel in three volumes", "Jane Austen", shelf: "finished")
+        await server.know(7)
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        try await it.send(now: at(60))
+        #expect(await server.shelf(7) == "finished")
+        #expect(await server.spans() == ["7:0-600"])
+    }
+
+    @Test func aBookDeletedThereBeforeItWasEverSentIsAskedAbout() async throws {
+        await server.add(7, "Emma", "Jane Austen", shelf: "deleted")
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        try await it.send(now: at(60))
+        #expect(await server.shelf(7) == "deleted")
+        #expect(await it.state.needsChoice == 1)
+        await it.choose(ReadwiseBook(id: 7, title: "Emma", author: "Jane Austen", shelf: "deleted"), for: emma)
+        try await it.send(now: at(61))
+        #expect(await server.shelf(7) == "currently_reading")
+        #expect(await server.spans() == ["7:0-600"])
+    }
+
+    @Test func aBookChosenByHandAndDeletedLaterStaysDeleted() async throws {
+        await server.add(7, "Emma", "Jane Austen", shelf: "currently_reading")
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        await it.choose(ReadwiseBook(id: 7, title: "Emma", author: "Jane Austen", shelf: "currently_reading"), for: emma)
+        try await it.send(now: at(60))
+        await server.add(7, "Emma", "Jane Austen", shelf: "deleted", total: 6001)
+        await it.take([heard([(100, 110, 600, 1200)])], now: at(130), zone: "UTC")
+        try await it.send(now: at(130))
+        #expect(await server.shelf(7) == "deleted")
+    }
+
+    @Test func anotherAccountStartsWithNothingPosted() async {
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.post(true)
+        await it.disconnected()
+        #expect(await !it.state.feed)
+    }
+
+    @Test func turningItOffWhileASessionIsOnItsWayKeepsWhatWasSent() async throws {
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        await server.during("POST sessions") { await it.turnOff() }
+        try await it.send(now: at(60))
+        await it.turnOn(since: at(-1))
+        await it.take([heard(two)], now: at(70), zone: "UTC")
+        try await it.send(now: at(70))
+        #expect(await server.spans() == ["101:0-600", "101:600-1200"])
+    }
+
+    @Test func withNowhereToNoteItNothingIsSent() async throws {
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        // A file where the folder was: nothing can be written.
+        try FileManager.default.removeItem(at: folder)
+        try Data().write(to: folder)
+        _ = try? await it.send(now: at(60))
+        #expect(await server.spans().isEmpty)
+    }
+
+    @Test func aRecordThatCannotBeReadDoesNotSendThePastAgain() async throws {
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        try await it.send(now: at(60))
+        try Data("not a record".utf8).write(to: folder.appending(path: "readwise-books.json"))
+        let again = make()
+        #expect(await again.last30Days([heard(one)], now: .now).sessions == 0)
+        await again.turnOn(since: at(-1))
+        await again.take([heard(one)], now: at(70), zone: "UTC")
+        try await again.send(now: at(70))
+        #expect(await server.spans().count == 1)
+    }
+
+    @Test func aKeptBookJoinedWithOthersStaysKept() async throws {
+        let it = make(), whole = UUID()
+        await it.turnOn(since: at(-1))
+        await it.know(heard([]))
+        await it.keepToMyself(emma)
+        await it.carry(from: [whole, emma], to: [HeardBook(id: whole, title: "Emma", author: "Jane Austen", seconds: 9000, finished: nil, sample: false, log: PlayLog())])
+        await it.take([heard(one, id: whole)], now: at(60), zone: "UTC")
+        try await it.send(now: at(60))
+        #expect(await server.calls.isEmpty)
+    }
+
+    @Test func manyKnownBooksAreLookedUpTogether() async throws {
+        let it = make(), ids = (0..<30).map { _ in UUID() }
+        await it.turnOn(since: at(-1))
+        await it.take(ids.enumerated().map { heard(one, title: "Book \($0.offset)", id: $0.element) }, now: at(60), zone: "UTC")
+        try await it.send(now: at(60))
+        #expect(await server.spans().count == 30)
+        await it.take(ids.enumerated().map { heard(two, title: "Book \($0.offset)", id: $0.element) }, now: at(70), zone: "UTC")
+        await server.clearCalls()
+        try await it.send(now: at(70))
+        #expect(await server.calls.count { $0.hasPrefix("GET") } == 1)
+        #expect(await server.spans().count == 60)
     }
 
     @Test func theLastThirtyDaysAreCountedBeforeAnythingIsTurnedOn() async throws {

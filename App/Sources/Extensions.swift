@@ -38,6 +38,8 @@ struct SettingsSection {
     var marksByHand: [@MainActor (Model) -> [SettingsRow]] = []
     /// Called when marks of a book have been kept, for anything that sends them on by itself.
     var onKept: [(Model, Book) async -> Void] = []
+    /// Called before books are joined into one, or one is split: the books there were, and the ones there will be.
+    var onRemade: [(Model, [UUID], [Book]) async -> Void] = []
     /// Ways to fetch a book that is in no linked folder, such as one on a server. Each is given the book and the folder its files go in,
     /// and answers nil when the book is not its own. It may fill in the book's files first; it throws a `FetchProblem` to say why it could not.
     var fetchers: [(Model, Book, URL) async throws -> (size: Int64, modified: Date?)?] = []

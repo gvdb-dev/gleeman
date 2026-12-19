@@ -44,6 +44,7 @@ extension Model {
             if !files.fileExists(atPath: home.appending(path: "cover.jpg").path) { try? files.moveItem(at: from.appending(path: "cover.jpg"), to: home.appending(path: "cover.jpg")) }
             try? files.removeItem(at: from)
         }
+        for told in extensions.onRemade { await told(self, parts.map(\.id), [joined]) }
         try? await library.replace(parts.map(\.id), with: [joined])
         for part in parts { forgetCover(part.id) }
         await log.write("books joined", ["files": String(joined.files.count)])
@@ -88,6 +89,7 @@ extension Model {
             try? files.moveItem(at: home.appending(path: file.name), to: to.appending(path: file.name))
             try? files.copyItem(at: home.appending(path: "cover.jpg"), to: to.appending(path: "cover.jpg"))
         }
+        for told in extensions.onRemade { await told(self, [book.id], parts) }
         try? await library.replace([book.id], with: parts)
         forgetCover(book.id)
         await log.write("book split", ["files": String(parts.count)])
