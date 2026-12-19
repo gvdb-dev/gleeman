@@ -1,0 +1,490 @@
+import Foundation
+
+/// A name the listener kept while listening, with the place at the press.
+public struct CastKept: Codable, Hashable, Sendable {
+    public var at: Double
+    public var spelling: String
+}
+
+/// A line the listener put right: these mentions are someone else's, or no one's when `to` is nil.
+public struct CastLineFix: Codable, Hashable, Sendable {
+    public var times: [Double]
+    /// The spelling said at each time, before the fix.
+    public var said: [String]
+    public var to: String?
+    /// The kept places that go with the line.
+    public var kept: [CastKept] = []
+}
+
+/// What a join or split changed besides itself.
+struct CastReplaced: Codable, Equatable, Sendable {
+    struct Part: Codable, Equatable, Sendable {
+        var names: [String: String] = [:]
+        var merged: [[String]] = []
+        var split: [[String]] = []
+        var namedFrom: [[String]] = []
+    }
+    var gone = Part()
+    var added = Part()
+}
+
+/// What one person is to another, as the listener says.
+public enum CastTieKind: String, Codable, Sendable, CaseIterable {
+    case friend, married, partner, parent, child, sibling, niece, aunt, worksFor, boss, worksWith, against
+
+    /// The ones offered. The two left out are the other sides of "niece or nephew" and "works for".
+    public static let offered: [CastTieKind] = [.friend, .married, .partner, .parent, .child, .sibling, .niece, .worksFor, .worksWith, .against]
+
+    /// On a button.
+    public var title: String {
+        switch self {
+        case .friend: "Friend"
+        case .married: "Married to"
+        case .partner: "Partner"
+        case .parent: "Parent"
+        case .child: "Child"
+        case .sibling: "Sibling"
+        case .niece: "Niece or nephew"
+        case .aunt: "Aunt or uncle"
+        case .worksFor: "Works for"
+        case .boss: "Boss"
+        case .worksWith: "Works with"
+        case .against: "Against"
+        }
+    }
+
+    /// Before the other person's name: "niece or nephew of" Brandt.
+    public var label: String {
+        switch self {
+        case .married, .worksFor, .worksWith, .against: title.lowercased()
+        default: title.lowercased() + " of"
+        }
+    }
+
+    /// The same link from the other side.
+    public var other: CastTieKind {
+        switch self {
+        case .parent: .child
+        case .child: .parent
+        case .niece: .aunt
+        case .aunt: .niece
+        case .worksFor: .boss
+        case .boss: .worksFor
+        default: self
+        }
+    }
+}
+
+/// A link the listener named: the person with spelling `a` is `kind` (or, in their own words, `word`) to the one with `b`.
+public struct CastTie: Codable, Hashable, Sendable {
+    public var a: String
+    public var b: String
+    public var kind: CastTieKind?
+    public var word: String
+}
+
+/// Someone a person is linked to: by a link the listener named, or by two or more scenes shared.
+public struct CastLinked: Equatable, Sendable, Identifiable {
+    public var id: Int
+    public var name: String
+    /// How many heard scenes they share.
+    public var scenes: Int
+    /// The link the listener named, read from this person's side, and whether it goes before a name ("works for") or stands
+    /// alone (their own words).
+    public var label: String?
+    public var kind: CastTieKind?
+    /// The first time they were heard together: the line where the second of them is named.
+    public var together: CastPassage?
+
+    /// "Niece or nephew of Brandt", "Lodger", or "Often together".
+    public var phrase: String {
+        guard let label, let first = label.first else { return scenes > 0 ? "Often together" : "" }
+        let said = first.uppercased() + label.dropFirst()
+        return kind == nil ? said : "\(said) \(name)"
+    }
+}
+
+/// One fix, for the list that undoes them.
+public enum CastFix: Hashable, Sendable {
+    case name(String)
+    case merge([String])
+    case split([String])
+    case line(CastLineFix)
+    case hide([String])
+
+    /// What its date is kept by.
+    var key: String {
+        switch self {
+        case .name(let s): "name:" + s
+        case .merge(let g): "merge:" + g.sorted().joined(separator: "|")
+        case .split(let g): "split:" + g.sorted().joined(separator: "|")
+        case .line(let f): "line:" + f.times.map { String(format: "%.2f", $0) }.joined(separator: "|") + ":" + (f.to ?? "")
+        case .hide(let g): "hide:" + g.sorted().joined(separator: "|")
+        }
+    }
+}
+
+/// A fix in words, with when it was made.
+public struct CastFixLine: Equatable, Sendable, Identifiable {
+    public var fix: CastFix
+    public var text: String
+    public var when: Date?
+    public var id: CastFix { fix }
+}
+
+extension CastEdits {
+    // MARK: Keeping a name
+
+    /// Keeps the place for this name. Someone not in Cast joins it; someone taken out as not a person comes back.
+    public mutating func keep(_ spelling: String, at place: Double) {
+        let spelling = Self.typed(spelling)
+        guard !spelling.isEmpty else { return }
+        for i in lines.indices { lines[i].kept.removeAll { $0 == CastKept(at: place, spelling: spelling) } }
+        hidden.removeAll { $0.contains(spelling) }
+        if !kept.contains(where: { $0.spelling == spelling && abs($0.at - place) < 1 }) { kept.append(CastKept(at: place, spelling: spelling)) }
+    }
+
+    /// A typed name as the story writes names: "Jean-Paul" is "Jean Paul", and a curly apostrophe is a straight one.
+    static func typed(_ name: String) -> String {
+        let marks = name.replacingOccurrences(of: "\u{2019}", with: "'")
+        let letters = marks.drop { !$0.isLetter && !$0.isNumber }
+        let end = letters.lastIndex { $0.isLetter || $0.isNumber }.map { letters.index(after: $0) } ?? letters.startIndex
+        return letters[..<end].split { $0 == "-" || $0.isWhitespace }.joined(separator: " ")
+    }
+
+    /// The names the edits bring that none of these people has.
+    func missing(from people: [Person]) -> [String] {
+        var seen = Set(people.flatMap(\.spellings.keys)), out: [String] = []
+        for name in kept.map(\.spelling) + lines.compactMap(\.to) where seen.insert(name).inserted { out.append(name) }
+        return out
+    }
+
+    /// Every use of the names the story does not have, in the words: where each starts.
+    func uses(in words: [TimedWord], people: [Person]) -> [String: [Double]] {
+        let names = missing(from: people).map { (name: $0, parts: Spelling.words($0)) }.filter { !$0.parts.isEmpty }
+        guard !names.isEmpty else { return [:] }
+        let firsts = Set(names.map(\.parts[0])), longest = names.map(\.parts.count).max() ?? 1
+        var out: [String: [Double]] = [:]
+        for i in words.indices {
+            // "Jean-Paul's" is said as Jean and Paul.
+            let here = Spelling.words(Spelling.bare(words[i].text))
+            guard here.contains(where: firsts.contains) else { continue }
+            let next = words[(i + 1)...].prefix(longest - 1).flatMap { Spelling.words(Spelling.bare($0.text)) }, all = here + next
+            for n in names where here.indices.contains(where: { all[$0...].starts(with: n.parts) }) { out[n.name, default: []].append(words[i].start) }
+        }
+        return out
+    }
+
+    /// These people and those the edits bring.
+    func adding(to people: [Person], uses: [String: [Double]]) -> [Person] {
+        var out = people, id = (people.map(\.id).max() ?? 0) + 1
+        for name in missing(from: people) {
+            let said = uses[name] ?? []
+            // The press comes just after the name: with that use found, the press is not another.
+            let presses = kept.filter { $0.spelling == name }.map(\.at).filter { at in !said.contains { $0 <= at + 0.5 && $0 >= at - keptReach } }
+            let times = (said + presses).sorted()
+            var p = Person(id: id, name: name, spellings: [name: max(1, times.count)], mentions: times, narrator: false, narrated: [], mentionSpellings: times.map { _ in name })
+            p.sure = Set(presses)
+            out.append(p)
+            id += 1
+        }
+        return out
+    }
+
+    /// The lines put right, then each person's kept places, then those taken out.
+    func finish(_ people: [Person]) -> [Person] {
+        var out = people
+        for fix in lines {
+            var moved: [Double] = []
+            for (t, s) in zip(fix.times, fix.said) {
+                guard let i = out.firstIndex(where: { $0.spellings[s] != nil }), CastEdits.said(out[i]).contains(s) else { continue }
+                let said = CastEdits.said(out[i])
+                guard let m = out[i].mentions.indices.filter({ said[$0] == s && abs(out[i].mentions[$0] - t) < 0.6 })
+                    .min(by: { abs(out[i].mentions[$0] - t) < abs(out[i].mentions[$1] - t) }) else { continue }
+                moved.append(out[i].mentions.remove(at: m))
+                out[i].mentionSpellings = said
+                out[i].mentionSpellings.remove(at: m)
+                out[i].spellings[s] = max(1, (out[i].spellings[s] ?? 1) - 1)
+            }
+            guard let to = fix.to, !moved.isEmpty, let i = out.firstIndex(where: { $0.spellings[to] != nil }) else { continue }
+            let all = (Array(zip(out[i].mentions, CastEdits.said(out[i]))) + moved.map { ($0, to) }).sorted { ($0.0, $0.1) < ($1.0, $1.1) }
+            out[i].mentions = all.map(\.0)
+            out[i].mentionSpellings = all.map(\.1)
+            out[i].spellings[to] = out[i].mentionSpellings.filter { $0 == to }.count
+            out[i].sure.formUnion(moved)
+        }
+        var places: [CastKept?] = kept
+        for fix in lines where !fix.kept.isEmpty {
+            for i in places.indices {
+                if let k = places[i], fix.kept.contains(k) { places[i] = fix.to.map { CastKept(at: k.at, spelling: $0) } }
+            }
+        }
+        for k in places.compactMap(\.self) { if let i = out.firstIndex(where: { $0.spellings[k.spelling] != nil }) { out[i].kept.append(k) } }
+        // Only the spellings taken out go: the story may since have found that one of them is also someone who stays.
+        for group in hidden.map(Set.init) {
+            out = out.compactMap { p in group.isDisjoint(with: p.spellings.keys) ? p : take(group, from: p).rest }
+        }
+        return out
+    }
+
+    // MARK: Putting right
+
+    /// Takes someone out of Cast: not a person.
+    public mutating func hide(_ who: Person) {
+        let group = Self.ordered(who)
+        if !group.isEmpty { hidden.append(group) }
+    }
+
+    /// The mentions of `who` in this line, and the places kept for it, are someone else's, by a spelling of theirs or a new name, or no one's.
+    public mutating func move(_ who: Person, line: CastPassage, to: String?) {
+        let found = zip(who.mentions, Self.said(who)).filter { t, s in (line.range.contains(t) || line.keeps.contains { $0.at == t }) && !s.isEmpty }
+        let to = to.map(Self.typed)
+        guard !found.isEmpty || line.kept, to?.isEmpty != true else { return }
+        if let to { hidden.removeAll { $0.contains(to) } }
+        lines.append(CastLineFix(times: found.map(\.0), said: found.map(\.1), to: to, kept: line.keeps))
+    }
+
+    // MARK: Notes
+
+    public func note(_ who: Person) -> String? {
+        let all = Self.ordered(who).compactMap { notes[$0] }
+        return all.isEmpty ? nil : all.joined(separator: "\n")
+    }
+
+    public mutating func setNote(_ text: String, for who: Person) {
+        for s in who.spellings.keys { notes[s] = nil }
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let lead = Self.ordered(who).first, !text.isEmpty { notes[lead] = text }
+    }
+
+    // MARK: Links
+
+    private static func between(_ a: Person, _ b: Person) -> (CastTie) -> Bool {
+        { t in (a.spellings[t.a] != nil && b.spellings[t.b] != nil) || (a.spellings[t.b] != nil && b.spellings[t.a] != nil) }
+    }
+
+    /// Says what `a` is to `b`, in place of anything said of the two before.
+    public mutating func tie(_ a: Person, to b: Person, _ kind: CastTieKind? = nil, word: String = "") {
+        let word = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let x = Self.ordered(a).first, let y = Self.ordered(b).first, x != y, kind != nil || !word.isEmpty else { return }
+        untie(a, b)
+        ties.append(CastTie(a: x, b: y, kind: kind, word: kind == nil ? word : ""))
+    }
+
+    public mutating func untie(_ a: Person, _ b: Person) { ties.removeAll(where: Self.between(a, b)) }
+
+    /// What `a` is to `b`, as the listener said.
+    func tie(from a: Person, to b: Person) -> (label: String, kind: CastTieKind?)? {
+        guard let t = ties.last(where: Self.between(a, b)) else { return nil }
+        guard let kind = t.kind else { return (t.word, nil) }
+        let k = a.spellings[t.a] != nil ? kind : kind.other
+        return (k.label, k)
+    }
+
+    // MARK: Undoing
+
+    /// Every fix kept, in the order they are made.
+    public var fixes: [CastFix] {
+        names.keys.sorted().map { .name($0) } + merged.map { .merge($0) } + split.map { .split($0) } + lines.map { .line($0) } + hidden.map { .hide($0) }
+    }
+
+    /// The edits with this one undone.
+    public func without(_ fix: CastFix) -> CastEdits {
+        var out = self
+        switch fix {
+        case .name(let s): out.names[s] = nil
+        case .merge(let g): out.merged.removeAll { $0 == g }
+        case .split(let g): out.split.removeAll { $0 == g }
+        case .line(let f): out.lines.removeAll { $0 == f }
+        case .hide(let g): out.hidden.removeAll { $0 == g }
+        }
+        out.when[fix.key] = nil
+        if let r = out.replaced.removeValue(forKey: fix.key) { out.bringBack(r) }
+        return out
+    }
+
+    /// Dates the fixes made since the last time.
+    public mutating func stamp(_ now: Date = .now) {
+        for k in fixes.map(\.key) where when[k] == nil { when[k] = now }
+    }
+
+    /// Keeps what a join or split of these spellings changed besides itself.
+    mutating func remember(_ old: CastEdits, made: Set<String>) {
+        let new = fixes.last { f in
+            switch f {
+            case .merge(let g): Set(g) == made && !old.merged.contains(g)
+            case .split(let g): Set(g) == made && !old.split.contains(g)
+            default: false
+            }
+        }
+        guard let new else { return }
+        func part(_ a: CastEdits, without b: CastEdits) -> CastReplaced.Part {
+            CastReplaced.Part(names: a.names.filter { b.names[$0.key] != $0.value }, merged: a.merged.filter { !b.merged.contains($0) && new != .merge($0) },
+                              split: a.split.filter { !b.split.contains($0) && new != .split($0) }, namedFrom: a.namedFrom.filter { !b.namedFrom.contains($0) })
+        }
+        replaced[new.key] = CastReplaced(gone: part(old, without: self), added: part(self, without: old))
+    }
+
+    private mutating func bringBack(_ r: CastReplaced) {
+        for (s, n) in r.added.names where names[s] == n { names[s] = nil }
+        for (s, n) in r.gone.names where names[s] == nil { names[s] = n }
+        // Joins and splits changed again since are left as they are now.
+        guard r.added.merged.allSatisfy(merged.contains), r.added.split.allSatisfy(split.contains) else { return }
+        merged = merged.filter { !r.added.merged.contains($0) } + r.gone.merged.filter { !merged.contains($0) }
+        split = split.filter { !r.added.split.contains($0) } + r.gone.split.filter { !split.contains($0) }
+        namedFrom = namedFrom.filter { !r.added.namedFrom.contains($0) } + r.gone.namedFrom.filter { !namedFrom.contains($0) }
+    }
+}
+
+/// How long before the press a name counts as the one meant.
+let keptReach = 35.0
+
+/// Those the listener took out, to put back, by the name they had: not people, and anyone whose every line was taken out.
+/// `members` is everyone in Cast now. Only what was heard is told.
+public func castTakenOut(story: Story, listened: Listened, place: Double, edits: CastEdits, words: [TimedWord]?, members: [CastEntry]) -> [CastFixLine] {
+    let cut = edits.lines.filter { f in f.to == nil && !members.contains { m in f.sources.contains { m.person.spellings[$0] != nil } } }
+    guard !edits.hidden.isEmpty || !cut.isEmpty else { return [] }
+    var whole = edits
+    whole.hidden = []
+    whole.lines.removeAll(where: cut.contains)
+    let all = castEntries(story, listened: listened, place: place, edits: whole, words: words, passages: false)
+    var seen = Set<String>(), out: [CastFixLine] = []
+    for (fix, group) in edits.hidden.map({ (CastFix.hide($0), $0) }) + cut.map({ (CastFix.line($0), $0.sources) }) {
+        guard let who = all.first(where: { p in group.contains { s in p.spellings.contains { $0.spelling == s } } }) else { continue }
+        // The name shown, unless they are now also someone who stays: then the spelling taken out.
+        let stays = members.contains { m in !Set(m.person.spellings.keys).isDisjoint(with: who.person.spellings.keys) }
+        let name = stays ? who.spellings.first { group.contains($0.spelling) }?.spelling ?? who.person.name : who.person.name
+        if seen.insert(name).inserted { out.append(CastFixLine(fix: fix, text: name, when: edits.when[fix.key])) }
+    }
+    return out
+}
+
+extension CastLineFix {
+    /// The spellings the line was under.
+    var sources: [String] { said + kept.map(\.spelling) }
+}
+
+/// The fixes that made this person what they are in Cast, newest first, in words made only from what was heard.
+public func castFixes(_ who: Person, story: Story, listened: Listened, place: Double, edits: CastEdits, words: [TimedWord]?) -> [CastFixLine] {
+    let mine = Set(who.spellings.keys), lead = CastEdits.ordered(who).first
+    func holders(_ e: CastEdits) -> [Person] {
+        castEntries(story, listened: listened, place: place, edits: e, words: words, passages: false).map(\.person)
+    }
+    let now = holders(edits), heard = Heard(stretches: listened.upTo(place), place: place)
+    func name(_ spelling: String) -> String { now.first { $0.spellings[spelling] != nil }?.name ?? spelling }
+    func said(_ names: [String]) -> String { ListFormatter.localizedString(byJoining: names) }
+    var out: [CastFixLine] = []
+    for fix in edits.fixes {
+        var text: String?
+        switch fix {
+        case .name(let s):
+            if mine.contains(s), let to = edits.names[s], who.name == to { text = "Renamed to \(to)" }
+        case .merge(let g), .split(let g):
+            guard !mine.isDisjoint(with: g) else { continue }
+            let before = holders(edits.without(fix)).filter { !mine.isDisjoint(with: $0.spellings.keys) }
+            // The ones this person is not named after; under a name that was typed, the ones without the most said spelling.
+            let named = before.contains { $0.name == who.name }
+            let others = before.filter { p in named ? p.name != who.name : lead.map { p.spellings[$0] == nil } ?? true }.map(\.name)
+            if !others.isEmpty {
+                text = "Joined with \(said(others))"
+            } else if let whole = before.first, !Set(whole.spellings.keys).isSubset(of: mine) {
+                let rest = now.filter { p in p.id != who.id && !Set(p.spellings.keys).isDisjoint(with: whole.spellings.keys) }.map(\.name)
+                if !rest.isEmpty { text = "Split from \(said(rest))" }
+            }
+        case .line(let f):
+            guard (f.times + f.kept.map(\.at)).contains(where: heard.has) else { continue }
+            if let to = f.to, mine.contains(to) {
+                text = f.sources.first.map { "A line moved here from \(name($0))" }
+            } else if f.sources.contains(where: mine.contains) {
+                text = f.to.map { "A line moved to \(name($0))" } ?? "A line taken out"
+            }
+        case .hide: break
+        }
+        if let text { out.append(CastFixLine(fix: fix, text: text, when: edits.when[fix.key])) }
+    }
+    return out.enumerated().sorted { a, b in
+        let x = a.element.when ?? .distantPast, y = b.element.when ?? .distantPast
+        return x != y ? x > y : a.offset > b.offset
+    }.map(\.element)
+}
+
+/// A name said in the last half minute, offered when the listener keeps one.
+public struct JustHeard: Equatable, Sendable, Identifiable {
+    /// The name to show.
+    public var name: String
+    /// The spelling it is kept by.
+    public var spelling: String
+    /// The sentence it was said in.
+    public var text: String
+    /// In the story already.
+    public var known: Bool
+    public var at: Double
+    public var id: String { spelling }
+}
+
+/// The names said in the 30 seconds before `place`, newest first, each person once: the story's people, then names only the
+/// tagger or a capital inside a sentence gives away. `shown` is what each person is called in Cast, by id.
+public func justHeard(_ words: [TimedWord], people: [Person], shown: [Int: String] = [:], listened: Listened, place: Double, within: Double = 30,
+                      tag: ([StoryNames.Line]) -> [NameHit] = StoryNames.hits) -> [JustHeard] {
+    let heard = Heard(stretches: listened.upTo(place), place: place)
+    let near = words.filter { $0.start >= place - within && heard.has($0.start) }
+    guard !near.isEmpty else { return [] }
+    let sentences = heard.sentences(near), tokens = near.map { Spelling.bare($0.text) }
+    var taken = Set<Int>(), found: [(key: String, item: JustHeard)] = []
+    func sentence(_ t: Double) -> String { sentences.last { $0.start <= t + 0.001 }?.text ?? "" }
+    func places(_ parts: [String]) -> [Int] {
+        guard let first = parts.first else { return [] }
+        return tokens.indices.filter { i in
+            tokens[i] == first && i + parts.count <= tokens.count
+                && parts.indices.allSatisfy { tokens[i + $0] == parts[$0] && !taken.contains(i + $0) }
+        }
+    }
+    let known = people.flatMap { p in p.spellings.keys.map { (person: p, spelling: $0, parts: Spelling.words($0)) } }
+        .sorted { ($0.parts.count, $0.person.mentions.count, $1.spelling) > ($1.parts.count, $1.person.mentions.count, $0.spelling) }
+    for k in known {
+        for i in places(k.parts) {
+            taken.formUnion(i..<(i + k.parts.count))
+            let name = shown[k.person.id] ?? (k.person.typedName ? k.person.name : k.spelling), at = near[i].start
+            found.append(("\(k.person.id)", JustHeard(name: name, spelling: k.spelling, text: sentence(at), known: true, at: at)))
+        }
+    }
+    let hits = tag(heard.lines(near))
+    for hit in hits where hit.kind == .person {
+        let name = Spelling.clean(hit.name), parts = Spelling.words(name)
+        for i in places(parts) where parts[0].first?.isUppercase == true && !StoryPeople.nation.search(name) {
+            taken.formUnion(i..<(i + parts.count))
+            found.append((name, JustHeard(name: name, spelling: name, text: sentence(near[i].start), known: false, at: near[i].start)))
+        }
+    }
+    // A capital inside a sentence that neither the story nor the tagger has a word for.
+    let elsewhere = Set(hits.filter { $0.kind != .person }.flatMap { Spelling.words(Spelling.clean($0.name)) })
+    // Asked only of the few words that get this far: the whole book is looked through for each.
+    func alsoLower(_ t: String) -> Bool {
+        let low = t.lowercased()
+        return words.contains { $0.text.hasPrefix(low) && Spelling.bare($0.text) == low }
+    }
+    for i in tokens.indices.dropFirst() where !taken.contains(i) {
+        let t = tokens[i], before = near[i - 1].text.last
+        guard t.count >= 3, t.first?.isUppercase == true, !Spelling.isUpper(t), before.map({ $0.isLetter || $0 == "," }) == true,
+              !elsewhere.contains(t), !starters.contains(t), !calendar.contains(t), !StoryPeople.nation.search(t), !alsoLower(t) else { continue }
+        found.append((t, JustHeard(name: t, spelling: t, text: sentence(near[i].start), known: false, at: near[i].start)))
+    }
+    var seen = Set<String>()
+    return found.sorted { $0.item.at > $1.item.at }.filter { seen.insert($0.key).inserted }.map(\.item)
+}
+
+/// Words that start a sentence, so a lost full stop does not make one a name.
+private let starters: Set<String> = ["The", "And", "But", "Then", "When", "Where", "While", "What", "Who", "Why", "How", "That", "This", "There", "These", "Those",
+                                     "She", "They", "You", "His", "Her", "Their", "Its", "Our", "Your", "Not", "Nobody", "Someone", "Maybe", "Perhaps",
+                                     "Yes", "Well", "Now", "Because", "After", "Before", "Once", "For", "With", "From", "Was", "Were", "Had", "Did"]
+
+private let calendar: Set<String> = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "January", "February", "March", "April",
+                                     "June", "July", "August", "September", "October", "November", "December", "Christmas", "Easter", "God"]
+
+/// Where people sit round the one in the middle of the map: the first at the top, then clockwise, one from the middle.
+public func castMapPlaces(_ n: Int) -> [(x: Double, y: Double)] {
+    (0..<max(0, n)).map { i in
+        let a = 2 * Double.pi * Double(i) / Double(n)
+        return (sin(a), -cos(a))
+    }
+}

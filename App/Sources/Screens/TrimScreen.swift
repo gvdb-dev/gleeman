@@ -375,9 +375,11 @@ private struct WordFrames: PreferenceKey {
     static func reduce(value: inout [Int: Anchor<CGRect>], nextValue: () -> [Int: Anchor<CGRect>]) { value.merge(nextValue()) { $1 } }
 }
 
-/// Words set one after another and wrapped, like a line of text, so each can be touched on its own.
-private struct Flow: Layout {
+/// Views set one after another and wrapped, like a line of text: words that can each be touched, or a row of buttons.
+struct Flow: Layout {
+    /// The space between lines, and between views on a line.
     var line: CGFloat
+    var gap: CGFloat = 0
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         set(subviews, in: proposal.width ?? 320).size
@@ -393,13 +395,13 @@ private struct Flow: Layout {
         var points: [CGPoint] = [], x: CGFloat = 0, y: CGFloat = 0, tall: CGFloat = 0
         for view in subviews {
             let size = view.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width + 6 {
+            if x > 0, x + size.width > width + (gap == 0 ? 6 : 0) {
                 x = 0
                 y += tall + line
                 tall = 0
             }
             points.append(CGPoint(x: x, y: y))
-            x += size.width
+            x += size.width + gap
             tall = max(tall, size.height)
         }
         return (points, CGSize(width: width, height: y + tall))

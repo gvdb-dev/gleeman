@@ -4,30 +4,73 @@ import SwiftUI
 /// What Cast is made from for a book: who's who so far, with the listener's edits made, from what was heard before the place.
 struct CastLoad: Sendable {
     var state: CastState
+    /// Only the people the listener kept by hand show: the book rule has not decided yet.
+    var keptOnly = false
     /// Everyone heard so far, with their passages and spellings, all made here off the main actor.
     var members: [CastEntry]
+    /// Those taken out, by the name they had, to put back.
+    var takenOut: [CastFixLine] = []
     /// The story's people before the edits, which the edits are made against.
-    var people: [Person]
+    var story: Story
     var edits: CastEdits
+    var listened: Listened
     var place: Double
+    var people: [Person] { story.people }
 
     /// Reads the book's story, edits and heard words off the main actor, and makes everything Cast shows. `passages` only for
     /// the Cast screen itself: the Chapters row needs the count alone.
     @concurrent nonisolated static func load(folder: URL, listened: Listened, place: Double, showCast: Bool?, passages: Bool) async -> CastLoad {
-        let story = Story.read(folder.appending(path: Story.fileName))
+        let found = Story.read(folder.appending(path: Story.fileName))
         let edits = CastEdits.read(folder.appending(path: CastEdits.fileName))
-        let state = castState(showCast: showCast, kind: story?.kind)
-        var members: [CastEntry] = []
-        if let story, state == .shown {
-            let words = HeardWords.read(folder.appending(path: HeardWords.fileName))?.words
-            members = castEntries(story, listened: listened, place: place, edits: edits, words: words, passages: passages)
+        let state = castState(showCast: showCast, kind: found?.kind)
+        let story = found ?? Story(people: [], scenes: [], links: [], kind: .undecided, madeFrom: 0, music: false)
+        // Names kept by hand show at once; the rest of Cast waits for the book rule.
+        let keptOnly = state == .reading && !edits.kept.isEmpty
+        var out = CastLoad(state: keptOnly ? .shown : state, keptOnly: keptOnly, members: [], story: story, edits: edits, listened: listened, place: place)
+        guard out.state == .shown else { return out }
+        let words = HeardWords.read(folder.appending(path: HeardWords.fileName))?.words
+        out.members = castEntries(story, listened: listened, place: place, edits: edits, words: words, passages: passages)
+        if keptOnly {
+            out.members.removeAll { $0.person.kept.isEmpty }
+            let shown = Set(out.members.map(\.person.id))
+            for i in out.members.indices {
+                out.members[i].linked.removeAll { !shown.contains($0.id) }
+                out.members[i].often.removeAll { !shown.contains($0.id) }
+            }
         }
-        return CastLoad(state: state, members: members, people: story?.people ?? [], edits: edits, place: place)
+        if passages { out.takenOut = castTakenOut(story: story, listened: listened, place: place, edits: edits, words: words, members: out.members) }
+        return out
     }
 
-    /// Keeps these edits beside the book's story, off the main actor.
-    @concurrent nonisolated static func save(_ edits: CastEdits, folder: URL) async {
-        try? edits.write(to: folder.appending(path: CastEdits.fileName))
+    /// The fixes that made this person, off the main actor.
+    @concurrent nonisolated func fixes(of who: Person, folder: URL) async -> [CastFixLine] {
+        castFixes(who, story: story, listened: listened, place: place, edits: edits, words: HeardWords.read(folder.appending(path: HeardWords.fileName))?.words)
+    }
+
+    /// The last change asked for in each book, which the next one waits for.
+    @MainActor private static var saving: [UUID: Task<Void, Never>] = [:]
+
+    /// Makes a change to the edits kept with a book, one after another and always on what the file holds, so no two lose each other.
+    /// The catch-up is made again, so the card and Where Was I? use it.
+    @MainActor static func change(_ model: Model, _ book: Book, _ edit: @escaping @MainActor (inout CastEdits) -> Void) async {
+        let url = model.library.folder(for: book.id).appending(path: CastEdits.fileName), before = saving[book.id]
+        let task = Task {
+            await before?.value
+            var edits = await Task.detached { CastEdits.read(url) }.value
+            edit(&edits)
+            edits.stamp()
+            let made = edits
+            let why = await Task.detached { () -> String? in
+                do { try made.write(to: url); return nil } catch { return "\(error)" }
+            }.value
+            if let why { return await model.log.write("cast edit failed", ["why": why]) }
+            await model.log.write("cast edited", ["names": String(made.names.count), "merged": String(made.merged.count), "split": String(made.split.count),
+                                                  "taken out": String(made.hidden.count), "lines": String(made.lines.count), "kept": String(made.kept.count),
+                                                  "notes": String(made.notes.count), "links": String(made.ties.count)])
+        }
+        saving[book.id] = task
+        await task.value
+        if let open = model.player.book, open.id == book.id { await model.comeback.prepare(model, open, again: true) }
     }
 }
 
@@ -51,9 +94,9 @@ struct WhereWasIWithCast: View {
     }
 }
 
-/// Cast: who's who so far, from the book's own words. The list, most named first; a person's page with the passages they were
-/// named in and who they were often with; and Rename, Merge with… and Split…, kept with the book. Only what was heard, before
-/// the place, ever shows.
+/// Cast: who's who so far, from the book's own words. The list, most named first; a person's page with the listener's note,
+/// who they are linked to and the passages they were named in; the map; and Fix…, which keeps every correction with the book.
+/// Only what was heard, before the place, ever shows.
 struct CastScreen: View {
     let model: Model
     let book: Book
@@ -63,16 +106,36 @@ struct CastScreen: View {
     /// Closes the sheet, after a jump, so the way back shows on the cover.
     let done: () -> Void
 
+    /// A page opened from the list: a person, or the map round them, each by one of their spellings.
+    private enum Step: Hashable {
+        case person(String), map(String)
+        var key: String { switch self { case .person(let k), .map(let k): k } }
+    }
+
     @State private var load: CastLoad?
-    /// The people opened, each by one of their spellings, the one showing last.
-    @State private var trail: [String] = []
+    @State private var reading = 0
+    /// The pages opened, the one showing last.
+    @State private var trail: [Step] = []
     @State private var sheet: Sheet?
+    /// What to open once the sheet showing has gone.
+    @State private var next: (() -> Void)?
     @State private var renaming = false
     @State private var newName = ""
 
-    enum Sheet: String, Identifiable {
-        case split, merge
-        var id: String { rawValue }
+    private enum Sheet: Identifiable {
+        case fix, split, merge, note, who(Double), pick, link(Int), move(CastPassage)
+        var id: String {
+            switch self {
+            case .fix: "fix"
+            case .split: "split"
+            case .merge: "merge"
+            case .note: "note"
+            case .who: "who"
+            case .pick: "pick"
+            case .link(let id): "link \(id)"
+            case .move(let line): "move \(line.at)"
+            }
+        }
     }
 
     var body: some View {
@@ -80,19 +143,19 @@ struct CastScreen: View {
             if let load {
                 if load.state != .shown {
                     VStack(alignment: .leading, spacing: 0) {
-                        header("Cast", book.title)
+                        header("Cast", book.title) { if load.state == .reading { plus } }
                         Text("Still reading this book. Cast is ready after about an hour of it.")
                             .font(.system(size: 16)).foregroundStyle(.secondary).padding(.horizontal, 22).padding(.top, 18)
                         Spacer()
                     }
-                } else if let key = trail.last, let member = member(key, in: load) {
-                    page(member, load)
+                } else if let step = trail.last, let member = member(step.key, in: load) {
+                    if case .map = step { map(member, load) } else { page(member, load) }
                 } else {
                     list(load)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    header("Cast", book.title)
+                    header("Cast", book.title) {}
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -101,67 +164,118 @@ struct CastScreen: View {
         .background(Theme.ground)
         .task(id: book.id) {
             await reload()
-            if let start, let load, member(start, in: load) != nil { trail = [start] }
+            if let start, let load, member(start, in: load) != nil { trail = [.person(start)] }
         }
-        .sheet(item: $sheet) { which in
-            if let load, let key = trail.last, let member = member(key, in: load) {
-                Group {
-                    if which == .split {
-                        SplitSheet(model: model, book: book, member: member, load: load) { spellings, name in
-                            var edits = load.edits
-                            edits.split(spellings, from: member.person, named: name, people: load.people)
-                            // The page stays with the person the spellings were taken from.
-                            let kept = member.person.spellings.filter { !spellings.contains($0.key) }
-                            if let key = kept.max(by: { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key })?.key { trail[trail.count - 1] = key }
-                            // Held at once, so a second edit made before this one is saved builds on it.
-                self.load?.edits = edits
-                Task { await save(edits) }
-                            sheet = nil
-                        }
-                    } else {
-                        MergeSheet(member: member, load: load, chapters: book.chapters) { into in
-                            var edits = load.edits
-                            edits.merge(member.person, into: into.person, people: load.people)
-                            if let key = lead(into.person) { trail[trail.count - 1] = key }
-                            // Held at once, so a second edit made before this one is saved builds on it.
-                self.load?.edits = edits
-                Task { await save(edits) }
-                            sheet = nil
-                        }
-                    }
-                }
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-            }
+        .sheet(item: $sheet, onDismiss: { next?(); next = nil }) { which in
+            if let load { sheetView(which, load).presentationDragIndicator(.visible) }
         }
         .alert("Rename", isPresented: $renaming) {
             TextField("Name", text: $newName).autocorrectionDisabled().textInputAutocapitalization(.words)
             Button("Cancel", role: .cancel) {}
             Button("Rename") {
-                guard let load, let key = trail.last, let member = member(key, in: load) else { return }
-                var edits = load.edits
-                edits.rename(member.person, to: newName)
-                // Held at once, so a second edit made before this one is saved builds on it.
-                self.load?.edits = edits
-                Task { await save(edits) }
+                guard let load, let key = trail.last?.key, let member = member(key, in: load) else { return }
+                change { $0.rename(member.person, to: newName) }
             }
         }
     }
 
-    // MARK: Loading and keeping
+    // MARK: Sheets
 
-    private func reload() async {
-        let records = await Comeback.records(model, book), open = model.player.book
-        load = await CastLoad.load(folder: model.library.folder(for: book.id), listened: records.listened, place: records.place,
-                                   showCast: (open?.id == book.id ? open?.showCast : nil) ?? book.showCast, passages: true)
+    @ViewBuilder private func sheetView(_ which: Sheet, _ load: CastLoad) -> some View {
+        if case .who(let place) = which {
+            WhoSheet(model: model, book: book, place: place, playing: model.player.book?.id == book.id && model.player.isPlaying) { spelling, at in
+                change { $0.keep(spelling, at: at) }
+                sheet = nil
+            }
+        } else if let key = trail.last?.key, let member = member(key, in: load) {
+            let who = member.person, others = load.members.filter { $0.person.id != who.id }
+            switch which {
+            case .who: EmptyView()
+            case .fix:
+                FixSheet(member: member, load: load, folder: model.library.folder(for: book.id), alone: others.isEmpty) { act in
+                    switch act {
+                    case .rename: then { newName = who.name; renaming = true }
+                    case .merge: then { sheet = .merge }
+                    case .split: then { sheet = .split }
+                    case .link: then { sheet = .pick }
+                    case .hide:
+                        change { $0.hide(who) }
+                        trail.removeLast()
+                        sheet = nil
+                    case .undo(let fix):
+                        change { $0 = $0.without(fix) }
+                    }
+                }
+            case .split:
+                SplitSheet(model: model, book: book, member: member, load: load) { spellings, name in
+                    // The page stays with the person the spellings were taken from.
+                    let kept = who.spellings.filter { !spellings.contains($0.key) }
+                    if let key = kept.max(by: { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key })?.key { trail[trail.count - 1] = .person(key) }
+                    change { $0.split(spellings, from: who, named: name, people: load.people) }
+                    sheet = nil
+                }
+            case .merge:
+                MergeSheet(member: member, load: load, chapters: book.chapters) { into in
+                    if let key = lead(into.person) { trail[trail.count - 1] = .person(key) }
+                    change { $0.merge(who, into: into.person, people: load.people) }
+                    sheet = nil
+                }
+            case .note:
+                NoteSheet(name: who.name, note: member.note ?? "") { text in
+                    change { $0.setNote(text, for: who) }
+                    sheet = nil
+                }
+            case .pick:
+                PersonPicker(title: "Link \(who.name) to\u{2026}", sub: "Pick someone. Next, say what \(who.name) is to them.", people: others, typed: false) { found, _ in
+                    if let found { then { sheet = .link(found.person.id) } }
+                }
+            case .link(let id):
+                if let other = others.first(where: { $0.person.id == id }) {
+                    LinkSheet(model: model, book: book, a: member, b: other) { kind, word in
+                        change { if kind == nil && word.isEmpty { $0.untie(who, other.person) } else { $0.tie(who, to: other.person, kind, word: word) } }
+                        sheet = nil
+                    }
+                }
+            case .move(let line):
+                PersonPicker(title: "Who is it here?", sub: "Only this line moves. The others stay with \(who.name).", people: others, typed: true) { found, name in
+                    // By a spelling heard, so none from further on shows.
+                    if let to = found.flatMap({ $0.spellings.first?.spelling ?? lead($0.person) }) ?? name { change { $0.move(who, line: line, to: to) } }
+                    sheet = nil
+                }
+            }
+        }
     }
 
-    /// Keeps the edits with the book, shows them, and makes the catch-up again so the card and Where Was I? use the new names.
-    private func save(_ edits: CastEdits) async {
-        await CastLoad.save(edits, folder: model.library.folder(for: book.id))
-        await model.log.write("cast edited", ["names": String(edits.names.count), "merged": String(edits.merged.count), "split": String(edits.split.count)])
-        await reload()
-        if let open = model.player.book, open.id == book.id { await model.comeback.prepare(model, open, again: true) }
+    /// Closes the sheet showing, then does this.
+    private func then(_ act: @escaping () -> Void) {
+        next = act
+        sheet = nil
+    }
+
+    // MARK: Loading and keeping
+
+    /// Reads it all again. Only the newest reading is shown: an older one can end later.
+    private func reload() async {
+        reading += 1
+        let mine = reading
+        let records = await Comeback.records(model, book), open = model.player.book
+        let made = await CastLoad.load(folder: model.library.folder(for: book.id), listened: records.listened, place: records.place,
+                                       showCast: (open?.id == book.id ? open?.showCast : nil) ?? book.showCast, passages: true)
+        guard mine == reading else { return }
+        load = made
+        // Someone with no line left has no page to show, nor a sheet about them.
+        let left = trail.filter { member($0.key, in: made) != nil }
+        if left.count != trail.count {
+            trail = left
+            if sheet != nil { sheet = nil }
+        }
+    }
+
+    private func change(_ edit: @escaping @MainActor (inout CastEdits) -> Void) {
+        Task {
+            await CastLoad.change(model, book, edit)
+            await reload()
+        }
     }
 
     /// The person holding this spelling now.
@@ -174,15 +288,26 @@ struct CastScreen: View {
         p.spellings.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key
     }
 
+    private func open(_ id: Int, in load: CastLoad) {
+        if let found = load.members.first(where: { $0.person.id == id }), let key = lead(found.person) { trail.append(.person(key)) }
+    }
+
     // MARK: The list
+
+    private var plus: some View {
+        Button { Task { sheet = .who(await Comeback.records(model, book).place) } } label: {
+            Image(systemName: "plus").font(.system(size: 15, weight: .semibold)).frame(width: 34, height: 34).background(Theme.field, in: .circle)
+        }
+        .buttonStyle(.plain).accessibilityLabel("Add someone")
+    }
 
     private func list(_ load: CastLoad) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            header("Cast", "\(book.title) · \(peopleSoFar(load.members.count))")
+            header("Cast", "\(book.title) · \(peopleSoFar(load.members.count))") { plus }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(load.members.enumerated()), id: \.offset) { index, member in
-                        Button { if let key = lead(member.person) { trail.append(key) } } label: {
+                        Button { if let key = lead(member.person) { trail.append(.person(key)) } } label: {
                             HStack(spacing: 12) {
                                 Avatar(name: member.person.name)
                                 VStack(alignment: .leading, spacing: 1) {
@@ -197,7 +322,20 @@ struct CastScreen: View {
                         .buttonStyle(.plain)
                         if index < load.members.count - 1 { Divider() }
                     }
-                    Text("From what you\u{2019}ve heard, up to \(placeWords(load.place)).").font(.system(size: 12.5)).foregroundStyle(.secondary).padding(.top, 12)
+                    Text(load.keptOnly ? "The names you kept. The rest of Cast is ready after about an hour of the book."
+                                       : "From what you\u{2019}ve heard, up to \(placeWords(load.place)).")
+                        .font(.system(size: 12.5)).foregroundStyle(.secondary).padding(.top, 12)
+                    if !load.takenOut.isEmpty {
+                        castHeading("Not people").padding(.top, 22)
+                        ForEach(load.takenOut) { out in
+                            HStack {
+                                Text(out.text).font(.system(size: 15.5)).foregroundStyle(.secondary).lineLimit(1)
+                                Spacer(minLength: 6)
+                                smallPill("Put back") { change { $0 = $0.without(out.fix) } }
+                            }
+                            .padding(.vertical, 8)
+                        }
+                    }
                 }
                 .padding(.horizontal, 22).padding(.bottom, 30)
             }
@@ -207,41 +345,67 @@ struct CastScreen: View {
     // MARK: A person
 
     private func page(_ member: CastEntry, _ load: CastLoad) -> some View {
-        let person = member.person
-        let passages = member.passages
-        let others = load.members.filter { $0.person.id != person.id }
+        let person = member.person, passages = member.passages
         return VStack(alignment: .leading, spacing: 0) {
-            header(person.name, "\(times(member.count)) · first heard \(chAt(member.first)) · last heard \(chAt(member.last))", lines: 2)
+            header(person.name, "\(times(member.count)) · first heard \(chAt(member.first))", lines: 2) {
+                if !person.spellings.isEmpty { capsule("Fix\u{2026}") { sheet = .fix } }
+            }
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 8) {
-                        act("Rename") { newName = person.name; renaming = true }
-                        act("Merge with\u{2026}") { sheet = .merge }.disabled(others.isEmpty)
-                        act("Split\u{2026}") { sheet = .split }.disabled(member.spellings.count < 2)
-                    }
-                    .padding(.top, 12).padding(.bottom, 4)
-                    heading("Where \(person.name) came up").padding(.top, 16)
-                    ForEach(Array(passages.enumerated()), id: \.offset) { index, passage in
-                        PassageRow(model: model, book: book, meta: chAt(passage.at, joiner: " · "), text: passage.text, range: passage.range, done: done)
-                        if index < passages.count - 1 { Divider() }
-                    }
-                    if !member.often.isEmpty {
-                        heading("Often with").padding(.top, 14)
-                        ForEach(Array(member.often.enumerated()), id: \.offset) { index, other in
-                            Button {
-                                if let found = load.members.first(where: { $0.person.id == other.id }), let key = lead(found.person) { trail.append(key) }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Avatar(name: other.name)
-                                    Text(other.name).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
-                                    Spacer(minLength: 6)
-                                    Text(other.scenes == 1 ? "1 scene" : "\(other.scenes) scenes").font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit()
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if !person.spellings.isEmpty {
+                        Button { sheet = .note } label: {
+                            Group {
+                                if let note = member.note {
+                                    Text("\(Text(note)) \(Text("Edit").font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary))")
+                                } else {
+                                    Text("Add a note about \(person.name)").font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
                                 }
-                                .padding(.vertical, 9).contentShape(.rect)
+                            }
+                            .font(.system(size: 15.5)).lineSpacing(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain).padding(.top, 8)
+                    }
+                    if !member.linked.isEmpty {
+                        HStack {
+                            castHeading("Linked to")
+                            Spacer()
+                            Button { if let key = lead(person) { trail.append(.map(key)) } } label: {
+                                Label("Map", systemImage: "point.3.connected.trianglepath.dotted").font(.system(size: 14.5, weight: .semibold)).contentShape(.rect)
                             }
                             .buttonStyle(.plain)
-                            if index < member.often.count - 1 { Divider() }
                         }
+                        .padding(.top, 16)
+                        // Their own stack: in the lazy one their row numbers clash with the passages' and rows draw blank.
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(member.linked.prefix(8).enumerated()), id: \.offset) { index, other in
+                                Button { open(other.id, in: load) } label: {
+                                    HStack(spacing: 12) {
+                                        Avatar(name: other.name)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(other.name).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
+                                            Text(other.label == nil ? other.phrase : "\(other.phrase), you said").font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                        Spacer(minLength: 6)
+                                        if other.scenes > 0 { Text(scenes(other.scenes)).font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit() }
+                                    }
+                                    .padding(.vertical, 8).contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                                if index < min(8, member.linked.count) - 1 { Divider() }
+                            }
+                        }
+                    }
+                    castHeading("Where \(person.name) came up").padding(.top, 18)
+                    ForEach(Array(passages.enumerated()), id: \.offset) { index, passage in
+                        PassageRow(model: model, book: book, meta: chAt(passage.at, joiner: " · "), passage: passage, done: done)
+                            .contextMenu {
+                                Button("Play from here", systemImage: "play") { jump(passage.range.lowerBound) }
+                                if !person.spellings.isEmpty, !passage.text.isEmpty {
+                                    Button("This is someone else\u{2026}", systemImage: "person.2") { sheet = .move(passage) }
+                                    Button("Not a person here", systemImage: "person.slash", role: .destructive) { change { $0.move(person, line: passage, to: nil) } }
+                                }
+                            }
+                        if index < passages.count - 1 { Divider() }
                     }
                 }
                 .padding(.horizontal, 22).padding(.bottom, 30)
@@ -249,31 +413,49 @@ struct CastScreen: View {
         }
     }
 
+    /// Plays the book on from a line, with the way back showing on the cover.
+    private func jump(_ t: Double) {
+        Task {
+            if model.player.book?.id != book.id { await model.open(book) }
+            guard model.player.book?.id == book.id else { return }
+            model.player.seek(to: t, why: "cast line")
+            model.player.play()
+            done()
+        }
+    }
+
+    // MARK: The map
+
+    private func map(_ member: CastEntry, _ load: CastLoad) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header(member.person.name, "Links so far, up to \(placeWords(load.place))") {}
+            CastMap(model: model, book: book, member: member, centre: { id in
+                if let found = load.members.first(where: { $0.person.id == id }), !found.linked.isEmpty, let key = lead(found.person) {
+                    withAnimation(.spring(duration: 0.5)) { trail[trail.count - 1] = .map(key) }
+                }
+            }, open: { open($0, in: load) }, link: { sheet = .link($0) })
+        }
+    }
+
     // MARK: Pieces
 
-    private func header(_ title: String, _ sub: String, lines: Int = 1) -> some View {
+    private func header(_ title: String, _ sub: String, lines: Int = 1, @ViewBuilder right: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                if trail.isEmpty || (start != nil && trail.count == 1) { back() } else { trail.removeLast() }
-            } label: {
-                Image(systemName: "chevron.left").font(.system(size: 15, weight: .semibold)).frame(width: 34, height: 34).background(Theme.field, in: .circle)
+            HStack {
+                Button {
+                    if trail.isEmpty || (start != nil && trail.count == 1) { back() } else { trail.removeLast() }
+                } label: {
+                    Image(systemName: "chevron.left").font(.system(size: 15, weight: .semibold)).frame(width: 34, height: 34).background(Theme.field, in: .circle)
+                }
+                .buttonStyle(.plain).accessibilityLabel("Back")
+                Spacer()
+                right()
             }
-            .buttonStyle(.plain).accessibilityLabel("Back").padding(.top, 4).padding(.bottom, 8)
+            .padding(.top, 4).padding(.bottom, 8)
             Text(title).font(.system(size: 25, weight: .bold)).tracking(-0.4).lineLimit(2)
             Text(sub).font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit().lineLimit(lines).padding(.top, 2).padding(.bottom, 6)
         }
         .padding(.horizontal, 22).padding(.top, 22)
-    }
-
-    private func heading(_ text: String) -> some View {
-        Text(text).font(.system(size: 12.5, weight: .semibold)).tracking(1).textCase(.uppercase).foregroundStyle(.secondary).padding(.bottom, 4)
-    }
-
-    private func act(_ title: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.system(size: 14.5, weight: .semibold)).padding(.horizontal, 14).frame(height: 36).background(Theme.field, in: .capsule)
-        }
-        .buttonStyle(.plain)
     }
 
     private func times(_ n: Int) -> String { n == 1 ? "1 time" : "\(n) times" }
@@ -282,18 +464,49 @@ struct CastScreen: View {
     private func ch(_ t: Double) -> String { "Ch \(chapterIndex(at: t, in: book.chapters) + 1)" }
 
     /// "Ch 2, 4:10", or with another joiner.
-    private func chAt(_ t: Double, joiner: String = ", ") -> String {
-        let i = chapterIndex(at: t, in: book.chapters)
-        let start = book.chapters.isEmpty ? 0 : book.chapters[i].start
-        return "Ch \(i + 1)\(joiner)\(Words.clock(t - start))"
-    }
+    private func chAt(_ t: Double, joiner: String = ", ") -> String { castPlace(t, in: book, joiner: joiner) }
 
     /// "Low Water 31:40": the chapter of the place and how far into it.
-    private func placeWords(_ place: Double) -> String {
-        guard !book.chapters.isEmpty else { return Words.clock(place) }
-        let chapter = book.chapters[chapterIndex(at: place, in: book.chapters)]
-        return "\(chapter.title) \(Words.clock(place - chapter.start))"
+    private func placeWords(_ place: Double) -> String { castPlaceWords(place, in: book) }
+}
+
+/// "Ch 2, 4:10", or with another joiner.
+func castPlace(_ t: Double, in book: Book, joiner: String) -> String {
+    let i = chapterIndex(at: t, in: book.chapters)
+    let start = book.chapters.isEmpty ? 0 : book.chapters[i].start
+    return "Ch \(i + 1)\(joiner)\(Words.clock(t - start))"
+}
+
+/// "Low Water 31:40": the chapter of the place and how far into it.
+func castPlaceWords(_ place: Double, in book: Book) -> String {
+    guard !book.chapters.isEmpty else { return Words.clock(place) }
+    let chapter = book.chapters[chapterIndex(at: place, in: book.chapters)]
+    return "\(chapter.title) \(Words.clock(place - chapter.start))"
+}
+
+/// "1 scene", "9 scenes".
+func scenes(_ n: Int) -> String { n == 1 ? "1 scene" : "\(n) scenes" }
+
+func castHeading(_ text: String) -> some View {
+    Text(text).font(.system(size: 12.5, weight: .semibold)).tracking(1).textCase(.uppercase).foregroundStyle(.secondary).padding(.bottom, 4)
+}
+
+func capsule(_ title: String, icon: String? = nil, _ action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        HStack(spacing: 6) {
+            if let icon { Image(systemName: icon).font(.system(size: 12)) }
+            Text(title).lineLimit(1)
+        }
+        .font(.system(size: 14.5, weight: .semibold)).padding(.horizontal, 12).frame(height: 36).background(Theme.field, in: .capsule)
     }
+    .buttonStyle(.plain)
+}
+
+func smallPill(_ title: String, _ action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Text(title).font(.system(size: 14, weight: .semibold)).padding(.horizontal, 11).frame(height: 30).background(Theme.card, in: .capsule).overlay(Capsule().stroke(Theme.hair))
+    }
+    .buttonStyle(.plain)
 }
 
 /// A round mark with a person's initials: "C" for Clark, "MQ" for Mara Quint.
@@ -310,21 +523,27 @@ struct Avatar: View {
 }
 
 /// A line a person was named in: where, the line, and play. A tap on the line while it plays goes there in the book.
-private struct PassageRow: View {
+struct PassageRow: View {
     let model: Model
     let book: Book
     let meta: String
-    let text: String
-    let range: ClosedRange<Double>
+    let passage: CastPassage
     let done: () -> Void
 
     var body: some View {
-        let previously = model.previously
+        let previously = model.previously, range = passage.range
         let on = previously.book == book.id && previously.range == range && (previously.playing || previously.preparing)
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(meta).font(.system(size: 12.5, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
-                Text("\u{201C}\(text)\u{201D}").font(.system(size: 15, design: .serif)).lineSpacing(2).lineLimit(4)
+                Group {
+                    if passage.kept {
+                        Text("\(Text("You kept this").fontWeight(.semibold).foregroundStyle(Theme.keptInk)) · \(meta)")
+                    } else {
+                        Text(meta)
+                    }
+                }
+                .font(.system(size: 12.5, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
+                Text(passage.text.isEmpty ? "No words here yet." : "\u{201C}\(passage.text)\u{201D}").font(.system(size: 15, design: .serif)).lineSpacing(2).lineLimit(4)
                 if on {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
@@ -351,7 +570,7 @@ private struct PassageRow: View {
     }
 }
 
-private struct PlayButton: View {
+struct PlayButton: View {
     let on: Bool
     var size: CGFloat = 32
     let action: () -> Void
@@ -366,8 +585,8 @@ private struct PlayButton: View {
     }
 }
 
-/// The dark pill at the foot of the Split and Merge sheets.
-private func pill(_ title: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
+/// The dark pill at the foot of the sheets.
+func pill(_ title: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
     Button(action: action) {
         Text(title).font(.system(size: 16, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 46)
             .background(Color.primary.opacity(enabled ? 1 : 0.3), in: .capsule).foregroundStyle(Theme.ground)
@@ -410,6 +629,7 @@ private struct SplitSheet: View {
                                     .frame(width: 26, height: 26)
                                     .background(on ? Color.primary : .clear, in: .circle)
                                     .overlay(Circle().stroke(on ? Color.primary : Color.secondary.opacity(0.5), lineWidth: 2))
+                                    .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(s.spelling).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
                                     Text(span(s.first, s.last)).font(.system(size: 12.5)).foregroundStyle(.secondary)
@@ -437,12 +657,12 @@ private struct SplitSheet: View {
                 .padding(.horizontal, 14).frame(height: 46)
                 .background(Theme.card, in: .rect(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hair))
                 .padding(.top, 6)
-                pill("Split off \(n) \(n == 1 ? "spelling" : "spellings")", enabled: n > 0 && n < spellings.count && !name.trimmingCharacters(in: .whitespaces).isEmpty) {
+                pill(n == 0 ? "Split off" : "Split off \(n) \(n == 1 ? "spelling" : "spellings")", enabled: n > 0 && n < spellings.count && !name.trimmingCharacters(in: .whitespaces).isEmpty) {
                     // A name made up here is not kept: the person is named from their heard spellings as they come.
                     split(spellings.map(\.spelling).filter(ticked.contains), typed ? name : nil)
                 }
                 .padding(.top, 16)
-                Text("Kept with this book. Merge them again to undo.").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                Text("Kept with this book. Undo it any time under Fix.").font(.system(size: 12.5)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity).padding(.top, 12)
             }
             .padding(.horizontal, 22).padding(.bottom, 26)
@@ -471,7 +691,7 @@ private struct MergeSheet: View {
         let name = member.person.name
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Merge \(name) with\u{2026}").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
+                Text("\(name) is the same as\u{2026}").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
                 Text("Pick the person \(name) really is.").font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2).padding(.bottom, 10)
                 ForEach(Array(others.enumerated()), id: \.offset) { index, other in
                     let on = picked == other.person.id
@@ -492,7 +712,7 @@ private struct MergeSheet: View {
                     .accessibilityAddTraits(on ? .isSelected : [])
                     if index < others.count - 1 { Divider() }
                 }
-                pill(into.map { "Merge into \($0.person.name)" } ?? "Merge into\u{2026}", enabled: into != nil) {
+                pill(into.map { "Join with \($0.person.name)" } ?? "Join", enabled: into != nil) {
                     if let into { merge(into) }
                 }
                 .padding(.top, 18)

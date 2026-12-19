@@ -18,6 +18,10 @@ public struct Person: Codable, Equatable, Sendable, Identifiable {
     public var typedName = false
     /// The spellings the name is made from, when not all of them: a merged person is named from the one picked. Not kept.
     public var nameFrom: [String]?
+    /// Mentions the listener gave them, which count wherever they were heard, whatever the words say there. Not kept.
+    public var sure: Set<Double> = []
+    /// The places the listener kept for them. Not kept here, but in the edits.
+    public var kept: [CastKept] = []
 
     public init(id: Int, name: String, spellings: [String: Int], mentions: [Double], narrator: Bool, narrated: [Double], mentionSpellings: [String] = []) {
         self.id = id

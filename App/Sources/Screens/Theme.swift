@@ -10,6 +10,11 @@ enum Theme {
     static let paper = dynamic(light: (0.984, 0.980, 0.965), dark: (0.055, 0.067, 0.067))
     static let card = dynamic(light: (1, 1, 1), dark: (0.102, 0.118, 0.118))
     static let field = Color.primary.opacity(0.07)
+    /// Words about something the listener kept, beside or on the mark's yellow.
+    static let keptInk = dynamic(light: (0.478, 0.353, 0), dark: (0.949, 0.761, 0.188))
+    static let keptGround = dynamic(light: (0.984, 0.933, 0.761), dark: (0.247, 0.200, 0.051))
+    /// A person on Cast's map, over its lines, so not see-through.
+    static let node = dynamic(light: (0.890, 0.906, 0.898), dark: (0.180, 0.200, 0.200))
     static let hair = Color.primary.opacity(0.1)
 
     private static func dynamic(light: (Double, Double, Double), dark: (Double, Double, Double)) -> Color {

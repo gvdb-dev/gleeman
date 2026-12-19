@@ -102,7 +102,7 @@ public func showsCard(away: Double, words: [TimedWord], place: Double, listened:
 /// The listener's cast edits are made first; every name is the one they typed, or else is made from the spellings heard.
 public func catchUp(story: Story?, words: [TimedWord], listened: Listened, place: Double, log: PlayLog, chapters: [Chapter],
                     away: Double, castOn: Bool, edits: CastEdits = CastEdits()) -> CatchUp {
-    let story = story?.applying(edits)
+    let story = story?.applying(edits, words: words)
     let heard = Heard(stretches: listened.upTo(place), place: place)
     let sentences = heard.sentences(words)
     let replay = heard.replay(length: replayLength(away: away))

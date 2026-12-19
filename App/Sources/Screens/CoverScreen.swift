@@ -12,6 +12,9 @@ struct CoverScreen: View {
     @State private var menu: Popup?
     @State private var sheet: Sheet?
     @State private var scrub: Double?
+    /// The place at the press of the button beside Mark, and when a name was last kept for one.
+    @State private var whoAt = 0.0
+    @State private var nameKept = false
     /// Set when a skip button was held, so letting go does not skip as well.
     @State private var held = false
     @State private var chapterJumps = 0
@@ -23,7 +26,7 @@ struct CoverScreen: View {
 
     enum Popup { case speed, sleep, sound }
     enum Sheet: String, Identifiable {
-        case chapters, marks, readAlong, whereWasI
+        case chapters, marks, readAlong, whereWasI, who
         var id: String { rawValue }
     }
 
@@ -167,6 +170,17 @@ struct CoverScreen: View {
                 case .marks: MarksScreen(model: model).preferredColorScheme(outer)
                 case .whereWasI: WhereWasIWithCast(model: model, book: book, back: { sheet = nil }, done: { sheet = nil }).presentationDragIndicator(.visible).preferredColorScheme(outer)
                 case .readAlong: ReadAlongTip().preferredColorScheme(.light)
+                case .who:
+                    WhoSheet(model: model, book: book, place: whoAt, playing: player.isPlaying) { spelling, at in
+                        sheet = nil
+                        Task {
+                            await CastLoad.change(model, book) { $0.keep(spelling, at: at) }
+                            nameKept = true
+                            try? await Task.sleep(for: .seconds(1.5))
+                            nameKept = false
+                        }
+                    }
+                    .presentationDragIndicator(.visible).preferredColorScheme(outer)
                 }
             }
         } else {
@@ -316,6 +330,7 @@ struct CoverScreen: View {
                 sleepChip
             }
             if player.markButton == .large {
+            HStack(spacing: 10) {
             Button { Task { await model.marking.mark(from: .button, pressed: .now) } } label: {
                 HStack(spacing: 9) {
                     Image(systemName: model.marked ? "checkmark" : "bookmark.fill").font(.system(size: 18, weight: .semibold))
@@ -328,8 +343,24 @@ struct CoverScreen: View {
             }
             .accessibilityLabel("Mark")
             .animation(.snappy(duration: 0.15), value: model.marked)
+            if let book = player.book, castState(showCast: book.showCast, kind: model.castKinds[book.id] ?? nil) != .hidden { who }
+            }
             }
         }
+    }
+
+    /// Keeps the place and asks who that was, while the book plays on. During Previously it is the moment being heard.
+    private var who: some View {
+        Button {
+            whoAt = model.previously.playing ? model.previously.at : model.player.place
+            sheet = .who
+        } label: {
+            Image(systemName: nameKept ? "checkmark" : "person.fill.badge.plus").font(.system(size: 21, weight: .semibold)).frame(width: 64, height: 64)
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle)
+        .sensoryFeedback(.success, trigger: nameKept) { _, now in now }
+        .accessibilityLabel(nameKept ? "Name kept" : "Who was that?").accessibilityHint("Keeps this place for a person in Cast")
     }
 
     /// A tap skips; a hold of half a second changes chapter.

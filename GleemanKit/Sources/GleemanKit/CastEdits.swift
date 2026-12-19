@@ -16,6 +16,20 @@ public struct CastEdits: Codable, Equatable, Sendable {
     /// Spellings that name whoever holds the first of them, when not all of that person's do: a person picked in a merge made
     /// as a split keeps being named from its own spellings.
     public var namedFrom: [[String]]
+    /// Spellings of those taken out: not people.
+    public var hidden: [[String]] = []
+    /// Names kept while listening.
+    public var kept: [CastKept] = []
+    /// Single lines put right.
+    public var lines: [CastLineFix] = []
+    /// A spelling, and the listener's note on whoever has it.
+    public var notes: [String: String] = [:]
+    /// Links the listener named.
+    public var ties: [CastTie] = []
+    /// When each fix was made, by its key.
+    public var when: [String: Date] = [:]
+    /// What each join or split took the place of, by its key, so undoing it brings that back.
+    var replaced: [String: CastReplaced] = [:]
 
     public init(names: [String: String] = [:], merged: [[String]] = [], split: [[String]] = [], namedFrom: [[String]] = []) {
         self.names = names
@@ -24,7 +38,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
         self.namedFrom = namedFrom
     }
 
-    private enum CodingKeys: String, CodingKey { case names, merged, split, namedFrom }
+    private enum CodingKeys: String, CodingKey { case names, merged, split, namedFrom, hidden, kept, lines, notes, ties, when, replaced }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -32,10 +46,19 @@ public struct CastEdits: Codable, Equatable, Sendable {
         merged = try c.decodeIfPresent([[String]].self, forKey: .merged) ?? []
         split = try c.decodeIfPresent([[String]].self, forKey: .split) ?? []
         namedFrom = try c.decodeIfPresent([[String]].self, forKey: .namedFrom) ?? []
+        hidden = try c.decodeIfPresent([[String]].self, forKey: .hidden) ?? []
+        kept = try c.decodeIfPresent([CastKept].self, forKey: .kept) ?? []
+        lines = try c.decodeIfPresent([CastLineFix].self, forKey: .lines) ?? []
+        notes = try c.decodeIfPresent([String: String].self, forKey: .notes) ?? [:]
+        ties = try c.decodeIfPresent([CastTie].self, forKey: .ties) ?? []
+        when = try c.decodeIfPresent([String: Date].self, forKey: .when) ?? [:]
+        replaced = try c.decodeIfPresent([String: CastReplaced].self, forKey: .replaced) ?? [:]
     }
 
-    /// The people with the edits made: merges first, then splits, then names. In rank order, as the story has them.
-    public func apply(to people: [Person]) -> [Person] {
+    /// The people with the edits made: names kept by hand join first, then merges, splits, single lines, those taken out, and names.
+    /// In rank order, as the story has them. `uses` is where each name the story does not have is said (`uses(in:people:)`).
+    public func apply(to people: [Person], uses: [String: [Double]] = [:]) -> [Person] {
+        let people = adding(to: people, uses: uses)
         var out = people
         var nextID = (people.map(\.id).max() ?? 0) + 1
         for group in merged {
@@ -83,6 +106,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
             guard let first = from.first, let i = out.firstIndex(where: { $0.spellings[first] != nil }) else { continue }
             out[i].nameFrom = from.filter { out[i].spellings[$0] != nil }
         }
+        out = finish(out)
         for i in out.indices {
             if let name = Self.ordered(out[i]).lazy.compactMap({ names[$0] }).first {
                 out[i].name = name
@@ -119,6 +143,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
         out.mentionSpellings = both.map(\.1)
         out.narrator = a.narrator || b.narrator
         out.narrated = (a.narrated + b.narrated).sorted()
+        out.sure = a.sure.union(b.sure)
         return out
     }
 
@@ -127,6 +152,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
     func take(_ spellings: Set<String>, from p: Person) -> (part: Person, rest: Person?) {
         let said = Self.said(p)
         var part = Person(id: p.id, name: p.name, spellings: p.spellings.filter { spellings.contains($0.key) }, mentions: [], narrator: false, narrated: [])
+        part.sure = p.sure
         var rest = p
         rest.spellings = p.spellings.filter { !spellings.contains($0.key) }
         rest.mentions = []
@@ -149,6 +175,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
             return (part, nil)
         }
         // The rest is named from what is left of the spellings that named it.
+        rest.kept = p.kept.filter { !spellings.contains($0.spelling) }
         let from = (p.nameFrom ?? Array(p.spellings.keys)).filter { !spellings.contains($0) }
         rest.nameFrom = from.isEmpty ? nil : from
         rest.name = displayName(rest.spellings.filter { from.isEmpty || from.contains($0.key) }, narrator: rest.narrator)
@@ -163,6 +190,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
         for s in who.spellings.keys { names[s] = nil }
         guard !name.isEmpty, let lead = Self.ordered(who).first else { return }
         names[lead] = name
+        when[CastFix.name(lead).key] = nil
     }
 
     /// Joins `who` into `into`, who keeps the name. `people` are the story's people, before any edits. Merging a person that
@@ -170,6 +198,8 @@ public struct CastEdits: Codable, Equatable, Sendable {
     public mutating func merge(_ who: Person, into: Person, people: [Person]) {
         let mine = Set(who.spellings.keys), all = mine.union(into.spellings.keys)
         guard let lead = Self.ordered(into).first, !mine.isEmpty else { return }
+        let old = self
+        defer { remember(old, made: all) }
         var base = self
         base.split = base.split.map { $0.filter { !all.contains($0) } }.filter { !$0.isEmpty }
         for s in mine { base.names[s] = nil }
@@ -204,6 +234,8 @@ public struct CastEdits: Codable, Equatable, Sendable {
         guard !moving.isEmpty, !staying.isEmpty else { return }
         let group = Self.ordered(from).filter(moving.contains), lead = group[0]
         let restLead = Self.ordered(from).first { !moving.contains($0) }!
+        let old = self
+        defer { remember(old, made: moving) }
         var base = self
         base.split = base.split.map { $0.filter { !moving.contains($0) } }.filter { !$0.isEmpty }
         base.namedFrom = base.namedFrom.map { $0.filter { !moving.contains($0) } }.filter { !$0.isEmpty }
@@ -239,10 +271,11 @@ public struct CastEdits: Codable, Equatable, Sendable {
 extension Story {
     /// The story with the listener's cast edits made: its people edited, and each scene's people and the links made again
     /// from the edited people's mentions.
-    public func applying(_ edits: CastEdits) -> Story {
+    /// With `words`, a name kept by hand has every use of it there.
+    public func applying(_ edits: CastEdits, words: [TimedWord]? = nil) -> Story {
         guard edits != CastEdits() else { return self }
         var out = self
-        out.people = edits.apply(to: people)
+        out.people = edits.apply(to: people, uses: words.map { edits.uses(in: $0, people: people) } ?? [:])
         out.scenes = scenes.map { scene in
             var s = scene
             s.people = Story.named(out.people, from: scene.start, to: scene.end)
@@ -284,6 +317,9 @@ public struct CastPassage: Equatable, Sendable {
     public var at: Double
     public var text: String
     public var range: ClosedRange<Double>
+    /// The places the listener kept that this line is for.
+    public var keeps: [CastKept] = []
+    public var kept: Bool { !keeps.isEmpty }
 }
 
 /// A spelling a person was named by in what was heard: how often, first and last.
@@ -303,6 +339,10 @@ public struct CastEntry: Sendable {
     public var last: Double
     /// People sharing 2 or more heard scenes, most first: their id, name and how many scenes.
     public var often: [(id: Int, name: String, scenes: Int)]
+    /// Those with a link the listener named, then those sharing 2 or more heard scenes, most first.
+    public var linked: [CastLinked] = []
+    /// The listener's own note.
+    public var note: String?
     /// Newest first. Empty when no words were given.
     public var passages: [CastPassage]
     /// Most said first.
@@ -362,10 +402,11 @@ struct CastBook {
     }
 
     /// The sentence the mention is in: the one said at `t`, else the first in its line with the name, or the line.
-    func passage(_ t: Double, _ spelling: String) -> CastPassage? {
+    /// With `sure`, a mention the listener gave: the sentence said then, whatever names it has.
+    func passage(_ t: Double, _ spelling: String, sure: Bool = false) -> CastPassage? {
         guard let line = line(at: t) else { return nil }
         // The sentence said at that moment. A story from before mentions had their own moment only has the line's start.
-        if let s = Self.find(t, in: sentences), t > line.start + 0.001 || Self.names(s.text, spelling) {
+        if let s = Self.find(t, in: sentences), sure || t > line.start + 0.001 || Self.names(s.text, spelling) {
             return CastPassage(at: t, text: s.text, range: s.start...max(s.start, s.end))
         }
         var lo = 0, hi = sentences.count
@@ -384,14 +425,38 @@ struct CastBook {
         return CastPassage(at: t, text: line.text, range: line.start...max(line.start, line.end))
     }
 
+    /// A person's lines, newest first, with the ones the listener kept marked: the last line with their name in the half minute
+    /// before the press, or else the line at the press, which joins the others.
+    func marking(_ kept: [CastKept], in lines: [CastPassage]) -> [CastPassage] {
+        var lines = lines
+        for keep in kept where heard.has(keep.at) {
+            let k = keep.at
+            // The line being said at the press, or in a pause the one that just ended.
+            let near = passage(k, "") ?? sentences.last { $0.start <= k && $0.end >= k - 10 }.map { CastPassage(at: k, text: $0.text, range: $0.start...max($0.start, $0.end)) }
+            let i = lines.firstIndex { $0.range.lowerBound <= k + 0.5 && $0.range.lowerBound >= k - keptReach }
+            if let i, !lines[i].text.isEmpty {
+                lines[i].keeps.append(keep)
+            } else {
+                if let i { lines.remove(at: i) }
+                lines.append(CastPassage(at: k, text: near?.text ?? "", range: near?.range ?? max(0, k - 10)...(k + 2), keeps: [keep]))
+            }
+        }
+        return lines.sorted { $0.at > $1.at }
+    }
+
     /// The heard mentions of a person, with their spellings ("" when unknown). Where the spelling is unknown and there are
     /// words, a mention counts only where one of the person's spellings is in the words heard of its line.
     func mentions(_ p: Person) -> [(t: Double, spelling: String)] {
         let said = CastEdits.said(p)
-        return zip(p.mentions, said).filter { t, s in
+        var out = zip(p.mentions, said).filter { t, s in
+            if p.sure.contains(t) { return heard.has(t) }
             guard has(t, s) else { return false }
             return !s.isEmpty || !hasWords || line(at: t) == nil || found(t, of: p) != nil
-        }.map { ($0.0, $0.1) }
+        }.map { (t: $0.0, spelling: $0.1) }
+        // A place the listener kept with no use of the name heard near it is a mention itself.
+        let extra = p.kept.filter { k in heard.has(k.at) && !out.contains { $0.t <= k.at + 0.5 && $0.t >= k.at - keptReach } }
+        if !extra.isEmpty { out = (out + extra.map { (t: $0.at, spelling: $0.spelling) }).sorted { $0.t < $1.t } }
+        return out
     }
 
     /// For a story file that did not keep the spelling of each mention: the person's spelling found in the words heard of
@@ -440,17 +505,22 @@ public func castSoFar(_ story: Story, listened: Listened, place: Double, edits: 
 /// As `castSoFar`, with each person's id for Often with, their passages (when `passages` and words are given) and the
 /// spellings heard.
 public func castEntries(_ story: Story, listened: Listened, place: Double, edits: CastEdits, words: [TimedWord]?, passages: Bool = true) -> [CastEntry] {
-    let edited = story.applying(edits)
+    let edited = story.applying(edits, words: words)
     let book = CastBook(words: words, listened: listened, place: place)
     var people = edited.people
     let said = people.map { book.mentions($0) }
     for i in people.indices { people[i].name = heardName(people[i], said[i], book: book) }
     let times = said.map { $0.map(\.t) }
-    var shared = [[Int: Int]](repeating: [:], count: people.count)
+    var shared = [[Int: Int]](repeating: [:], count: people.count), met = [[Int: Double]](repeating: [:], count: people.count)
     for scene in edited.scenes {
         let end = min(scene.end, place)
-        let inIt = people.indices.filter { i in times[i].contains { $0 >= scene.start - 0.001 && $0 <= end + 0.001 } }
-        for a in inIt { for b in inIt where b != a { shared[a][b, default: 0] += 1 } }
+        let inIt = people.indices.compactMap { i in times[i].first { $0 >= scene.start - 0.001 && $0 <= end + 0.001 }.map { (i, $0) } }
+        for (a, ta) in inIt {
+            for (b, tb) in inIt where b != a {
+                shared[a][b, default: 0] += 1
+                if met[a][b] == nil { met[a][b] = max(ta, tb) }
+            }
+        }
     }
     return people.indices.compactMap { i -> (Int, CastEntry)? in
         guard let first = times[i].min(), let last = times[i].max() else { return nil }
@@ -468,11 +538,28 @@ public func castEntries(_ story: Story, listened: Listened, place: Double, edits
         var lines: [CastPassage] = []
         if passages, words != nil {
             for s in said[i].sorted(by: { $0.t > $1.t }) {
-                guard let p = book.passage(s.t, s.spelling), lines.last?.range != p.range else { continue }
+                guard let p = book.passage(s.t, s.spelling, sure: people[i].sure.contains(s.t)), lines.last?.range != p.range else { continue }
                 lines.append(p)
             }
         }
-        return (i, CastEntry(person: people[i], count: times[i].count, first: first, last: last, often: often, passages: lines, spellings: spellings))
+        if passages { lines = book.marking(people[i].kept, in: lines) }
+        var entry = CastEntry(person: people[i], count: times[i].count, first: first, last: last, often: often, passages: lines, spellings: spellings)
+        entry.note = edits.note(people[i])
+        entry.linked = people.indices.compactMap { j -> CastLinked? in
+            guard j != i, !times[j].isEmpty else { return nil }
+            let tie = edits.ties.isEmpty ? nil : edits.tie(from: people[i], to: people[j]), scenes = shared[i][j, default: 0]
+            guard tie != nil || scenes >= 2 else { return nil }
+            var together: CastPassage?
+            if passages, let t = met[i][j] {
+                let spelling = (said[i] + said[j]).first { $0.t == t }?.spelling ?? ""
+                together = book.passage(t, spelling) ?? CastPassage(at: t, text: "", range: t...(t + 10))
+            }
+            return CastLinked(id: people[j].id, name: people[j].name, scenes: scenes, label: tie?.label, kind: tie?.kind, together: together)
+        }
+        .sorted { a, b in
+            (a.label != nil) != (b.label != nil) ? a.label != nil : a.scenes != b.scenes ? a.scenes > b.scenes : a.name < b.name
+        }
+        return (i, entry)
     }
     .sorted { a, b in
         a.1.count != b.1.count ? a.1.count > b.1.count : a.1.first != b.1.first ? a.1.first < b.1.first : a.0 < b.0
@@ -485,7 +572,7 @@ public func castPassages(_ person: Person, words: [TimedWord], listened: Listene
     let book = CastBook(words: words, listened: listened, place: place)
     var out: [CastPassage] = []
     for s in book.mentions(person).sorted(by: { $0.t > $1.t }) {
-        guard let p = book.passage(s.t, s.spelling), out.last?.range != p.range else { continue }
+        guard let p = book.passage(s.t, s.spelling, sure: person.sure.contains(s.t)), out.last?.range != p.range else { continue }
         out.append(p)
     }
     return out
