@@ -84,6 +84,7 @@ struct Root: View {
                     case .goals: GoalsScreen(model: model)
                     case .badges: BadgesScreen(model: model)
                     case .marks: AllMarksScreen(model: model)
+                    case .book(let id): BookPage(model: model, id: id)
                     }
                 }
         }

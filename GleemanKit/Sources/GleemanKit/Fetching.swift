@@ -52,7 +52,9 @@ public enum Fetching {
     /// The line at the top of the library while books are fetched. `held` says why nothing is moving, when nothing is.
     /// `from` is where the books are when they are all in one place, as said under a title: "On your Mac", "In Audiobooks".
     public static func line(total: Int, done: Int, bytesLeft: Int64?, held: String?, from: String? = nil) -> Line {
-        var books = total == 1 ? "1 book" : "\(total) books"
+        // When nothing moves, what is said is what is still to come: the ones already here are not "to fetch".
+        let count = held == nil ? total : max(1, total - done)
+        var books = count == 1 ? "1 book" : "\(count) books"
         if let from, let space = from.firstIndex(of: " ") { books += " from" + from[space...] }
         if let held { return Line(title: "\(books) to fetch", detail: held) }
         let left = bytesLeft.flatMap { $0 > 0 ? "\(size($0)) to go" : nil }

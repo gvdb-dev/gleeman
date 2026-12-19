@@ -54,6 +54,12 @@ import Testing
         let url = try mp3(["ISBN": "9780141439587", "ASIN": "B002RI9176"])
         #expect(try await AVBookReader().read(url).numbers == BookNumbers(isbn: "9780141439587", asin: "B002RI9176"))
     }
+    @Test func anM4BSaysWhatItIsAbout() async throws {
+        #expect(await BookAbout.said(byFile: try await m4b(["DESCRIPTION": "An island bookkeeper."])) == "An island bookkeeper.")
+    }
+    @Test func anMP3SaysWhatItIsAbout() async throws {
+        #expect(await BookAbout.said(byFile: try mp3(["Description": "An island bookkeeper."])) == "An island bookkeeper.")
+    }
     @Test func aFileWithNoneHasNone() async throws {
         #expect(try await AVBookReader().read(mp3(["MOOD": "calm"])).numbers == nil)
     }

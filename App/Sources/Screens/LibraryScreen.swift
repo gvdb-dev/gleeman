@@ -298,7 +298,7 @@ struct LibraryScreen: View {
     private func tile(_ book: Book) -> some View {
         // A book that is not on this phone is faded, so that what plays without a connection stands out.
         let away = model.away.contains(book.id)
-        return Button { Task { await model.open(book) } } label: {
+        return Button { model.showPage(book) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 CoverView(book: book, model: model).faded(away).clipShape(.rect(cornerRadius: 10))
                     .overlay(alignment: .bottomTrailing) { ring(model.fraction(of: book)).padding(7) }
@@ -354,12 +354,12 @@ struct LibraryScreen: View {
                 .buttonStyle(.plain)
                 Divider()
                 ForEach(series.books) { book in
-                    Button { Task { await model.open(book) } } label: { row(cover: book, title: book.title, line: model.whereLine(book) ?? model.seriesLine(book, numberFirst: false) ?? book.author) }.buttonStyle(.plain)
+                    Button { searching = false; model.showPage(book) } label: { row(cover: book, title: book.title, line: model.whereLine(book) ?? model.seriesLine(book, numberFirst: false) ?? book.author) }.buttonStyle(.plain)
                     Divider()
                 }
             }
             ForEach(found, id: \.0.id) { book, line in
-                Button { Task { await model.open(book) } } label: { row(cover: book, title: book.title, line: model.whereLine(book) ?? line) }.buttonStyle(.plain)
+                Button { searching = false; model.showPage(book) } label: { row(cover: book, title: book.title, line: model.whereLine(book) ?? line) }.buttonStyle(.plain)
                 Divider()
             }
         }
@@ -548,7 +548,8 @@ struct SeriesList: View {
                 Spacer(minLength: 0)
             }
             .contentShape(.rect)
-            .onTapGesture { Task { await model.open(book) } }
+            .onTapGesture { model.showPage(book) }
+            .accessibilityAddTraits(.isButton)
             if book.finished {
                 Image(systemName: "checkmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary).frame(width: 40, height: 40).accessibilityLabel("Finished")
             } else {

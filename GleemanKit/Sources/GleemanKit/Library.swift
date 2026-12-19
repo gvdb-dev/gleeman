@@ -79,6 +79,13 @@ public actor Library {
         if next.books != kept.books { try save(next) }
     }
 
+    /// Notes how long the server says these books are, with one save, and none when nothing is new.
+    public func note(lengths: [UUID: Double]) throws {
+        var next = kept
+        for index in next.books.indices { if let found = lengths[next.books[index].id], found > 0 { next.books[index].link?.seconds = found } }
+        if next.books != kept.books { try save(next) }
+    }
+
     /// Deletes the book's audio and cover. Its marks and its place are kept.
     public func remove(_ id: UUID) throws {
         guard let book = book(id) else { return }

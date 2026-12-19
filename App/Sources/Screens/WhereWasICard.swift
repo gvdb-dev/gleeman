@@ -80,6 +80,48 @@ import UIKit
         #endif
     }
 
+    /// What is known of a book's listening, whether or not it is the one in the player. Reading it changes nothing.
+    struct Records: Sendable {
+        var listened: Listened
+        var place: Double
+        var log: PlayLog
+        var pausedAt: Date
+        var playing: Bool
+    }
+
+    static func records(_ model: Model, _ book: Book) async -> Records {
+        // Words made and not yet written are written first, as they are read from the file.
+        await WordsFromAudio.shared.flush(model, book.id)
+        let player = model.player
+        if player.book?.id == book.id {
+            return Records(listened: player.listened, place: player.place, log: player.playLog, pausedAt: player.pausedAt, playing: player.isPlaying)
+        }
+        let saved = await model.places.place(for: book.id), place = min(saved.seconds, max(0, book.duration - 1))
+        var log = await model.playLogs.log(for: book.id)
+        // A stretch left open when the app was last stopped ended where it was last seen.
+        if let open = log.open { log.stopped(at: open.to, now: open.ended) }
+        var listened = await Task.detached { [url = model.library.folder(for: book.id).appending(path: Listened.fileName)] in Listened.read(url) }.value
+        if listened == nil {
+            listened = Listened()
+            listened?.firstOpen(at: place)
+        }
+        return Records(listened: listened ?? Listened(), place: place, log: log, pausedAt: saved.saved, playing: false)
+    }
+
+    /// The catch-up for any book, for its own page. The card's own one is left as it is.
+    static func glance(_ model: Model, _ book: Book, _ records: Records) async -> (catchUp: CatchUp, due: Bool) {
+        let away = comebackAway(pausedAt: records.pausedAt, now: now, playing: records.playing)
+        let made = await make(folder: model.library.folder(for: book.id), listened: records.listened, place: records.place, log: records.log,
+                              chapters: book.chapters, away: away, showCast: book.showCast)
+        return (made.catchUp, made.due)
+    }
+
+    /// Previously was offered on the book's own page, so the card does not offer it again for this break.
+    func seen(_ id: UUID) {
+        dismissals.dismiss(id, now: .now)
+        Settings.cardDismissals = dismissals
+    }
+
     /// The card is put away until the next break.
     func dismiss(_ id: UUID) {
         guard cardDue(id) else { return }

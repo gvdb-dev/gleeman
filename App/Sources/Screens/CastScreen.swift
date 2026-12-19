@@ -151,11 +151,9 @@ struct CastScreen: View {
     // MARK: Loading and keeping
 
     private func reload() async {
-        let player = model.player
-        guard player.book?.id == book.id else { return }
-        await WordsFromAudio.shared.flush(model, book.id)
-        load = await CastLoad.load(folder: model.library.folder(for: book.id), listened: player.listened, place: player.place,
-                                   showCast: player.book?.showCast ?? book.showCast, passages: true)
+        let records = await Comeback.records(model, book), open = model.player.book
+        load = await CastLoad.load(folder: model.library.folder(for: book.id), listened: records.listened, place: records.place,
+                                   showCast: (open?.id == book.id ? open?.showCast : nil) ?? book.showCast, passages: true)
     }
 
     /// Keeps the edits with the book, shows them, and makes the catch-up again so the card and Where Was I? use the new names.
@@ -344,10 +342,10 @@ private struct PassageRow: View {
                     previously.goToWords()
                     done()
                 } else {
-                    previously.play(model, book, range)
+                    model.hear(book, range)
                 }
             }
-            PlayButton(on: on) { on ? previously.stop() : previously.play(model, book, range) }.padding(.top, 6)
+            PlayButton(on: on) { on ? previously.stop() : model.hear(book, range) }.padding(.top, 6)
         }
         .padding(.vertical, 9)
     }
@@ -424,7 +422,7 @@ private struct SplitSheet: View {
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(on ? .isSelected : [])
                         if let range {
-                            PlayButton(on: playing, size: 30) { playing ? previously.stop() : previously.play(model, book, range) }
+                            PlayButton(on: playing, size: 30) { playing ? previously.stop() : model.hear(book, range) }
                         }
                     }
                     .padding(.vertical, 8)

@@ -26,6 +26,8 @@ public struct BookLink: Codable, Equatable, Sendable {
     /// Nil until the file has been copied once.
     public var size: Int64?
     public var modified: Date?
+    /// How long a server says the book is, before its files are here.
+    public var seconds: Double?
 
     public init(folder: UUID, path: String, size: Int64? = nil, modified: Date? = nil) {
         self.folder = folder

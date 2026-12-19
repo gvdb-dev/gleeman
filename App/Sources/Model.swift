@@ -302,6 +302,14 @@ import UIKit
         book.id == player.book?.id ? player.place : progress[book.id] ?? 0
     }
 
+    /// How long a book is: by its files, or as its server says before they are here.
+    func duration(of book: Book) -> Double { book.duration > 0 ? book.duration : book.link?.seconds ?? 0 }
+
+    /// Back to the beginning, for hearing a finished book again. It stays finished, so the year's count does not lose it.
+    func rewind(_ book: Book) async {
+        if player.book?.id == book.id { player.seek(to: 0, why: "listen again") } else { try? await places.save(Place(), for: book.id) }
+    }
+
     /// Opens a book on the cover screen, without starting it.
     func open(_ book: Book) async {
         asked = book.id
@@ -322,6 +330,32 @@ import UIKit
         await refreshMarks()
         player.play()
         await tidyCopies()
+    }
+
+    /// Plays a stretch already heard, on Previously's playhead. A book that is not in the player is opened there first, at its place.
+    func hear(_ book: Book, _ range: ClosedRange<Double>) {
+        if player.book?.id == book.id { return previously.play(self, book, range) }
+        asked = book.id
+        Task {
+            guard let here = await ready(book), asked == book.id else { return }
+            justFinished = nil
+            await player.open(here)
+            await refreshMarks()
+            guard asked == book.id else { return }
+            previously.play(self, here, range)
+        }
+    }
+
+    /// Opens a book's own page, over the library and under the player.
+    func showPage(_ book: Book) {
+        showingCover = false
+        if stats.path.last != .book(book.id) { stats.path.append(.book(book.id)) }
+    }
+
+    /// Opens a book at a place in it, on the playing screen.
+    func open(_ book: Book, at seconds: Double) async {
+        await open(book)
+        if player.book?.id == book.id { player.seek(to: seconds, why: "chapter list") }
     }
 
     /// A book's cover is read again after its file has been fetched.

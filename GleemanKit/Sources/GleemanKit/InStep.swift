@@ -170,6 +170,8 @@ public struct ShelfBook: Equatable, Sendable {
     public var chapters: [Chapter] = []
     public var place: RemotePlace?
     public var numbers: BookNumbers?
+    /// What the book is about, in plain words.
+    public var about: String?
 }
 
 public enum ShelfError: Error, Equatable { case notUnderstood }
@@ -205,7 +207,8 @@ public enum Shelf {
         if let all = metadata["series"] as? [[String: Any]], let first = all.first, !text(first["name"]).isEmpty { (series, number) = (text(first["name"]), Shelf.number(first["sequence"])) }
         return ShelfBook(id: id, title: text(metadata["title"]), author: author, narrator: narrator, series: series, seriesNumber: number,
                          duration: Shelf.number(media["duration"]) ?? 0, size: Shelf.number(media["size"]).map { Int64($0) },
-                         numbers: BookNumbers(isbn: metadata["isbn"] as? String, asin: metadata["asin"] as? String))
+                         numbers: BookNumbers(isbn: metadata["isbn"] as? String, asin: metadata["asin"] as? String),
+                         about: BookAbout.tidy(metadata["descriptionPlain"] as? String) ?? BookAbout.tidy(metadata["description"] as? String))
     }
 
     /// The audiobooks in a library's list. Books with no audio are left out.
@@ -311,6 +314,7 @@ public enum Shelf {
                         chapters: [Chapter(title: title, start: 0)], hasCover: false)
         book.link = BookLink(folder: connection, path: listed.id)
         book.link?.size = listed.size
+        book.link?.seconds = listed.duration > 0 ? listed.duration : nil
         book.numbers = listed.numbers
         return book
     }

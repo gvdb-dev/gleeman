@@ -221,11 +221,18 @@ struct CoverScreen: View {
                     .transition(.opacity.combined(with: .offset(y: 8)))
             }
             HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(book.title).font(.system(size: 26, weight: .bold)).tracking(-0.4).lineLimit(2)
-                    Text(player.chapterTitle == book.title ? book.author : player.chapterTitle).font(.system(size: 17)).opacity(0.72).lineLimit(1)
+                Button { model.showPage(book) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        // A space that does not break keeps the arrow with the last word, so it never wraps to a line of its own.
+                        Text("\(Text(book.title))\u{00A0}\(Text(Image(systemName: "chevron.right")).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.6)))")
+                            .font(.system(size: 26, weight: .bold)).tracking(-0.4).lineLimit(2).multilineTextAlignment(.leading)
+                        Text(player.chapterTitle == book.title ? book.author : player.chapterTitle).font(.system(size: 17)).opacity(0.72).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
                 }
-                Spacer(minLength: 0)
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(book.title), \(player.chapterTitle)").accessibilityHint("Opens the book\u{2019}s page")
                 Button { menu = .sound } label: {
                     Image(systemName: "slider.horizontal.3").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
                         .foregroundStyle(player.sound.isAsRecorded ? Color.white : Color.black)

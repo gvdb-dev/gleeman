@@ -9,6 +9,8 @@ enum StatsPage: Hashable {
     /// Every book's marks.
     case marks
     case badges
+    /// A book's own page.
+    case book(UUID)
 }
 
 enum StatsPeriod: String, CaseIterable, Hashable {
