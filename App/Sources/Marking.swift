@@ -120,7 +120,7 @@ struct Shortcuts: AppShortcutsProvider {
                     await model.refreshMarks()
                     return
                 }
-                let length = max(30, mark.end - mark.start)
+                let length = mark.reach
                 // Read on past the press so the mark can finish the sentence being spoken.
                 let from = max(0, pressed - length - 15), to = min(end + 22, book.files[index].duration)
                 let words: [TimedWord]
