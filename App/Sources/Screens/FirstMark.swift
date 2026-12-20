@@ -30,6 +30,7 @@ struct FirstMarkSheet: ViewModifier {
                         if !mark.text.isEmpty || Date.now.timeIntervalSince(mark.made) >= 10 {
                             model.firstMark = nil
                             Model.firstMarkShown = true
+                            model.rating.notThisVisit()
                             shown = id
                             return
                         }

@@ -22,6 +22,8 @@ struct SettingsSection {
 @MainActor final class AppExtensions {
     /// Which features may be used.
     var entitlements: any Entitlements = NoEntitlements()
+    /// The app's number on the App Store, in the build that is sold there. Without it nobody is asked for a rating.
+    var storeID: String?
     /// Called once, when the app has started and the library has been read.
     var onStart: [(Model) -> Void] = []
     /// Groups added to Settings, after the app's own Listening and Marks.

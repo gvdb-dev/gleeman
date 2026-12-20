@@ -366,7 +366,7 @@ enum SleepLength: Equatable {
     func touched() { playLog.touched(at: place, now: .now) }
 
     /// Playing through the car.
-    private var inCar: Bool { AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .carAudio } }
+    var inCar: Bool { AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .carAudio } }
 
     private func offerChanged() {
         wayBack = jumps.offer(at: .now)

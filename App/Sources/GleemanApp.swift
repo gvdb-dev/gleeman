@@ -96,6 +96,7 @@ struct Root: View {
                 .presentationBackground(.clear)
         }
             .modifier(FirstMarkSheet(model: model, here: !model.showingCover) { model.stats.path.append(.marks) })
+            .modifier(AsksForRating(model: model))
             .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
             .tint(.primary)
     }

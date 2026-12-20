@@ -163,7 +163,11 @@ struct SettingsScreen: View {
                     }
                     .background(Theme.card, in: .rect(cornerRadius: 22)).padding(.bottom, 22)
                 }
-                Text("Gleeman \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")").font(.system(size: 13)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                if ["Help", "How Gleeman works", "Email us", "Rate Gleeman"].contains(where: shows) {
+                    label("Help")
+                    HelpLinks(storeID: model.extensions.storeID)
+                }
+                Text("Gleeman \(Rating.version)").font(.system(size: 13)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
             }
             .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 30)
         }

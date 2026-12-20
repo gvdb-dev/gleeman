@@ -174,6 +174,7 @@ struct AllMarksScreen: View {
         }
         .safeAreaInset(edge: .bottom) { MiniBar(model: model) { model.showingCover = true } }
         .task { await model.refreshMarks() }
+        .onAppear { model.rating.opened(marksOf: nil, in: model) }
         .onDisappear { replay.stop() }
         .sheet(item: $opened, onDismiss: { Task { await model.refreshMarks() } }) { MarksScreen(model: model, other: $0) }
         .sheet(isPresented: $tipping) { SendTip { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { sending = true } } }
