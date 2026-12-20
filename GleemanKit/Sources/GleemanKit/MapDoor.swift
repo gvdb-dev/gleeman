@@ -123,7 +123,10 @@ public struct MapDoor: Sendable {
     }
 
     /// Lets go of the map held.
-    public static func forget() { last.withLock { $0 = [] } }
+    public static func forget() {
+        last.withLock { $0 = [] }
+        lastSenders.withLock { $0 = nil }
+    }
 
     static func standsIn(_ print: String) -> Bool { print.hasPrefix("link:") || print.hasPrefix("shelf:") }
 
@@ -149,6 +152,8 @@ public struct MapDoor: Sendable {
         if let data = try? Data(contentsOf: kept), let read = try? JSONDecoder().decode(Read.self, from: data), read.names == names,
            stamps == nil || stamps == read.stamps { return read.prints }
         guard !book.files.contains(where: { $0.name.isEmpty }), let prints = try? book.files.map({ try fingerprint(of: folder.appending(path: $0.name)) }) else { return known }
+        // A book with nothing on its map has no folder there yet.
+        try? FileManager.default.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(Read(names: names, prints: prints, stamps: stamps)).write(to: kept, options: .atomic)
         return prints
     }

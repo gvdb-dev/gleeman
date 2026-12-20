@@ -209,6 +209,8 @@ import UIKit
     }
 
     func start() {
+        // Before any screen can offer one of them.
+        clearOutbox()
         MarkIntent.run = { [weak self] source, pressed in await self?.marking.mark(from: source, pressed: pressed) }
         player.onWillPlay = { [weak self] in self?.previously.stop() }
         player.onWillPause = { [weak self] in self?.previously.stop() }
@@ -264,15 +266,16 @@ import UIKit
         books = all
         progress = seconds
         comeback.keep(only: Set(all.map(\.id)))
-        let unread = all.filter { castKinds[$0.id] == nil }.map { MapDoor($0, in: library) }
-        if !unread.isEmpty {
-            let read = await Task.detached { unread.map { ($0.id, $0.kind) } }.value
-            for (id, kind) in read { castKinds[id] = .some(kind) }
-        }
-        removed = await library.removedBooks()
         folders = await library.folders()
         away = Set(all.filter { $0.link != nil && !library.hasAudio($0) }.map(\.id))
+        // The Library shows now: reading the maps and the removed books takes longer with many.
         loaded = true
+        let unread = all.filter { castKinds[$0.id] == nil }
+        if !unread.isEmpty {
+            let read = await Task.detached { [library] in unread.map { ($0.id, MapDoor($0, in: library).kind) } }.value
+            for (id, kind) in read where castKinds[id] == nil { castKinds[id] = .some(kind) }
+        }
+        removed = await library.removedBooks()
         await stats.refresh(books: all, marks: marks)
     }
 
@@ -377,14 +380,23 @@ import UIKit
         if player.book?.id == book.id { await player.close() }
         // Its newest words are kept with its map.
         await WordsFromAudio.shared.letGo(self, book.id)
-        try? await library.remove(book.id)
-        covers[book.id] = nil
-        edges[book.id] = nil
-        looks[book.id] = nil
-        await log.write("book removed")
+        do {
+            let whole = try await library.remove(book.id)
+            covers[book.id] = nil
+            edges[book.id] = nil
+            looks[book.id] = nil
+            await log.write("book removed", ["kept whole": String(whole)])
+            if !whole { importProblem = Self.notAllKept }
+        } catch {
+            importProblem = ("\u{201C}\(book.title)\u{201D} was not removed", "What you kept of it could not be saved first. Check there is a little room on the iPhone, then try again.")
+            await log.write("remove failed", ["why": "\(error)"])
+        }
         await refresh()
         await refreshMarks()
     }
+
+    /// Said when there was no room for the words and people of a removed book.
+    static let notAllKept = ("Not all of the book map could be kept", "There was no room for the people Gleeman found. What you added, your marks and your place are kept.")
 
     /// A book no longer here, with only its marks or map kept. It cannot be played.
     func isGone(_ id: UUID) -> Bool { removed.contains { $0.id == id } }
@@ -403,6 +415,8 @@ import UIKit
             await log.write("forget failed", ["why": "\(error)"])
         }
         HeardWords.forget()
+        MapDoor.forget()
+        clearOutbox(of: gone.book)
         forgetCover(gone.id)
         castKinds[gone.id] = nil
         await refresh()

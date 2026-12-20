@@ -97,11 +97,12 @@ struct CastLoad: Sendable {
                 edits = await Task.detached { door.laid(over: own, listened: records.listened, place: records.place) }.value
             }
             edit(&edits)
-            let gone = edits.settle()
-            edits.stamp(at: records.listened.furthest(records.place))
-            let made = edits
-            let why = await Task.detached { () -> String? in
-                do { try made.write(to: url); try door.dropSent(gone); return nil } catch { return "\(error)" }
+            let changed = edits, at = records.listened.furthest(records.place)
+            let (made, why) = await Task.detached { () -> (CastEdits, String?) in
+                var made = changed
+                made.settle()
+                made.stamp(at: at)
+                do { try made.write(to: url); return (made, nil) } catch { return (made, "\(error)") }
             }.value
             if let why {
                 await model.log.write("cast edit failed", ["why": why])

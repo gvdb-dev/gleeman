@@ -40,6 +40,10 @@ public struct CastEdits: Codable, Equatable, Sendable {
     var ledger: [String: YoursLine] = [:]
     /// What a newer app kept on this map that this one does not know, carried along as it came.
     var foreign: [JSONValue] = []
+    /// The ids of what the sender of a map wrote that the listener changed or took away: it never comes back, not from a newer map either.
+    var refused: Set<String> = []
+    /// Of this file. One from a newer app can hold more than this one knows, so it is put aside before it is written over.
+    var version = 1
     /// With what the sender of a map wrote laid under it (`lay`): the ids of theirs here and in their file, which of them show, and what each
     /// said. None of it is kept.
     var sent: [String: String] = [:]
@@ -55,7 +59,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
         self.namedFrom = namedFrom
     }
 
-    private enum CodingKeys: String, CodingKey { case names, merged, split, namedFrom, hidden, kept, known, lines, notes, ties, kinds, ideas, when, replaced, ledger, foreign }
+    private enum CodingKeys: String, CodingKey { case names, merged, split, namedFrom, hidden, kept, known, lines, notes, ties, kinds, ideas, when, replaced, ledger, foreign, refused, version }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -89,6 +93,8 @@ public struct CastEdits: Codable, Equatable, Sendable {
         replaced = named(.replaced)
         ledger = named(.ledger)
         foreign = list(.foreign)
+        refused = Set(list(.refused) as [String])
+        if let made = try? c.decodeIfPresent(Int.self, forKey: .version), made > version { dropped += 1 }
         self.dropped = dropped
     }
 

@@ -32,6 +32,14 @@ extension Model {
     /// Where files made for sharing are put. Emptied by the system, and written over each time.
     private static var outbox: URL { FileManager.default.temporaryDirectory.appending(path: "Sending") }
 
+    /// Takes away the copies made for sharing, which hold notes: all at the start, and one book's when it is forgotten.
+    func clearOutbox(of book: Book? = nil) {
+        guard let book else { try? FileManager.default.removeItem(at: Self.outbox); return }
+        for name in [MapDoor.fileName(for: book.title), Sending.fileName(titles: [book.title]), Sending.noteName(book.title), Sending.spreadsheetName(titles: [book.title])] {
+            try? FileManager.default.removeItem(at: Self.outbox.appending(path: name))
+        }
+    }
+
     func write(_ data: Data, as name: String) -> URL? {
         let url = Self.outbox.appending(path: name)
         try? FileManager.default.createDirectory(at: Self.outbox, withIntermediateDirectories: true)

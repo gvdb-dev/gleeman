@@ -22,7 +22,7 @@ struct SendMapSheet: View {
                 Divider()
                 choice("Your names and links", ready?.counts.namesWords, $names)
                 Divider()
-                choice("Your notes and ideas", ready?.counts.notesWords, $notes)
+                choice("Your notes and ideas", ready?.counts(names: names).notesWords, $notes)
             }
             .padding(.horizontal, 15).background(Theme.card, in: .rect(cornerRadius: 16)).padding(.top, 14)
             Text(failed ? "The map could not be made. Check there is room on the iPhone, then try again."
@@ -40,7 +40,9 @@ struct SendMapSheet: View {
     }
 
     private var seen: String {
-        let seen = load.members.filter { $0.person.kind != .idea }, end = "Nothing from further on goes with it."
+        // What is only there because they kept it goes with their names.
+        let home = ready.map { r in !(names && r.counts.namesWords != nil) } ?? false
+        let seen = load.members.filter { m in m.person.kind != .idea && !(home && ready?.isTyped(m.person) == true) }, end = "Nothing from further on goes with it."
         guard let words = mapWords(seen.map(\.person.kind)) else { return "Nobody and no places yet. \(end)" }
         return "\(words)\(seen.contains { $0.linked.contains { $0.what != .idea } } ? ", with how they are linked" : ""). \(end)"
     }
@@ -66,6 +68,7 @@ struct SendMapSheet: View {
                        people: load.state == .shown, edits: CastEdits.read(door.map))
         }.value
         failed = ready == nil
+        await model.log.write("map to send", ["ready": String(ready != nil)])
     }
 
     /// Makes the file again for each choice, so what is sent is what the switches say.
@@ -77,6 +80,7 @@ struct SendMapSheet: View {
         guard !Task.isCancelled else { return }
         file = data.flatMap { model.write($0, as: MapDoor.fileName(for: book.title)) }
         failed = file == nil
+        if failed { await model.log.write("map to send failed", ["made": String(data != nil)]) }
     }
 }
 
@@ -103,6 +107,9 @@ struct OpenedMapSheet: View {
                     line("What is yours stays", "Your own names, notes and links come before theirs.")
                 }
                 .padding(.horizontal, 15).background(Theme.card, in: .rect(cornerRadius: 16)).padding(.top, 14)
+                if MapDoor(book, in: model.library).hasSent {
+                    Text("It takes the place of the map you were sent before.").font(.system(size: 13.5)).foregroundStyle(.secondary).padding(.top, 14)
+                }
                 Button {
                     using = true
                     Task { await model.use(map, for: book); dismiss() }

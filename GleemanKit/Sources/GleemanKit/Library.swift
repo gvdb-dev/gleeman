@@ -38,6 +38,18 @@ public actor Library {
         } else {
             kept = Kept()
         }
+        // A copy of a removed book that was cut short as it was added again: it would hide what was kept of it.
+        let here = Set(kept.books.map(\.id)), maps = folder.appending(path: "Maps")
+        for id in ((try? FileManager.default.contentsOfDirectory(atPath: maps.path)) ?? []).compactMap(UUID.init) where !here.contains(id) {
+            let half = books.appending(path: id.uuidString)
+            let home = maps.appending(path: id.uuidString)
+            guard FileManager.default.fileExists(atPath: half.path), FileManager.default.fileExists(atPath: home.appending(path: RemovedBook.fileName).path) else { continue }
+            // The audio first, for room. Its words can be here only, when there was none for them as it was removed.
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: half.path)) ?? [] where !(RemovedKeep.small + RemovedKeep.plain).contains(name) {
+                try? FileManager.default.removeItem(at: half.appending(path: name))
+            }
+            if RemovedKeep.pack(from: half, to: home) { try? FileManager.default.removeItem(at: half) }
+        }
     }
 
     public func books() -> [Book] { kept.books }
@@ -49,8 +61,45 @@ public actor Library {
         kept.books.filter { $0.lastPlayed != nil }.max { $0.lastPlayed! < $1.lastPlayed! } ?? kept.books.max { $0.added < $1.added }
     }
 
-    /// The ID a removed book with this file had, else a new one.
-    public func id(forFingerprint fingerprint: String) -> UUID { kept.removed[fingerprint] ?? UUID() }
+    /// The ID a removed book of this one file had, else a new one.
+    public func id(forFingerprint fingerprint: String) -> UUID { id(forFiles: [fingerprint]) }
+
+    /// The ID a removed book of these files had, else a new one. Not one in use again, or being added at this moment: this book would
+    /// take its place and delete it. And not that of a book of more files: a part of it would write over what was kept of the whole.
+    public func id(forFiles prints: [String]) -> UUID {
+        for id in [prints.count > 1 ? kept.removed[Self.together(prints)] : nil, prints.first.flatMap { kept.removed[$0] }].compactMap(\.self) {
+            guard book(id) == nil, !claimed.contains(id) else { continue }
+            if let old = RemovedKeep.read(maps(for: id)), prints.count < old.book.files.count, !old.isOf(prints) { continue }
+            return id
+        }
+        return UUID()
+    }
+
+    /// As above, for files about to be copied into its folder: nobody else is given it until the book is added, or `release`.
+    func claim(forFiles prints: [String]) -> UUID {
+        let id = id(forFiles: prints)
+        claimed.insert(id)
+        return id
+    }
+
+    func release(_ id: UUID) { claimed.remove(id) }
+
+    private var claimed: Set<UUID> = []
+
+    /// A book of several files is known by all of them: each can be a book of its own too.
+    private static func together(_ prints: [String]) -> String { prints.joined(separator: "|") }
+
+    /// Notes what a book that is going is known by, for when it comes back.
+    private func remember(_ book: Book, in next: inout Kept) {
+        for prints in [book.files.map(\.fingerprint), RemovedKeep.read(maps(for: book.id))?.prints ?? []] {
+            for print in prints {
+                // One of its files that was a book of its own, removed too, stays known as that: the whole is known by all its files.
+                if prints.count > 1, let other = kept.removed[print], other != book.id, RemovedKeep.read(maps(for: other))?.isOf([print]) == true { continue }
+                next.removed[print] = book.id
+            }
+            if prints.count > 1 { next.removed[Self.together(prints)] = book.id }
+        }
+    }
 
     /// Adds a book, or replaces the one with the same ID. Refuses a file that another book already has.
     public func add(_ book: Book) throws {
@@ -63,8 +112,10 @@ public actor Library {
         // One that was here before gets back what was heard of it, its words and its map.
         let brought = RemovedKeep.bringBack(book, from: maps(for: book.id), to: folder(for: book.id))
         next.books.append(brought ?? book)
-        for file in book.files { next.removed[file.fingerprint] = nil }
+        // Another removed book with one of these files keeps its way back.
+        for (print, id) in kept.removed where id == book.id { next.removed[print] = nil }
         try save(next)
+        claimed.remove(book.id)
         // Only now that it is in the library for good.
         if brought != nil { RemovedKeep.clear(maps(for: book.id)) }
     }
@@ -90,21 +141,54 @@ public actor Library {
         if next.books != kept.books { try save(next) }
     }
 
-    /// Keeps what a book going away leaves behind. Without the room for it the book still goes, with its marks, place and edits kept.
-    private func keep(_ book: Book) {
+    /// Keeps what a book going away leaves behind. Throws when not even what was heard could be kept; false without the room for its words.
+    private func keep(_ book: Book) throws -> Bool {
         let place = (try? Data(contentsOf: root.appending(path: "Places").appending(path: "\(book.id.uuidString).json"))).flatMap { try? JSONDecoder().decode(Place.self, from: $0) }
-        try? RemovedKeep.keep(book, from: folder(for: book.id), to: maps(for: book.id), place: place?.seconds ?? 0, marks: MarkStore.count(book.id, in: root))
+        return try RemovedKeep.keep(book, from: folder(for: book.id), to: maps(for: book.id), place: place?.seconds ?? 0, marks: MarkStore.count(book.id, in: root))
     }
 
-    /// The books no longer here that had marks or a map, the last removed first.
+    /// Deletes the folder of a book no longer in the library. What there was no room to keep of it is kept once its audio is gone.
+    private func clear(_ book: Book, whole: Bool) -> Bool {
+        let folder = folder(for: book.id)
+        var whole = whole
+        if !whole {
+            for file in book.files where !file.name.isEmpty { try? FileManager.default.removeItem(at: folder.appending(path: file.name)) }
+            whole = RemovedKeep.pack(from: folder, to: maps(for: book.id))
+        }
+        try? FileManager.default.removeItem(at: folder)
+        return whole
+    }
+
+    /// What a removed book was read as, and when its files last changed.
+    private struct Seen { var stamps: [Date?], found: RemovedBook? }
+    private var seen: [UUID: Seen] = [:]
+    /// How many were read, not held.
+    private(set) var removedRead = 0
+
+    /// The books no longer here that had marks or a map, the last removed first. Only those whose files changed are read again.
     public func removedBooks() -> [RemovedBook] {
         let here = Set(kept.books.map(\.id))
         let ids = ((try? FileManager.default.contentsOfDirectory(atPath: root.appending(path: "Maps").path)) ?? []).compactMap(UUID.init).filter { !here.contains($0) }
+        let all = Set(ids)
+        seen = seen.filter { all.contains($0.key) }
         return ids.compactMap { id -> RemovedBook? in
-            guard var found = RemovedKeep.read(maps(for: id)) else { return nil }
-            found.marks = MarkStore.count(id, in: root)
-            // One with nothing left is still there to forget: its place, its log and its binned marks are.
-            found.hasMap = found.hasMap || !CastEdits.read(map(for: id)).isEmpty
+            let stamps = [maps(for: id).appending(path: RemovedBook.fileName), map(for: id), root.appending(path: "Marks").appending(path: "\(id.uuidString).json")]
+                .map { (try? FileManager.default.attributesOfItem(atPath: $0.path))?[.modificationDate] as? Date }
+            if let there = seen[id], there.stamps == stamps { return there.found }
+            removedRead += 1
+            var found = RemovedKeep.read(maps(for: id))
+            if found != nil {
+                let marks = MarkStore.count(id, in: root)
+                found!.marks = marks
+                // Its edits are read only when they could change the answer: many removed books make a long wait otherwise.
+                // One with nothing left is still there to forget: its place, its log and its binned marks are.
+                if !found!.hasMap {
+                    let edits = CastEdits.read(map(for: id))
+                    found!.hasMap = RemovedKeep.holds(edits)
+                    if found!.quiet == true, marks == 0, edits.isEmpty { found = nil }
+                }
+            }
+            seen[id] = Seen(stamps: stamps, found: found)
             return found
         }.sorted { $0.removed > $1.removed }
     }
@@ -117,21 +201,23 @@ public actor Library {
         next.removed = kept.removed.filter { $0.value != id }
         try save(next)
         let name = "\(id.uuidString).json"
-        for url in [maps(for: id), root.appending(path: "Places").appending(path: name), root.appending(path: "PlayLogs").appending(path: name)] {
+        // Its map last: while that is there it is listed, to try again.
+        for url in [folder(for: id), root.appending(path: "Places").appending(path: name), root.appending(path: "PlayLogs").appending(path: name), maps(for: id)] {
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
         }
     }
 
-    /// Deletes the book's audio and cover. Its marks, its place and its map are kept.
-    public func remove(_ id: UUID) throws {
-        guard let book = book(id) else { return }
-        keep(book)
+    /// Deletes the book's audio and cover. Its marks, its place and its map are kept. Throws, with the book left as it was, when what was
+    /// heard cannot be kept. False when its words and the people in it could not be.
+    @discardableResult public func remove(_ id: UUID) throws -> Bool {
+        guard let book = book(id) else { return true }
+        let whole = try keep(book)
         var next = kept
         next.books.removeAll { $0.id == id }
-        for file in book.files { next.removed[file.fingerprint] = id }
+        remember(book, in: &next)
         if book.link != nil { next.hidden = (kept.hidden ?? []) + book.files.map(\.fingerprint) }
         try save(next)
-        try? FileManager.default.removeItem(at: folder(for: id))
+        return clear(book, whole: whole)
     }
 
     public func folders() -> [LinkedFolder] { kept.folders ?? [] }
@@ -147,15 +233,16 @@ public actor Library {
     }
 
     /// Takes a folder's books off the list and frees their copies. Their marks, places and maps are kept, and the folder is not touched.
-    public func unlink(_ id: UUID) throws {
+    @discardableResult public func unlink(_ id: UUID) throws -> Bool {
         var next = kept
         let gone = kept.books.filter { $0.link?.folder == id }
-        for book in gone { keep(book) }
+        var whole: [UUID: Bool] = [:]
+        for book in gone { whole[book.id] = try keep(book) }
         next.books.removeAll { $0.link?.folder == id }
-        for book in gone { for file in book.files { next.removed[file.fingerprint] = book.id } }
+        for book in gone { remember(book, in: &next) }
         next.folders = (kept.folders ?? []).filter { $0.id != id }
         try save(next)
-        for book in gone { try? FileManager.default.removeItem(at: folder(for: book.id)) }
+        return gone.map { clear($0, whole: whole[$0.id] ?? true) }.allSatisfy(\.self)
     }
 
     /// Whether the book's audio is on this phone, inside Gleeman: every file of it.

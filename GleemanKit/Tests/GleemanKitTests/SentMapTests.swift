@@ -63,11 +63,11 @@ struct SentMapTests {
 
     @Test func theSwitchesKeepThingsHome() throws {
         let none = String(decoding: try sent(names: false, notes: false), as: UTF8.self)
-        #expect(!none.contains("Aunt") && !none.contains("Runs") && !none.contains("Loss") && !none.contains("friend") && none.contains("old quay"))
+        #expect(!none.contains("Aunt") && !none.contains("Runs") && !none.contains("Loss") && !none.contains("friend") && !none.contains("old quay"))
         let names = String(decoding: try sent(notes: false), as: UTF8.self)
         #expect(names.contains("Aunt Marta") && names.contains("friend") && !names.contains("Runs") && !names.contains("Loss"))
         let door = try base.door(), counts = try sender(door).sendable(upTo: 21_000)
-        #expect(counts.names == 1 && counts.links == 1 && counts.notes == 1 && counts.ideas == 1)
+        #expect(counts.names == 2 && counts.links == 1 && counts.notes == 1 && counts.ideas == 1)
     }
 
     @Test func theSheetSaysWhatEachSwitchSends() {
@@ -180,10 +180,9 @@ struct SentMapTests {
     func change(_ door: MapDoor, at place: Double, _ edit: (inout CastEdits) -> Void) throws {
         var both = door.laid(over: CastEdits.read(door.map), listened: base.heard(36_000), place: place)
         edit(&both)
-        let gone = both.settle()
+        both.settle()
         both.stamp(day(5), at: place)
         try both.write(to: door.map)
-        try door.dropSent(gone)
     }
 
     @Test func aChangeToTheirsBecomesYoursAndTheRestStaysTheirs() throws {

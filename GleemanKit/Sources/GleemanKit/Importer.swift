@@ -27,7 +27,7 @@ public struct Importer: Sendable {
         if found.isProtected { throw ImportError.protected }
         guard found.duration > 0 else { throw ImportError.notAudio }
 
-        let id = await library.id(forFingerprint: print), folder = library.folder(for: id), files = FileManager.default
+        let id = await library.claim(forFiles: [print]), folder = library.folder(for: id), files = FileManager.default
         let name = url.lastPathComponent, title = found.title ?? url.deletingPathExtension().lastPathComponent
         var book = Book(id: id, title: title, author: found.author ?? "", narrator: found.narrator ?? "", series: found.series, seriesNumber: found.seriesNumber,
                         files: [BookFile(name: name, duration: found.duration, fingerprint: print)],
@@ -43,9 +43,11 @@ public struct Importer: Sendable {
         } catch LibraryError.alreadyHere(let twin) {
             // The same file was being added at the same moment, and got there first.
             try? files.removeItem(at: folder)
+            await library.release(id)
             throw ImportError.alreadyHere(twin)
         } catch {
             try? files.removeItem(at: folder)
+            await library.release(id)
             throw error
         }
         if move { try? files.removeItem(at: url) }
@@ -63,7 +65,7 @@ public struct Importer: Sendable {
             guard found.duration > 0 else { throw ImportError.notAudio }
             founds.append(found)
         }
-        let id = await library.id(forFingerprint: prints[0]), folder = library.folder(for: id), files = FileManager.default
+        let id = await library.claim(forFiles: prints), folder = library.folder(for: id), files = FileManager.default
         let names = urls.map(\.lastPathComponent), source = urls[0].deletingLastPathComponent()
         let title = founds.compactMap(\.title).first ?? Parts.title(names: names, directory: source.lastPathComponent)
         // The files' own picture, else one beside them.
@@ -82,9 +84,11 @@ public struct Importer: Sendable {
             try await library.add(book)
         } catch LibraryError.alreadyHere(let twin) {
             try? files.removeItem(at: folder)
+            await library.release(id)
             throw ImportError.alreadyHere(twin)
         } catch {
             try? files.removeItem(at: folder)
+            await library.release(id)
             throw error
         }
         if move { for url in urls { try? files.removeItem(at: url) } }

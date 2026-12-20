@@ -106,8 +106,14 @@ extension Model {
         if let open = player.book, open.link?.folder == folder.id { await player.close() }
         // Their newest words are kept with their maps.
         for book in books where book.link?.folder == folder.id { await WordsFromAudio.shared.letGo(self, book.id) }
-        try? await library.unlink(folder.id)
-        await log.write("folder unlinked")
+        do {
+            let whole = try await library.unlink(folder.id)
+            await log.write("folder unlinked", ["kept whole": String(whole)])
+            if !whole { importProblem = Self.notAllKept }
+        } catch {
+            importProblem = ("The folder was not unlinked", "What you kept of its books could not be saved first. Check there is a little room on the iPhone, then try again.")
+            await log.write("unlink failed", ["why": "\(error)"])
+        }
         await refresh()
         await refreshMarks()
     }
@@ -126,8 +132,8 @@ extension Model {
             let books = await library.books(), hidden = await library.hidden()
             // Numbered parts in one folder are one book.
             for group in Linking.groups(Linking.new(found, in: folder, books: books, hidden: hidden)) {
-                guard let first = group.first else { continue }
-                let id = await library.id(forFingerprint: Linking.fingerprint(folder: folder.name, path: first.path))
+                guard !group.isEmpty else { continue }
+                let id = await library.id(forFiles: Linking.book(for: group, in: folder, id: UUID()).files.map(\.fingerprint))
                 if (try? await library.add(Linking.book(for: group, in: folder, id: id))) != nil { added += 1 }
             }
             for book in await library.books() where book.link?.folder == folder.id {
@@ -198,6 +204,8 @@ extension Model {
             guard let copied else { throw FetchError.noFolder }
             let (size, modified) = try copied.get()
             let filled = try await Importer(library: library, reader: AVBookReader(precise: book.files.count > 1)).fill(book.id, size: size, modified: modified)
+            // Which recording it is, read while the files are here: a map can be for it after they are freed.
+            await Task.detached { [library] in MapDoor(filled, in: library).know() }.value
             forgetCover(book.id)
             await log.write("book fetched", ["megabytes": String(size >> 20), "seconds": String(Int(Date.now.timeIntervalSince(began)))])
             await refresh()

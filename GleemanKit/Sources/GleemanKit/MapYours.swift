@@ -27,6 +27,7 @@ extension CastEdits {
         bare.when = [:]
         bare.replaced = [:]
         bare.dropped = 0
+        bare.refused = []
         return bare == CastEdits()
     }
 
@@ -75,64 +76,84 @@ extension CastEdits {
     }
 
     /// Takes one entry out.
-    mutating func drop(_ id: String) {
-        guard let colon = id.firstIndex(of: ":") else { return }
-        let key = String(id[id.index(after: colon)...])
-        switch id[..<colon] {
-        case "name": names[key] = nil
-        case "join": merged.removeAll { Self.group("join", $0).id == id }
-        case "split": split.removeAll { Self.group("split", $0).id == id }
-        case "namedby": namedFrom.removeAll { $0.first == key }
-        case "out": hidden.removeAll { Self.group("out", $0).id == id }
-        case "kept": kept.removeAll { Self.part($0).id == id }
-        case "known": known.removeAll { $0 == key }
-        case "line": lines.removeAll { Self.part($0).id == id }
-        case "note": notes[key] = nil
-        case "link": ties.removeAll { Self.part($0).id == id }
-        case "kind": kinds[key] = nil
-        case "idea": ideas.removeAll { $0.id.uuidString == key }
-        case "moment": for i in ideas.indices { let idea = ideas[i].id; ideas[i].moments.removeAll { Self.part($0, idea).id == id } }
-        default: break
-        }
+    mutating func drop(_ id: String) { drop([id]) }
+
+    /// Takes these entries out, with one look through each list however many there are.
+    mutating func drop(_ ids: Set<String>) {
+        var by: [Substring: [String]] = [:]
+        for id in ids { if let colon = id.firstIndex(of: ":") { by[id[..<colon], default: []].append(String(id[id.index(after: colon)...])) } }
+        func has(_ what: Substring) -> Bool { by[what] != nil }
+        for k in by["name"] ?? [] { names[k] = nil }
+        for k in by["note"] ?? [] { notes[k] = nil }
+        for k in by["kind"] ?? [] { kinds[k] = nil }
+        if has("join") { merged.removeAll { ids.contains(Self.group("join", $0).id) } }
+        if has("split") { split.removeAll { ids.contains(Self.group("split", $0).id) } }
+        if has("namedby") { namedFrom.removeAll { ids.contains("namedby:" + ($0.first ?? "")) } }
+        if has("out") { hidden.removeAll { ids.contains(Self.group("out", $0).id) } }
+        if has("kept") { kept.removeAll { ids.contains(Self.part($0).id) } }
+        if has("known") { known.removeAll { ids.contains("known:" + $0) } }
+        if has("line") { lines.removeAll { ids.contains(Self.part($0).id) } }
+        if has("link") { ties.removeAll { ids.contains(Self.part($0).id) } }
+        if has("moment") { for i in ideas.indices { let idea = ideas[i].id; ideas[i].moments.removeAll { ids.contains(Self.part($0, idea).id) } } }
+        if has("idea") { ideas.removeAll { ids.contains("idea:" + $0.id.uuidString) } }
     }
 
-    /// Puts one entry in, in place of what it was. False when it makes no sense to this app.
-    mutating func put(_ id: String, _ what: String, _ v: JSONValue) -> Bool {
+    /// Puts one entry in, in place of what it was. False when it makes no sense to this app. `fresh`: nothing of this id is here.
+    mutating func put(_ id: String, _ what: String, _ v: JSONValue, fresh: Bool = false) -> Bool {
         func text(_ k: String) -> String? { v[k]?.text.flatMap { $0.isEmpty ? nil : $0 } }
-        var new = self
-        new.drop(id)
+        // Under the id it came with, or it would be kept twice.
+        func same(_ made: String) -> Bool { made == id }
         switch what {
-        case "name": guard let of = text("of"), let name = text("name") else { return false }; new.names[of] = name
-        case "note": guard let of = text("of"), let note = text("text") else { return false }; new.notes[of] = note
-        case "kind": guard let of = text("of"), let kind = text("kind").flatMap(MapKind.init) else { return false }; new.kinds[of] = kind
-        case "known": guard let name = text("name") else { return false }; new.known.append(name)
-        case "kept": guard let name = text("name"), let at = v["at"]?.double else { return false }; new.kept.append(CastKept(at: at, spelling: name))
+        case "name":
+            guard let of = text("of"), let name = text("name"), same("name:" + of) else { return false }
+            names[of] = name
+        case "note":
+            guard let of = text("of"), let note = text("text"), same("note:" + of) else { return false }
+            notes[of] = note
+        case "kind":
+            guard let of = text("of"), let kind = text("kind").flatMap(MapKind.init), same("kind:" + of) else { return false }
+            kinds[of] = kind
+        case "known":
+            guard let name = text("name"), same("known:" + name) else { return false }
+            if !fresh { drop(id) }
+            known.append(name)
+        case "kept":
+            guard let name = text("name"), let at = v["at"]?.double else { return false }
+            let one = CastKept(at: at, spelling: name)
+            guard same(Self.part(one).id) else { return false }
+            if !fresh { drop(id) }
+            kept.append(one)
         case "join", "split", "namedby", "out":
-            guard let g = v["names"]?.texts, !g.isEmpty else { return false }
-            switch what { case "join": new.merged.append(g); case "split": new.split.append(g); case "namedby": new.namedFrom.append(g); default: new.hidden.append(g) }
+            guard let g = v["names"]?.texts, !g.isEmpty, same(what == "namedby" ? "namedby:" + g[0] : Self.group(what, g).id) else { return false }
+            if !fresh { drop(id) }
+            switch what { case "join": merged.append(g); case "split": split.append(g); case "namedby": namedFrom.append(g); default: hidden.append(g) }
         case "line":
             guard let times = v["times"]?.list?.compactMap(\.double), let said = v["said"]?.texts, times.count == said.count else { return false }
-            let kept = (v["kept"]?.list ?? []).compactMap { k in k["at"]?.double.flatMap { at in k["name"]?.text.map { CastKept(at: at, spelling: $0) } } }
-            new.lines.append(CastLineFix(times: times, said: said, to: text("to"), kept: kept))
+            let names = (v["kept"]?.list ?? []).compactMap { k in k["at"]?.double.flatMap { at in k["name"]?.text.map { CastKept(at: at, spelling: $0) } } }
+            let one = CastLineFix(times: times, said: said, to: text("to"), kept: names)
+            guard same(Self.part(one).id) else { return false }
+            if !fresh { drop(id) }
+            lines.append(one)
         case "link":
             guard let a = text("a"), let b = text("b") else { return false }
             let said = text("kind"), kind = said.flatMap(CastTieKind.init)
             if said != nil, kind == nil { return false }
-            new.ties.append(CastTie(a: a, b: b, kind: kind, word: text("word") ?? "", taken: text("taken")))
+            let one = CastTie(a: a, b: b, kind: kind, word: text("word") ?? "", taken: text("taken"))
+            guard same(Self.part(one).id) else { return false }
+            if !fresh { drop(id) }
+            ties.append(one)
         case "idea":
-            guard let id = UUID(uuidString: String(id.dropFirst(5))), let name = text("name") else { return false }
-            let old = ideas.firstIndex { $0.id == id }, made = text("made").flatMap(Self.thousandths).map { Date(timeIntervalSince1970: Double($0) / 1000) }
-            let idea = MapIdea(id: id, name: name, made: made ?? .now, moments: old.map { ideas[$0].moments } ?? [])
-            new.ideas.insert(idea, at: old ?? new.ideas.count)
+            guard let key = UUID(uuidString: String(id.dropFirst(5))), let name = text("name"), same("idea:" + key.uuidString) else { return false }
+            let old = ideas.firstIndex { $0.id == key }, made = text("made").flatMap(Self.thousandths).map { Date(timeIntervalSince1970: Double($0) / 1000) }
+            let idea = MapIdea(id: key, name: name, made: made ?? .now, moments: old.map { ideas[$0].moments } ?? [])
+            if let old { ideas[old] = idea } else { ideas.append(idea) }
         case "moment":
             guard let idea = text("idea").flatMap(UUID.init), let at = v["at"]?.double else { return false }
+            if !fresh { drop(id) }
             // Its idea was deleted: it went with it.
-            if let i = new.ideas.firstIndex(where: { $0.id == idea }) { new.ideas[i].moments.append(MapMoment(at: at, mark: text("mark").flatMap(UUID.init))) }
+            if let i = ideas.firstIndex(where: { $0.id == idea }) { ideas[i].moments.append(MapMoment(at: at, mark: text("mark").flatMap(UUID.init))) }
         default: return false
         }
-        // Under the id it came with, or it would be kept twice.
-        guard what == "moment" || new.parts().contains(where: { $0.id == id }) else { return false }
-        self = new
         return true
     }
 

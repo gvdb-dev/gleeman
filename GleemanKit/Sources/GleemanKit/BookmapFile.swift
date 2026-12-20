@@ -66,6 +66,38 @@ struct BookmapFile: Sendable {
     }
 }
 
+/// The book a file is for and what its sender wrote, read without the rest, which is most of it.
+struct BookmapHead: Decodable, Sendable {
+    /// More than this nobody writes by hand.
+    static let most = 5_000
+    var book: JSONValue?
+    var entries: [JSONValue] = []
+    /// The fingerprints of the recording.
+    var files: [String?] { book?["files"]?.list?.map { $0["fingerprint"]?.text } ?? [] }
+
+    private enum Key: String, CodingKey { case format, version, book, yours }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        guard try c.decode(String.self, forKey: .format) == BookmapFile.format, try c.decode(Int.self, forKey: .version) == BookmapFile.version else { throw CocoaError(.coderInvalidValue) }
+        book = try? c.decode(JSONValue.self, forKey: .book)
+        entries = ((try? c.decode([Lossy<JSONValue>].self, forKey: .yours)) ?? []).compactMap(\.value).filter(Self.sane).prefix(Self.most).map(\.self)
+    }
+
+    /// No name or word is as long as a page, and no note as long as a book.
+    private static func sane(_ e: JSONValue) -> Bool {
+        func fits(_ v: JSONValue, _ most: Int) -> Bool {
+            switch v {
+            case .string(let s): s.utf8.count <= most
+            case .array(let a): a.count <= 1_000 && a.allSatisfy { fits($0, most) }
+            case .object(let o): o.allSatisfy { fits($0.value, $0.key == "text" ? 400_000 : most) }
+            default: true
+            }
+        }
+        // An id can be made of several names.
+        return e["id"]?.text.map { $0.utf8.count <= 8_000 } ?? false && e["value"].map { fits($0, 800) } ?? false
+    }
+}
+
 /// What an app found in a book: people, places, things and ideas, what they are called, and what they are to each other. Every fact
 /// has the moment by which the book has told it. Read entry by entry. Only `MapDoor` reads it.
 struct MadeMap: Decodable, Sendable {
@@ -118,7 +150,7 @@ struct MadeMap: Decodable, Sendable {
         enum Key: String, CodingKey { case a, b, word, back, kind, from, evidence }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Key.self)
-            func text(_ k: Key) -> String? { (try? c.decode(String.self, forKey: k)).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } }
+            func text(_ k: Key) -> String? { (try? c.decode(String.self, forKey: k)).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty || $0.utf8.count > 800 ? nil : $0 } }
             a = try c.decode(String.self, forKey: .a)
             b = try c.decode(String.self, forKey: .b)
             word = text(.word)

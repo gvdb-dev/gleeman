@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import os
 
@@ -10,12 +11,15 @@ public struct SentMap: Identifiable, Sendable {
     let files: [String]
     let data: Data
 
+    /// The largest map of a very long book is a few MB.
+    public static let largest = 16_000_000
+
     /// Nil when it is no book map, one from a newer version, or one that does not say which recording it is for.
     public init?(_ data: Data) {
-        guard let file = BookmapFile(data), let made = try? JSONDecoder().decode(MadeMap.self, from: data), !made.files.isEmpty else { return nil }
-        let book = file.root["book"]
-        title = book?["title"]?.text ?? ""
-        author = (book?["authors"]?.texts ?? []).joined(separator: ", ")
+        guard data.count <= Self.largest, let head = try? JSONDecoder().decode(BookmapHead.self, from: data), let made = try? JSONDecoder().decode(MadeMap.self, from: data), !made.files.isEmpty else { return nil }
+        let book = head.book
+        title = String((book?["title"]?.text ?? "").prefix(200))
+        author = String((book?["authors"]?.texts ?? []).joined(separator: ", ").prefix(200))
         seconds = book?["seconds"]?.double
         files = made.files
         self.data = data
@@ -27,6 +31,12 @@ extension MapDoor {
     var sentFile: URL { map.deletingLastPathComponent().appending(path: Self.sentName) }
 
     // MARK: Opening one
+
+    /// One that was sent is kept already: another takes its place.
+    public var hasSent: Bool { FileManager.default.fileExists(atPath: sentFile.path) }
+
+    /// Reads which recording it is while its files are here, so it is still known once they are gone.
+    public func know() { _ = prints }
 
     /// Whether the map is for this very recording.
     public func matches(_ sent: SentMap) -> Bool {
@@ -60,27 +70,19 @@ extension MapDoor {
         return out
     }
 
-    private struct Senders { var path: String, size: Int, changed: Date, files: [String?], entries: [JSONValue] }
+    struct Senders: Sendable { var path: String, size: Int, changed: Date, files: [String?], entries: [JSONValue] }
     /// The last one read: the file of a long book takes a while to read.
-    private static let lastSenders = OSAllocatedUnfairLock<Senders?>(initialState: nil)
+    static let lastSenders = OSAllocatedUnfairLock<Senders?>(initialState: nil)
 
     /// What the sender wrote, all of it, and the recording it is for.
     private var senders: Senders? {
         guard let about = try? FileManager.default.attributesOfItem(atPath: sentFile.path), let size = (about[.size] as? NSNumber)?.intValue,
               let changed = about[.modificationDate] as? Date else { return nil }
         if let last = Self.lastSenders.withLock({ $0 }), last.path == sentFile.path, last.size == size, last.changed == changed { return last }
-        guard let data = try? Data(contentsOf: sentFile), let root = BookmapFile(data)?.root else { return nil }
-        let read = Senders(path: sentFile.path, size: size, changed: changed, files: root["book"]?["files"]?.list?.map { $0["fingerprint"]?.text } ?? [], entries: root["yours"]?.list ?? [])
+        guard let data = try? Data(contentsOf: sentFile), let head = try? JSONDecoder().decode(BookmapHead.self, from: data) else { return nil }
+        let read = Senders(path: sentFile.path, size: size, changed: changed, files: head.files, entries: head.entries)
         Self.lastSenders.withLock { $0 = read }
         return read
-    }
-
-    /// Takes out of the sent map what the listener changed or took away.
-    public func dropSent(_ ids: Set<String>) throws {
-        guard !ids.isEmpty, let file = BookmapFile(try Data(contentsOf: sentFile)) else { return }
-        var root = file.root
-        root["yours"] = .array((root["yours"]?.list ?? []).filter { e in e["id"]?.text.map { !ids.contains($0) } ?? true })
-        try BookmapFile(root: root).data().write(to: sentFile, options: .atomic)
     }
 
     // MARK: Sending one
@@ -89,7 +91,7 @@ extension MapDoor {
     public var canSend: Bool { !book.files.isEmpty && !prints.contains(where: Self.standsIn) }
 
     /// The map as far as the listener is, for someone with the same recording: what this app or the Mac found and they have seen (`people`:
-    /// it shows), the places and things they kept, and if they say so their names and links, and their notes and ideas.
+    /// it shows), and if they say so their names and links, and their notes and ideas.
     func sending(listened: Listened, place: Double, words: [TimedWord]?, people: Bool, edits: CastEdits, names: Bool, notes: Bool, now: Date = .now) throws -> Data? {
         try going(listened: listened, place: place, words: words, people: people, edits: edits, now: now)?.data(names: names, notes: notes)
     }
@@ -113,14 +115,17 @@ extension MapDoor {
         mine.stamp(now, at: furthest)
         let entries = mine.leaving(upTo: place, unknown: furthest, spelled: spelling(layer, own: own, made: made, edits: edits, before: place))
         return MapToSend(root: ["format": .string(BookmapFile.format), "version": .int(BookmapFile.version), "book": .object(about), "made": .object(layer)],
-                         entries: entries, counts: MapGoing(entries))
+                         entries: entries, now: now,
+                         typed: Set((edits.kept.map(\.spelling) + edits.known + edits.lines.compactMap(\.to)).map(Self.bare)).subtracting(Self.names(layer).map(Self.bare)), counts: MapGoing(entries))
     }
+
+    private static func bare(_ s: String) -> String { CastEdits.withoutArticle(s).lowercased() }
+    private static func names(_ layer: [String: JSONValue]) -> [String] { (layer["things"]?.list ?? []).flatMap { ($0["names"]?.list ?? []).compactMap { $0["name"]?.text } } }
 
     /// How a spelling is written in a map that goes: one that is in it, or was typed, as it is; one still to come as one of the same
     /// person that is there. Nil when they have none. What is kept on someone can be under a name the listener has not heard yet.
     private func spelling(_ layer: [String: JSONValue], own: Story?, made: MadeMap, edits: CastEdits, before place: Double) -> (String) -> String? {
-        func bare(_ s: String) -> String { CastEdits.withoutArticle(s).lowercased() }
-        let there = (layer["things"]?.list ?? []).flatMap { ($0["names"]?.list ?? []).compactMap { $0["name"]?.text } } + edits.kept.filter { $0.at <= place }.map(\.spelling) + edits.known
+        let bare = Self.bare, there = Self.names(layer) + edits.kept.filter { $0.at <= place }.map(\.spelling) + edits.known
         let known = Set(there), loose = Set(there.map(bare))
         func has(_ s: String) -> Bool { s.isEmpty || s.hasPrefix("idea:") || known.contains(s) || loose.contains(bare(s)) }
         var other: [String: String] = [:]
@@ -132,7 +137,12 @@ extension MapDoor {
     }
 
     /// "The Salt Ledger.bookmap".
-    public static func fileName(for title: String) -> String { "\(Sending.safe(title)).bookmap" }
+    public static func fileName(for title: String) -> String {
+        var name = Sending.safe(title)
+        // A file's name has room for 255 bytes, fewer once it is copied about.
+        while name.utf8.count > 180 { name.removeLast() }
+        return "\(name.isEmpty ? "Book map" : name).bookmap"
+    }
 }
 
 extension Heard {
@@ -236,15 +246,13 @@ extension MadeMap {
 }
 
 extension CastEdits {
-    enum Going { case always, names, notes, never }
+    enum Going { case names, notes, never }
 
-    /// Which of the two switches an entry goes by. The places and things kept are on the map as seen, so they always go.
+    /// Which of the two switches an entry goes by. All the listener typed goes by one of them.
     private func going(_ p: Part) -> Going {
         func idea(_ k: String) -> Bool { p.value[k]?.text?.hasPrefix("idea:") == true }
         switch p.what {
-        case "kind", "kept": return .always
-        case "name": return Self.onlyArticle(p.value["of"]?.text ?? "", p.value["name"]?.text ?? "") ? .always : .names
-        case "join", "split", "namedby", "out", "line": return .names
+        case "name", "kept", "kind", "join", "split", "namedby", "out", "line": return .names
         case "link": return idea("a") || idea("b") ? .notes : .names
         case "note", "idea", "moment": return .notes
         default: return .never
@@ -260,18 +268,18 @@ extension CastEdits {
     func sendable(upTo place: Double) -> MapGoing { MapGoing(leaving(upTo: place, unknown: place) { $0 }) }
 
     /// An entry that can be sent, with the place it opens at.
-    struct Leaving: Sendable { var id: String, what: String, value: [String: JSONValue], at: Double, revision: Int, changed: Int, by: Going }
+    struct Leaving: Sendable { var id: String, what: String, value: [String: JSONValue], at: Double, by: Going }
 
     /// The entries that can be sent. Nothing written or about further on than `place`, and nothing this app does not know; one that does
     /// not say where it was written counts as written at `unknown`. A mark stays home: only its place goes.
     func leaving(upTo place: Double, unknown: Double, spelled: (String) -> String?) -> [Leaving] {
         var seen = Set<String>()
         return parts().compactMap { p in
-            let line = ledger[p.id], at = max(line?.at ?? unknown, Self.place(p)), by = going(p)
+            let at = max(ledger[p.id]?.at ?? unknown, Self.place(p)), by = going(p)
             guard at <= place, by != .never, var p = Self.respelled(p, spelled) else { return nil }
             if p.what == "moment", p.value.removeValue(forKey: "mark") != nil, let idea = p.value["idea"]?.text, let t = p.value["at"]?.double { p.id = "moment:\(idea):" + String(format: "%.2f", t) }
             guard seen.insert(p.id).inserted else { return nil }
-            return Leaving(id: p.id, what: p.what, value: p.value, at: at, revision: line?.revision ?? 1, changed: line?.changed ?? Self.thousandths(.now), by: by)
+            return Leaving(id: p.id, what: p.what, value: p.value, at: at, by: by)
         }
     }
 
@@ -307,6 +315,17 @@ extension CastEdits {
 
     /// Lays what a sender wrote under these: anything said here already stays.
     mutating func lay(_ theirs: [JSONValue]) {
+        // What they changed or took away of a sender's stays that way.
+        let ids = Set(theirs.compactMap { $0["id"]?.text })
+        // A note goes under the name they were known by: once another is heard, a newer map has it under that.
+        let moved = Set(refused.compactMap { r -> String? in
+            let parts = r.split(separator: "#", maxSplits: 2).map(String.init)
+            return parts.count == 3 && parts[0] == "text" && !ids.contains(parts[2]) ? parts[1] : nil
+        })
+        let theirs = theirs.filter { e in
+            guard let id = e["id"]?.text, !refused.contains(id) else { return false }
+            return moved.isEmpty || e["what"]?.text != "note" || !(e["value"]?["text"]?.text.map { moved.contains(Self.mark($0)) } ?? false)
+        }
         let order = ["idea": 0, "moment": 2], had = Set(parts().map(\.id)), own = ties
         var ideas: [(from: String, to: String)] = []
         ties = []
@@ -324,16 +343,20 @@ extension CastEdits {
             if what == "moment", !self.ideas.contains(where: { $0.id.uuidString == value["idea"]?.text }) { continue }
             let id = what == "link" ? "link:" + [value["a"]?.text ?? "", value["b"]?.text ?? ""].sorted().joined(separator: "|") : now(old)
             guard !had.contains(id) else { sent[id] = old; continue }
-            if put(id, what, .object(value)) { sent[id] = old; fromSender.insert(id) }
+            guard !fromSender.contains(id) else { continue }
+            if put(id, what, .object(value), fresh: true) { sent[id] = old; fromSender.insert(id) }
         }
         // Of two links between the same two, the last counts: the listener's.
         ties += own
         laid = Dictionary(parts().filter { fromSender.contains($0.id) }.map { ($0.id, $0.value) }, uniquingKeysWith: { a, _ in a })
     }
 
+    /// Enough to know a text again by, without keeping it.
+    private static func mark(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() }
+
     /// After a change to edits with a sender's under them: leaves only the listener's, with what they changed of the sender's, and gives the
-    /// ids of what is the sender's no longer.
-    public mutating func settle() -> Set<String> {
+    /// ids of what is the sender's no longer, which it keeps as refused.
+    @discardableResult public mutating func settle() -> Set<String> {
         let now = Dictionary(parts().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         // An idea of theirs with a moment, a note or a link of the listener's, or with another name, is the listener's now.
         func theirs(_ id: String) -> Bool { fromSender.contains(id) && now[id].map { $0.value == laid[id] } ?? false }
@@ -346,8 +369,9 @@ extension CastEdits {
             if now[id] == nil { gone.insert(old) }
             else if fromSender.contains(id) { if theirs(id), !added.contains(id) { out.append(id) } else { gone.insert(old) } }
         }
-        // Ideas last, or their moments would go with them and not be told apart.
-        for id in out.sorted(by: { ($0.hasPrefix("idea:") ? 1 : 0, $0) < ($1.hasPrefix("idea:") ? 1 : 0, $1) }) { drop(id) }
+        drop(Set(out))
+        refused.formUnion(gone)
+        for (id, old) in sent where gone.contains(old) && old.hasPrefix("note:") { if let text = laid[id]?["text"]?.text { refused.insert("text#\(Self.mark(text))#\(old)") } }
         (sent, fromSender, laid) = ([:], [], [:])
         return gone
     }
@@ -370,15 +394,35 @@ extension CastEdits {
 
 /// A map ready to send but for the two switches.
 public struct MapToSend: Sendable {
-    let root: [String: JSONValue], entries: [CastEdits.Leaving]
+    let root: [String: JSONValue], entries: [CastEdits.Leaving], now: Date
+    /// Names kept by hand that the app did not find.
+    let typed: Set<String>
+    /// With both switches on.
     public let counts: MapGoing
+
+    /// What each switch would send. A note on someone they typed says who that is, so it goes only with their names.
+    public func counts(names: Bool) -> MapGoing {
+        guard !sendsNames(names) else { return counts }
+        var out = MapGoing(entries.filter { !isOnTyped($0) })
+        (out.names, out.links, out.fixes) = (counts.names, counts.links, counts.fixes)
+        return out
+    }
+    private func sendsNames(_ on: Bool) -> Bool { on && counts.namesWords != nil }
+    private func isOnTyped(_ e: CastEdits.Leaving) -> Bool { ["of", "a", "b"].contains { e.value[$0]?.text.map { typed.contains(CastEdits.withoutArticle($0).lowercased()) } ?? false } }
+
+    /// Whether someone or something is on the map only because the sender kept it by hand, so it goes with their names.
+    public func isTyped(_ who: Person) -> Bool { !who.spellings.isEmpty && who.spellings.keys.allSatisfy { typed.contains(CastEdits.withoutArticle($0).lowercased()) } }
 
     public func data(names: Bool, notes: Bool) throws -> Data {
         var root = root
+        let when = CastEdits.text(CastEdits.thousandths(now))
         // A switch that has nothing to send says so, and is off.
-        let names = names && counts.namesWords != nil, notes = notes && counts.notesWords != nil
-        root["yours"] = .array(entries.filter { $0.by == .always || $0.by == .names && names || $0.by == .notes && notes }.map { e in
-            .object(["id": .string(e.id), "what": .string(e.what), "value": .object(e.value), "at": .number(e.at), "revision": .int(e.revision), "changed": .string(CastEdits.text(e.changed))])
+        let counts = counts(names: names), names = sendsNames(names), notes = notes && counts.notesWords != nil
+        root["yours"] = .array(entries.filter { $0.by == .names && names || $0.by == .notes && notes && (names || !isOnTyped($0)) }.map { e in
+            // When each was written is the sender's own business: all say when the map was made.
+            var value = e.value
+            if value["made"] != nil { value["made"] = .string(when) }
+            return .object(["id": .string(e.id), "what": .string(e.what), "value": .object(value), "at": .number(e.at), "revision": .int(1), "changed": .string(when)])
         })
         return try BookmapFile(root: root).data()
     }
@@ -393,8 +437,13 @@ public struct MapGoing: Equatable, Sendable {
     init(_ all: [CastEdits.Leaving]) {
         func n(_ what: Set<String>, _ by: CastEdits.Going, _ also: (CastEdits.Leaving) -> Bool = { _ in true }) -> Int { all.count { what.contains($0.what) && $0.by == by && also($0) } }
         func said(_ e: CastEdits.Leaving) -> Bool { e.value["kind"] != nil || e.value["word"] != nil }
-        // A link only taken away is a fix.
-        self.init(names: n(["name"], .names), links: n(["link"], .names, said), fixes: n(["join", "split", "line", "out"], .names) + n(["link"], .names) { !said($0) },
+        func article(_ e: CastEdits.Leaving) -> Bool { CastEdits.onlyArticle(e.value["of"]?.text ?? "", e.value["name"]?.text ?? "") }
+        // A name kept by hand is one they gave, once, with or without its article. A link only taken away is a fix, and so is what
+        // someone the app found was said to be.
+        let kept = Set(all.filter { $0.what == "kept" }.compactMap { $0.value["name"]?.text })
+        let named = kept.union(all.filter { $0.what == "name" && !article($0) }.compactMap { $0.value["of"]?.text })
+        let called = all.count { $0.what == "kind" && !named.contains($0.value["of"]?.text ?? "") }
+        self.init(names: named.count, links: n(["link"], .names, said), fixes: called + n(["join", "split", "line", "out"], .names) + n(["link"], .names) { !said($0) },
                   notes: n(["note"], .notes), ideas: n(["idea"], .notes))
     }
 

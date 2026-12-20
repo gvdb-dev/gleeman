@@ -222,6 +222,8 @@ extension CastEdits {
             // Kept in one part and taken out in another, it stays.
             let gone = Set(more.hidden.joined())
             stay.formUnion(more.kept.map(\.spelling).filter { !gone.contains($0) })
+            // Under the ids they had: the map they were sent is still the one of the part.
+            out.refused.formUnion(part.edits.refused)
             out.names.merge(more.names) { a, _ in a }
             out.kinds.merge(more.kinds) { a, _ in a }
             out.merged += more.merged.filter { !out.merged.contains($0) }
