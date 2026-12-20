@@ -2,12 +2,14 @@ import GleemanKit
 import SwiftUI
 
 /// The map: one in the middle and up to eight linked to it around, each in the shape of its kind. A thicker line is more together; a
-/// dark line with words is a link the listener named. A tap shows the two together, a second puts that one in the middle, and any can
+/// dark line with words is a link the listener named, and the thin ones join those at the edge. A tap shows the two together, a second puts that one in the middle, and any can
 /// be dragged: the lines follow and everything settles back.
 struct CastMap: View {
     let model: Model
     let book: Book
     let member: CastEntry
+    /// Everyone, for the links between those round the middle.
+    let members: [CastEntry]
     let centre: (Int) -> Void
     let open: (Int) -> Void
     let link: (Int) -> Void
@@ -15,6 +17,8 @@ struct CastMap: View {
     @State private var picked: Int?
     /// The one kind shown round the middle, or all.
     @State private var filter: MapKind?
+    /// Those round the middle in the order that puts linked ones side by side, and the links between them.
+    @State private var ring: (ids: [Int], lines: [MapLine]) = ([], [])
     /// Who is being dragged, and how far from their place.
     @GestureState(resetTransaction: Transaction(animation: UIAccessibility.isReduceMotionEnabled ? nil : .spring(duration: 0.55, bounce: 0.35)))
     private var dragging: (id: Int, pull: CGSize)?
@@ -27,18 +31,25 @@ struct CastMap: View {
             if kinds.count > 1 { KindFilter(kinds: kinds, chosen: $filter).padding(.top, 4) }
             GeometryReader { geo in
                 let spots = places(around, in: geo.size), middle = moved(member.person.id, CGPoint(x: geo.size.width / 2, y: geo.size.height / 2))
+                let said = around.filter { $0.label != nil }
+                let words = mapWordSpots(said.map { (middle, moved($0.id, spots[$0.id] ?? middle), WholeMap.width($0.label ?? "") + 16) }, clear: [CGRect(x: middle.x - 38, y: middle.y - 38, width: 76, height: 76)]
+                    + around.map { let p = spots[$0.id] ?? middle; return CGRect(x: p.x - 29, y: p.y - 29, width: 58, height: 58) })
                 ZStack {
+                    ForEach(ring.lines, id: \.self) { line in
+                        if let a = spots[line.a], let b = spots[line.b] {
+                            LinkLine(from: moved(line.a, a), to: moved(line.b, b)).stroke(Color.primary.opacity(0.16), style: StrokeStyle(lineWidth: 1.2 + min(1.6, line.strength / 4), lineCap: .round))
+                        }
+                    }
                     ForEach(around) { other in
                         let end = moved(other.id, spots[other.id] ?? middle)
                         LinkLine(from: middle, to: end)
                             .stroke(other.label == nil ? Color.primary.opacity(0.25) : Color.primary, style: StrokeStyle(lineWidth: 1.2 + min(5, CGFloat(other.scenes) / (other.moments == nil ? 3 : 1)), lineCap: .round))
                     }
-                    ForEach(around) { other in
+                    ForEach(Array(zip(said, words)), id: \.0.id) { other, spot in
                         if let label = other.label {
-                            let end = moved(other.id, spots[other.id] ?? middle)
                             Text(label).font(.system(size: 12, weight: .semibold)).lineLimit(1).padding(.horizontal, 8).frame(maxWidth: 130).frame(height: 22).fixedSize()
                                 .background(Theme.ground, in: .capsule).overlay(Capsule().stroke(.primary))
-                                .position(x: middle.x + (end.x - middle.x) * 0.56, y: middle.y + (end.y - middle.y) * 0.56)
+                                .position(spot)
                                 .allowsHitTesting(false)
                         }
                     }
@@ -63,6 +74,10 @@ struct CastMap: View {
             if let chosen { panel(chosen) }
         }
         .onChange(of: member.person.id) { picked = nil }
+        .onChange(of: [member.person.id] + around.map(\.id), initial: true) {
+            let ids = Set(around.map(\.id)), lines = mapLines(among: members.filter { ids.contains($0.id) }).filter(\.strong)
+            ring = (mapRing(around.map(\.id), links: lines.map { ($0.a, $0.b) }), lines)
+        }
     }
 
     // MARK: The two together
@@ -128,8 +143,9 @@ struct CastMap: View {
 
     private func places(_ around: [CastLinked], in size: CGSize) -> [Int: CGPoint] {
         let spots = castMapPlaces(around.count)
-        return Dictionary(zip(around, spots).map { other, s in
-            (other.id, CGPoint(x: size.width / 2 + s.x * (size.width / 2 - 62), y: size.height / 2 + s.y * (size.height / 2 - 52)))
+        let ids = around.map(\.id), order = Set(ring.ids) == Set(ids) ? ring.ids : ids
+        return Dictionary(zip(order, spots).map { id, s in
+            (id, CGPoint(x: size.width / 2 + s.x * (size.width / 2 - 62), y: size.height / 2 + s.y * (size.height / 2 - 52)))
         }, uniquingKeysWith: { a, _ in a })
     }
 

@@ -14,6 +14,8 @@ struct CastLoad: Sendable {
     var edits: CastEdits
     var listened: Listened
     var place: Double
+    /// Which reading of the book this is: the numbers of its members hold for this one only.
+    var reading = 0
     var people: [Person] { story.people }
     /// The listener kept something besides people.
     var hasKept: Bool { members.contains { $0.person.kind != .person } }
@@ -97,7 +99,7 @@ struct WhereWasIWithCast: View {
 }
 
 /// The book map: the listener's ideas, who's who so far from the book's own words, and the places and things they named. The list;
-/// a page for each with the listener's note, what it is linked to and where it came up; the map; and Fix…, which keeps every
+/// a page for each with the listener's note, what it is linked to and where it came up; the whole map, and the map round one; and Fix…, which keeps every
 /// correction with the book.
 /// Only what was heard, before the place, ever shows.
 struct CastScreen: View {
@@ -109,10 +111,10 @@ struct CastScreen: View {
     /// Closes the sheet, after a jump, so the way back shows on the cover.
     let done: () -> Void
 
-    /// A page opened from the list: a person, or the map round them, each by one of their spellings.
+    /// A page opened from the list: a person, or the map round them, each by one of their spellings; or the whole map.
     private enum Step: Hashable {
-        case person(String), map(String)
-        var key: String { switch self { case .person(let k), .map(let k): k } }
+        case person(String), map(String), whole
+        var key: String? { switch self { case .person(let k), .map(let k): k; case .whole: nil } }
     }
 
     @State private var load: CastLoad?
@@ -128,6 +130,8 @@ struct CastScreen: View {
     /// The one kind the list shows, or all.
     @State private var filter: MapKind?
     @State private var newName = ""
+    /// How the whole map was left.
+    @State private var look = MapLook()
 
     private enum Sheet: Identifiable {
         case fix, split, merge, note, who(Double), pick, link(Int), move(CastPassage), said
@@ -149,7 +153,9 @@ struct CastScreen: View {
     var body: some View {
         Group {
             if let load {
-                if let step = trail.last, let member = member(step.key, in: load) {
+                if trail.last == .whole {
+                    whole(load)
+                } else if let step = trail.last, let key = step.key, let member = member(key, in: load) {
                     if case .map = step { map(member, load) } else { page(member, load) }
                 } else {
                     list(load)
@@ -286,8 +292,9 @@ struct CastScreen: View {
                                        showCast: open?.id == book.id ? open?.showCast : (model.books.first { $0.id == book.id } ?? book).showCast, passages: true)
         guard mine == reading else { return }
         load = made
+        load?.reading = mine
         // Someone with no line left has no page to show, nor a sheet about them.
-        let left = trail.filter { member($0.key, in: made) != nil }
+        let left = trail.filter { $0.key.map { member($0, in: made) != nil } ?? true }
         if left.count != trail.count {
             trail = left
             if sheet != nil { sheet = nil }
@@ -328,7 +335,7 @@ struct CastScreen: View {
         let all = Dictionary(grouping: load.members, by: \.person.kind)
         let people = all[.person] ?? [], ideas = all[.idea] ?? [], places = all[.place] ?? [], things = all[.thing] ?? []
         let kinds = MapKind.allCases.filter { $0 == .person || all[$0] != nil }, only = filter.flatMap { kinds.contains($0) ? $0 : nil }
-        // The map opens round the first in the list that is linked to anything.
+        // The map opens from the first heading with anyone linked to anything.
         let middle = ((only == nil || only == .idea ? ideas : []) + (only == nil || only == .person ? people : []) + (only == nil || only == .place ? places : [])
             + (only == nil || only == .thing ? things : [])).first { !$0.linked.isEmpty }
         let leads: MapKind = only ?? (ideas.isEmpty ? people.isEmpty && !(places + things).isEmpty ? .place : .person : .idea)
@@ -393,8 +400,8 @@ struct CastScreen: View {
         HStack(alignment: .firstTextBaseline) {
             castHeading(title)
             Spacer()
-            if let middle, let key = lead(middle.person) {
-                Button { trail.append(.map(key)) } label: { Text("See map").font(.system(size: 14.5, weight: .semibold)).contentShape(.rect) }.buttonStyle(.plain)
+            if middle != nil {
+                Button { look = MapLook(kind: filter); trail.append(.whole) } label: { Text("See map").font(.system(size: 14.5, weight: .semibold)).contentShape(.rect) }.buttonStyle(.plain)
             }
         }
     }
@@ -548,10 +555,21 @@ struct CastScreen: View {
 
     // MARK: The map
 
+    private func whole(_ load: CastLoad) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header("Whole map", "\(book.title) · up to \(placeWords(load.place))") {}
+            WholeMapView(load: load, folder: model.library.folder(for: book.id), look: $look, centre: { entry in
+                if let key = lead(entry.person), member(key, in: load) != nil { trail.append(.map(key)) }
+            }, open: { entry in
+                if let key = lead(entry.person), member(key, in: load) != nil { trail.append(.person(key)) }
+            })
+        }
+    }
+
     private func map(_ member: CastEntry, _ load: CastLoad) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             header(member.person.name, "Links so far, up to \(placeWords(load.place))") {}
-            CastMap(model: model, book: book, member: member, centre: { id in
+            CastMap(model: model, book: book, member: member, members: load.members, centre: { id in
                 if let found = load.members.first(where: { $0.person.id == id }), !found.linked.isEmpty, let key = lead(found.person) {
                     withAnimation(.spring(duration: 0.5)) { trail[trail.count - 1] = .map(key) }
                 }
