@@ -1,8 +1,8 @@
 import GleemanKit
 import SwiftUI
 
-/// The map: one person in the middle and up to eight they are linked to around them. A thicker line is more scenes; a dark line
-/// with words is a link the listener named. A tap shows the two together, a second puts that person in the middle, and anyone can
+/// The map: one in the middle and up to eight linked to it around, each in the shape of its kind. A thicker line is more together; a
+/// dark line with words is a link the listener named. A tap shows the two together, a second puts that one in the middle, and any can
 /// be dragged: the lines follow and everything settles back.
 struct CastMap: View {
     let model: Model
@@ -13,21 +13,25 @@ struct CastMap: View {
     let link: (Int) -> Void
 
     @State private var picked: Int?
+    /// The one kind shown round the middle, or all.
+    @State private var filter: MapKind?
     /// Who is being dragged, and how far from their place.
     @GestureState(resetTransaction: Transaction(animation: UIAccessibility.isReduceMotionEnabled ? nil : .spring(duration: 0.55, bounce: 0.35)))
     private var dragging: (id: Int, pull: CGSize)?
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        let around = Array(member.linked.prefix(8)), chosen = around.first { $0.id == picked } ?? around.first
+        let kinds = MapKind.allCases.filter { k in member.linked.contains { $0.what == k } }, only = filter.flatMap { kinds.contains($0) ? $0 : nil }
+        let around = Array(member.linked.filter { only == nil || $0.what == only }.prefix(8)), chosen = around.first { $0.id == picked } ?? around.first
         VStack(spacing: 0) {
+            if kinds.count > 1 { KindFilter(kinds: kinds, chosen: $filter).padding(.top, 4) }
             GeometryReader { geo in
                 let spots = places(around, in: geo.size), middle = moved(member.person.id, CGPoint(x: geo.size.width / 2, y: geo.size.height / 2))
                 ZStack {
                     ForEach(around) { other in
                         let end = moved(other.id, spots[other.id] ?? middle)
                         LinkLine(from: middle, to: end)
-                            .stroke(other.label == nil ? Color.primary.opacity(0.25) : Color.primary, style: StrokeStyle(lineWidth: 1.2 + min(5, CGFloat(other.scenes) / 3), lineCap: .round))
+                            .stroke(other.label == nil ? Color.primary.opacity(0.25) : Color.primary, style: StrokeStyle(lineWidth: 1.2 + min(5, CGFloat(other.scenes) / (other.moments == nil ? 3 : 1)), lineCap: .round))
                     }
                     ForEach(around) { other in
                         if let label = other.label {
@@ -40,15 +44,16 @@ struct CastMap: View {
                     }
                     ForEach(around) { other in
                         let spot = spots[other.id] ?? middle
-                        node(other.name, size: 58, fill: chosen?.id == other.id ? Theme.mark : Theme.node, ink: chosen?.id == other.id ? Theme.markInk : .primary, above: spot.y < geo.size.height / 2 - 1)
+                        node(other.name, other.what, size: 58, fill: chosen?.id == other.id ? Theme.mark : other.what == .idea ? .primary : Theme.node,
+                             ink: chosen?.id == other.id ? Theme.markInk : other.what == .idea ? Theme.ground : .primary, above: spot.y < geo.size.height / 2 - 1)
                             .position(moved(other.id, spot))
                             .gesture(drag(other.id))
                             .onTapGesture { if chosen?.id == other.id { centre(other.id) } else { picked = other.id } }
                             .accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
-                            .accessibilityLabel("\(other.name). \(other.phrase). \(scenes(other.scenes))")
+                            .accessibilityLabel([other.name, other.what == .person ? "" : other.what.title, other.phrase, other.moments == nil ? scenes(other.scenes) : ""].filter { !$0.isEmpty }.joined(separator: ". "))
                             .accessibilityAction(named: "Put in the middle") { centre(other.id) }
                     }
-                    node(member.person.name, size: 76, fill: .primary, ink: Theme.ground, above: nil)
+                    node(member.person.name, member.person.kind, size: 76, fill: .primary, ink: Theme.ground, above: nil)
                         .position(middle)
                         .gesture(drag(member.person.id))
                         .accessibilityLabel("\(member.person.name), in the middle")
@@ -66,10 +71,10 @@ struct CastMap: View {
         VStack(alignment: .leading, spacing: 0) {
             castHeading("\(member.person.name) and \(other.name)")
             HStack(spacing: 12) {
-                Avatar(name: other.name)
+                KindMark(name: other.name, kind: other.what)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(other.phrase.isEmpty ? other.name : other.phrase).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
-                    Text([other.label == nil ? nil : "You said", other.scenes > 0 ? "\(other.label == nil ? "Together" : "together") in \(scenes(other.scenes))" : nil].compactMap(\.self).joined(separator: " · "))
+                    Text(under(other))
                         .font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -80,23 +85,39 @@ struct CastMap: View {
                 if let range = other.together?.range {
                     let previously = model.previously
                     let on = previously.book == book.id && previously.range == range && (previously.playing || previously.preparing)
-                    capsule(on ? "Stop" : "First scene", icon: on ? "stop.fill" : "play.fill") { on ? previously.stop() : model.hear(book, range) }
+                    capsule(on ? "Stop" : other.moments == nil ? "First scene" : "First moment", icon: on ? "stop.fill" : "play.fill") { on ? previously.stop() : model.hear(book, range) }
                 }
                 capsule(other.label == nil ? "Name link" : "Change link") { link(other.id) }
-                capsule("Open \(other.name.split(separator: " ").first.map(String.init) ?? other.name)") { open(other.id) }
+                capsule("Open \(short(other))") { open(other.id) }
             }
             .padding(.top, 12)
         }
         .padding(.horizontal, 22).padding(.bottom, 24)
     }
 
+    private func under(_ other: CastLinked) -> String {
+        if other.moments != nil {
+            let first = other.together.map { "irst at \(castPlace($0.at, in: book, joiner: " · "))" }
+            return [other.label == nil ? nil : "You said", first.map { (other.label == nil ? "F" : "f") + $0 }].compactMap(\.self).joined(separator: " · ")
+        }
+        return [other.label == nil ? nil : "You said", other.scenes > 0 ? "\(other.label == nil ? "Together" : "together") in \(scenes(other.scenes))" : nil].compactMap(\.self).joined(separator: " · ")
+    }
+
+    /// A person's first name, "the harbour", or the name.
+    private func short(_ other: CastLinked) -> String {
+        if other.what == .person { return other.name.split(separator: " ").first.map(String.init) ?? other.name }
+        return other.name.hasPrefix("The ") ? "the " + other.name.dropFirst(4) : other.name
+    }
+
     // MARK: Pieces
 
-    private func node(_ name: String, size: CGFloat, fill: Color, ink: Color, above: Bool?) -> some View {
+    private func node(_ name: String, _ kind: MapKind, size: CGFloat, fill: Color, ink: Color, above: Bool?) -> some View {
         let words = name.split(separator: " ")
         let letters = [words.first, words.count > 1 ? words.last : nil].compactMap { $0?.first.map { String($0).uppercased() } }.joined()
-        return Text(letters).font(.system(size: size * 0.28, weight: .semibold)).foregroundStyle(ink).frame(width: size, height: size)
-            .background(fill, in: .circle).overlay(Circle().stroke(Theme.ground, lineWidth: 4))
+        let sign = kind == .person ? Text(letters).font(.system(size: size * 0.28, weight: .semibold))
+            : Text(Image(systemName: kind == .place ? "mappin" : kind.icon)).font(.system(size: size * 0.34, weight: .semibold))
+        return sign.foregroundStyle(ink).frame(width: size, height: size)
+            .background(fill, in: KindShape(kind: kind)).background(KindShape(kind: kind).stroke(Theme.ground, lineWidth: 8))
             .overlay {
                 if let above {
                     Text(name).font(.system(size: 14, weight: .semibold)).lineLimit(1).frame(width: 112).offset(y: (above ? -1 : 1) * (size / 2 + 12))

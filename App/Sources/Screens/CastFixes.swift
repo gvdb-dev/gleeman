@@ -3,27 +3,46 @@ import SwiftUI
 
 /// Fix…: one place for every correction, and the list that undoes them.
 struct FixSheet: View {
-    enum Act { case rename, merge, split, link, hide, undo(CastFix) }
+    enum Act { case rename, merge, split, link, kind(MapKind), hide, forget, undo(CastFix) }
     let member: CastEntry
     let load: CastLoad
     let folder: URL
-    /// No one else in Cast to join or link to.
+    /// Nothing else on the map to link to.
     let alone: Bool
+    /// There is another of the same kind, to join.
+    let same: Bool
     let act: (Act) -> Void
     @State private var fixes: [CastFixLine] = []
 
     var body: some View {
-        let name = member.person.name
+        let name = member.person.inline, kind = member.person.kind, person = kind == .person
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Fix \(name)").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
                 Text("Kept with this book. Every fix can be undone.").font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2).padding(.bottom, 6)
+                if kind == .idea {
+                    row("Change the name", "Its moments and links stay") { act(.rename) }
+                    row("Link it", "Leads to, against, part of, or your own words", enabled: !alone) { act(.link) }
+                    row("Delete this idea", "Your marks stay", red: true) { act(.forget) }
+                } else {
                 row("Wrong name", "Type the right one") { act(.rename) }
-                row("The same as someone else", "Join \(name) with another person in Cast", enabled: !alone) { act(.merge) }
-                row("Two people in one", member.spellings.count < 2 ? "Only one spelling was heard. Hold a line to move it" : "Pick the spellings that are someone else",
+                row(person ? "The same as someone else" : "The same as something else", person ? "Join \(name) with another person" : "Join \(name) with another \(kind.title.lowercased())", enabled: same) { act(.merge) }
+                row(person ? "Two people in one" : "Two in one", member.spellings.count < 2 ? "Only one spelling was heard. Hold a line to move it" : person ? "Pick the spellings that are someone else" : "Pick the spellings that are something else",
                     enabled: member.spellings.count >= 2) { act(.split) }
-                row("Link to someone", "Family, friend, works for, or your own words", enabled: !alone) { act(.link) }
-                row("Not a person", "Takes \(name) out of Cast and the map", red: true) { act(.hide) }
+                row(person ? "Link to someone" : "Link it", person ? "Family, friend, works for, or your own words" : "To a person, an idea or anything else here", enabled: !alone) { act(.link) }
+                Menu {
+                    ForEach([MapKind.person, .place, .thing].filter { $0 != kind }, id: \.self) { k in Button(k.title) { act(.kind(k)) } }
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(person ? "A place or a thing" : "Not a \(kind.title.lowercased())").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.primary)
+                        Text("Say what \(name) really is").font(.system(size: 13.5)).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 12).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                Divider()
+                row(person ? "Not a person" : "Take it out", "Takes \(name) out of the book map", red: true) { act(.hide) }
+                }
                 if !fixes.isEmpty {
                     castHeading("Your fixes").padding(.top, 20)
                     ForEach(fixes) { line in
@@ -68,6 +87,7 @@ struct FixSheet: View {
 /// The listener's own line about someone.
 struct NoteSheet: View {
     let name: String
+    let hint: String
     @State var note: String
     let save: (String) -> Void
     @FocusState private var focused: Bool
@@ -75,7 +95,7 @@ struct NoteSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("About \(name)").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
-            TextField("Who they are, in your words", text: $note, axis: .vertical).font(.system(size: 16)).lineLimit(3...8).focused($focused)
+            TextField(hint, text: $note, axis: .vertical).font(.system(size: 16)).lineLimit(3...8).focused($focused)
                 .padding(14).background(Theme.card, in: .rect(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hair)).padding(.top, 12)
             pill("Save", enabled: true) { save(note) }.padding(.top, 14)
             Spacer(minLength: 0)
@@ -87,7 +107,7 @@ struct NoteSheet: View {
     }
 }
 
-/// Picks someone in Cast, or, where `typed`, a new name.
+/// Picks someone or something on the map, or, where `typed`, a new name.
 struct PersonPicker: View {
     let title: String
     let sub: String
@@ -112,10 +132,10 @@ struct PersonPicker: View {
                 ForEach(shown, id: \.person.id) { member in
                     Button { pick(member, nil) } label: {
                         HStack(spacing: 12) {
-                            Avatar(name: member.person.name)
+                            KindMark(name: member.person.name, kind: member.person.kind)
                             Text(member.person.name).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
                             Spacer(minLength: 6)
-                            Text(member.count == 1 ? "1 time" : "\(member.count) times").font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit()
+                            Text(countWords(member)).font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit()
                         }
                         .padding(.vertical, 8).contentShape(.rect)
                     }
@@ -130,7 +150,7 @@ struct PersonPicker: View {
     }
 }
 
-/// Names a link: what one person is to another. Gleeman only knows who is together; this part is the listener's.
+/// Names a link: what one is to the other. Gleeman only knows what is together; this part is the listener's.
 struct LinkSheet: View {
     let model: Model
     let book: Book
@@ -142,14 +162,15 @@ struct LinkSheet: View {
     @State private var word = ""
 
     var body: some View {
-        let x = a.person.name, y = b.person.name, link = a.linked.first { $0.id == b.person.id }
+        let x = a.person.name, y = b.person.inline, link = a.linked.first { $0.id == b.person.id }
         // The other side of a link named from the other page shows too, so it can be seen and kept.
-        let offered = CastTieKind.offered + (link?.kind.map { CastTieKind.offered.contains($0) ? [] : [$0] } ?? [])
+        let fits = CastTieKind.offered(a.person.kind, b.person.kind), offered = fits + (link?.kind.map { fits.contains($0) ? [] : [$0] } ?? [])
+        let question = a.person.kind == .person && b.person.kind == .person ? "What is \(x) to \(y)?" : "How are they linked?"
         let own = word.trimmingCharacters(in: .whitespacesAndNewlines), n = link?.scenes ?? 0
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text("\(x) and \(y)").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
-                Text("\(n > 0 ? "Together in \(scenes(n)). " : "")What is \(x) to \(y)?").font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2).padding(.bottom, 12)
+                Text(n > 0 ? "\(link?.moments == nil ? "Together in \(scenes(n))" : "Together in \(n) of your moments"). \(question)" : question).font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2).padding(.bottom, 12)
                 Flow(line: 8, gap: 8) {
                     ForEach(offered, id: \.self) { k in
                         Button { kind = kind == k ? nil : k; word = "" } label: {

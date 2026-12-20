@@ -81,6 +81,10 @@ struct MarksScreen: View {
     /// Marks just binned: gone from the list in the same moment as the swipe, before the bin is written, so the list
     /// never sees its rows change in two steps (which brings the app down).
     @State private var going: Set<UUID> = []
+    /// The names of the ideas each mark is under.
+    @State private var ideas: [UUID: [String]] = [:]
+    /// The mark being put under ideas.
+    @State private var mapping: Mark?
     @State private var undo: Mark?
     @State private var showBinned = false
     @State private var ready = ReadyToSend()
@@ -223,12 +227,21 @@ struct MarksScreen: View {
                 Button("OK") { model.sendNotice = nil }
             } message: { Text(model.sendNotice?.message ?? "") }
             .onDisappear { replay.stop() }
+            .sheet(item: $mapping) { mark in
+                KeepSheet(model: model, book: book, place: mark.pressed, playing: false, mark: mark) { kept in
+                    Task {
+                        await CastLoad.change(model, book) { kept.make(in: &$0, at: mark.pressed, mark: mark.id) }
+                        await readIdeas(book)
+                    }
+                }
+                .presentationDragIndicator(.visible)
+            }
             .sheet(item: $trimming, onDismiss: { Task { await load(book) } }) { TrimScreen(mark: $0, book: book, model: model, replay: replay) }
         }
     }
 
     private func row(_ mark: Mark, _ book: Book) -> some View {
-        MarkRow(mark: mark, book: book, model: model, replay: replay, seen: { Task { await seen(mark, in: book) } }) {
+        MarkRow(mark: mark, book: book, model: model, replay: replay, ideas: ideas[mark.id] ?? [], map: { mapping = mark }, seen: { Task { await seen(mark, in: book) } }) {
             // A mark is trimmed against its audio, so a book whose copy has been freed waits.
             guard model.library.hasAudio(book), model.file(of: book, at: max(0, mark.pressed - 0.001)) != nil else { return }
             replay.stop()
@@ -272,7 +285,17 @@ struct MarksScreen: View {
         .listRowInsets(EdgeInsets(top: 10, leading: 24, bottom: 10, trailing: 24))
     }
 
+    private func readIdeas(_ book: Book) async {
+        let url = model.library.folder(for: book.id).appending(path: CastEdits.fileName)
+        ideas = await Task.detached {
+            var under: [UUID: [String]] = [:]
+            for idea in CastEdits.read(url).ideas { for m in idea.moments { if let mark = m.mark { under[mark, default: []].append(idea.name) } } }
+            return under
+        }.value
+    }
+
     private func load(_ book: Book) async {
+        await readIdeas(book)
         await model.refreshMarks()
         if shown != nil { ownMarks = (try? await model.marks.marks(for: book.id)) ?? [] }
         binned = (try? await model.marks.binned(for: book.id)) ?? []
@@ -348,6 +371,8 @@ private struct MarkRow: View {
     let book: Book
     let model: Model
     let replay: MarkPlayer
+    let ideas: [String]
+    let map: () -> Void
     let seen: () -> Void
     let trim: () -> Void
     @State private var note = ""
@@ -403,6 +428,17 @@ private struct MarkRow: View {
                 TextField("Add a note", text: $note, axis: .vertical).font(.system(size: 15.5)).focused($writing)
             }
             .fixedSize(horizontal: false, vertical: true)
+            Flow(line: 7, gap: 7) {
+                ForEach(ideas, id: \.self) { name in
+                    Button(action: map) { IdeaChip(name: name, small: true) }.buttonStyle(.borderless).foregroundStyle(Theme.ground).accessibilityHint("Changes the ideas this mark is under")
+                }
+                Button(action: map) {
+                    HStack(spacing: 5) { Image(systemName: "plus").font(.system(size: 11, weight: .bold)); Text("Book map") }
+                        .font(.system(size: 13.5, weight: .semibold)).padding(.horizontal, 11).frame(height: 30)
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [3.5, 3]))).contentShape(.capsule)
+                }
+                .buttonStyle(.borderless).foregroundStyle(Color.primary).accessibilityLabel("Add this mark to the book map")
+            }
         }
         .padding(.bottom, 16)
         .overlay(alignment: .bottom) { Theme.hair.frame(height: 0.5) }

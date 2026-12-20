@@ -37,6 +37,9 @@ extension Model {
         try? await playLogs.save(PlayLog.joined(logs), for: id)
         for part in parts where part.id != id { await playLogs.remove(for: part.id) }
         try? files.createDirectory(at: home, withIntermediateDirectories: true)
+        // Names, places and ideas kept by hand come along too, before the parts' folders go.
+        let kept = CastEdits.joined(parts.map { (CastEdits.read(library.folder(for: $0.id).appending(path: CastEdits.fileName)), offsets[$0.id] ?? 0) })
+        if kept != CastEdits() { try? kept.write(to: home.appending(path: CastEdits.fileName)) }
         for part in parts where part.id != id {
             let offset = offsets[part.id] ?? 0, from = library.folder(for: part.id)
             try? await marks.transfer(from: part.id) { Joining.moved($0, into: id, by: offset) }
@@ -82,12 +85,20 @@ extension Model {
         await playLogs.remove(for: book.id)
         let whole = book, all = ids
         try? await marks.transfer(from: book.id) { Joining.moved($0, outOf: whole, to: all) }
+        let kept = CastEdits.read(home.appending(path: CastEdits.fileName))
         for (index, file) in book.files.enumerated() where index > 0 {
             let to = library.folder(for: ids[index])
             try? files.removeItem(at: to)
             try? files.createDirectory(at: to, withIntermediateDirectories: true)
             try? files.moveItem(at: home.appending(path: file.name), to: to.appending(path: file.name))
             try? files.copyItem(at: home.appending(path: "cover.jpg"), to: to.appending(path: "cover.jpg"))
+        }
+        if kept != CastEdits() {
+            // Each part gets what was kept in it.
+            for index in parts.indices {
+                let start = book.offset(ofFile: index)
+                try? kept.part(start..<(index == parts.count - 1 ? .infinity : start + parts[index].duration)).write(to: library.folder(for: ids[index]).appending(path: CastEdits.fileName))
+            }
         }
         for told in extensions.onRemade { await told(self, [book.id], parts) }
         try? await library.replace([book.id], with: parts)

@@ -171,10 +171,10 @@ struct CoverScreen: View {
                 case .whereWasI: WhereWasIWithCast(model: model, book: book, back: { sheet = nil }, done: { sheet = nil }).presentationDragIndicator(.visible).preferredColorScheme(outer)
                 case .readAlong: ReadAlongTip().preferredColorScheme(.light)
                 case .who:
-                    WhoSheet(model: model, book: book, place: whoAt, playing: player.isPlaying) { spelling, at in
-                        sheet = nil
+                    KeepSheet(model: model, book: book, place: whoAt, playing: player.isPlaying) { kept in
+                        let at = whoAt
                         Task {
-                            await CastLoad.change(model, book) { $0.keep(spelling, at: at) }
+                            await CastLoad.change(model, book) { kept.make(in: &$0, at: at, mark: nil) }
                             nameKept = true
                             try? await Task.sleep(for: .seconds(1.5))
                             nameKept = false
@@ -343,24 +343,26 @@ struct CoverScreen: View {
             }
             .accessibilityLabel("Mark")
             .animation(.snappy(duration: 0.15), value: model.marked)
-            if let book = player.book, castState(showCast: book.showCast, kind: model.castKinds[book.id] ?? nil) != .hidden { who }
+            who
             }
             }
         }
     }
 
-    /// Keeps the place and asks who that was, while the book plays on. During Previously it is the moment being heard.
+    /// Keeps the place and asks what that was, while the book plays on. During Previously it is the moment being heard.
     private var who: some View {
         Button {
             whoAt = model.previously.playing ? model.previously.at : model.player.place
             sheet = .who
         } label: {
-            Image(systemName: nameKept ? "checkmark" : "person.fill.badge.plus").font(.system(size: 21, weight: .semibold)).frame(width: 64, height: 64)
-                .contentTransition(.symbolEffect(.replace))
+            ZStack {
+                if nameKept { Image(systemName: "checkmark").font(.system(size: 21, weight: .semibold)) } else { KeepSign() }
+            }
+            .frame(width: 64, height: 64).contentShape(.circle)
         }
         .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle)
         .sensoryFeedback(.success, trigger: nameKept) { _, now in now }
-        .accessibilityLabel(nameKept ? "Name kept" : "Who was that?").accessibilityHint("Keeps this place for a person in Cast")
+        .accessibilityLabel(nameKept ? "Kept" : "What was that?").accessibilityHint("Keeps this place in the book map")
     }
 
     /// A tap skips; a hold of half a second changes chapter.
@@ -497,9 +499,9 @@ struct ChapterList: View {
     @State private var all = false
     /// Where Was I?, in place of the chapters.
     @State private var whereWasI = false
-    /// Cast, in place of the chapters.
+    /// The book map, in place of the chapters.
     @State private var cast = false
-    /// Whether the open book shows Cast, and how many people so far, for the Cast row.
+    /// What the open book's map has so far, for its row.
     @State private var castLoad: CastLoad?
 
     var body: some View {
@@ -537,14 +539,14 @@ struct ChapterList: View {
                     }
                     .buttonStyle(.plain).padding(.horizontal, 24).padding(.bottom, 10)
                 }
-                if let castLoad, castLoad.state != .hidden {
+                if let castLoad {
                     Button { cast = true } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "person.2.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
+                            Image(systemName: "point.3.filled.connected.trianglepath.dotted").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
                                 .frame(width: 30, height: 30).background(Theme.field, in: .rect(cornerRadius: 9))
                             VStack(alignment: .leading, spacing: 1) {
-                                Text("Cast").font(.system(size: 15.5, weight: .semibold))
-                                Text(castLoad.state == .shown ? peopleSoFar(castLoad.members.count) : "Still reading this book")
+                                Text("Book map").font(.system(size: 15.5, weight: .semibold))
+                                Text(castLoad.words.map { "\($0) so far" } ?? "Keep names and ideas as you listen")
                                     .font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer(minLength: 6)
@@ -596,7 +598,7 @@ struct ChapterList: View {
             .task(id: "\(book.id) \(book.showCast.map(String.init) ?? "rule")") {
                 await WordsFromAudio.shared.flush(model, book.id)
                 castLoad = await CastLoad.load(folder: model.library.folder(for: book.id), listened: player.listened, place: player.place,
-                                               showCast: book.showCast, passages: false)
+                                               marks: model.openMarks, showCast: book.showCast, passages: false)
             }
         }
     }

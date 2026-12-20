@@ -22,6 +22,8 @@ public struct Person: Codable, Equatable, Sendable, Identifiable {
     public var sure: Set<Double> = []
     /// The places the listener kept for them. Not kept here, but in the edits.
     public var kept: [CastKept] = []
+    /// A person, unless the listener said it is a place or a thing. Not kept here, but in the edits.
+    public var kind: MapKind = .person
 
     public init(id: Int, name: String, spellings: [String: Int], mentions: [Double], narrator: Bool, narrated: [Double], mentionSpellings: [String] = []) {
         self.id = id

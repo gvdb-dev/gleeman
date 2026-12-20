@@ -31,9 +31,25 @@ struct CastReplaced: Codable, Equatable, Sendable {
 /// What one person is to another, as the listener says.
 public enum CastTieKind: String, Codable, Sendable, CaseIterable {
     case friend, married, partner, parent, child, sibling, niece, aunt, worksFor, boss, worksWith, against
+    case leadsTo, comesFrom, exampleOf, shownBy, partOf, includes, standsFor, seenIn
+    case feels, feltBy, wants, wantedBy, fears, fearedBy, owns, ownedBy, livesIn, livesHere, worksIn, worksHere
 
     /// The ones offered. The two left out are the other sides of "niece or nephew" and "works for".
     public static let offered: [CastTieKind] = [.friend, .married, .partner, .parent, .child, .sibling, .niece, .worksFor, .worksWith, .against]
+
+    /// The ones offered for what `a` is to `b`, read with the person first and the idea last (`rank`).
+    public static func offered(_ a: MapKind, _ b: MapKind) -> [CastTieKind] {
+        switch (a, b) {
+        case (.person, .person): offered
+        case (.person, .idea): [.feels, .wants, .fears, .standsFor, .against]
+        case (.person, .thing): [.owns, .wants, .fears, .standsFor]
+        case (.person, .place): [.livesIn, .worksIn, .wants, .fears, .standsFor]
+        default: [.leadsTo, .comesFrom, .against, .exampleOf, .partOf, .standsFor]
+        }
+    }
+
+    /// Says it all without the other's name: "Lives here".
+    var alone: Bool { self == .livesHere || self == .worksHere }
 
     /// On a button.
     public var title: String {
@@ -50,14 +66,34 @@ public enum CastTieKind: String, Codable, Sendable, CaseIterable {
         case .boss: "Boss"
         case .worksWith: "Works with"
         case .against: "Against"
+        case .leadsTo: "Leads to"
+        case .comesFrom: "Comes from"
+        case .exampleOf: "Example of"
+        case .shownBy: "Shown by"
+        case .partOf: "Part of"
+        case .includes: "Includes"
+        case .standsFor: "Stands for"
+        case .seenIn: "Seen in"
+        case .feels: "Feels"
+        case .feltBy: "Felt by"
+        case .wants: "Wants"
+        case .wantedBy: "Wanted by"
+        case .fears: "Fears"
+        case .fearedBy: "Feared by"
+        case .owns: "Owns"
+        case .ownedBy: "Owned by"
+        case .livesIn: "Lives in"
+        case .livesHere: "Lives here"
+        case .worksIn: "Works in"
+        case .worksHere: "Works here"
         }
     }
 
     /// Before the other person's name: "niece or nephew of" Brandt.
     public var label: String {
         switch self {
-        case .married, .worksFor, .worksWith, .against: title.lowercased()
-        default: title.lowercased() + " of"
+        case .friend, .partner, .parent, .child, .sibling, .niece, .aunt, .boss: title.lowercased() + " of"
+        default: title.lowercased()
         }
     }
 
@@ -70,6 +106,26 @@ public enum CastTieKind: String, Codable, Sendable, CaseIterable {
         case .aunt: .niece
         case .worksFor: .boss
         case .boss: .worksFor
+        case .leadsTo: .comesFrom
+        case .comesFrom: .leadsTo
+        case .exampleOf: .shownBy
+        case .shownBy: .exampleOf
+        case .partOf: .includes
+        case .includes: .partOf
+        case .standsFor: .seenIn
+        case .seenIn: .standsFor
+        case .feels: .feltBy
+        case .feltBy: .feels
+        case .wants: .wantedBy
+        case .wantedBy: .wants
+        case .fears: .fearedBy
+        case .fearedBy: .fears
+        case .owns: .ownedBy
+        case .ownedBy: .owns
+        case .livesIn: .livesHere
+        case .livesHere: .livesIn
+        case .worksIn: .worksHere
+        case .worksHere: .worksIn
         default: self
         }
     }
@@ -81,6 +137,16 @@ public struct CastTie: Codable, Hashable, Sendable {
     public var b: String
     public var kind: CastTieKind?
     public var word: String
+}
+
+extension CastTie {
+    /// A kind only a newer app has is kept as words, so the file still reads.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let said = try c.decodeIfPresent(String.self, forKey: .kind), word = try c.decodeIfPresent(String.self, forKey: .word) ?? ""
+        self.init(a: try c.decode(String.self, forKey: .a), b: try c.decode(String.self, forKey: .b), kind: said.flatMap(CastTieKind.init), word: word)
+        if kind == nil, word.isEmpty, let said { self.word = said }
+    }
 }
 
 /// Someone a person is linked to: by a link the listener named, or by two or more scenes shared.
@@ -95,12 +161,40 @@ public struct CastLinked: Equatable, Sendable, Identifiable {
     public var kind: CastTieKind?
     /// The first time they were heard together: the line where the second of them is named.
     public var together: CastPassage?
+    /// What the one linked from is, and what this is.
+    public var from: MapKind = .person
+    public var what: MapKind = .person
+    /// The listener named the link from this side.
+    public var mine = false
+    /// For a link from an idea's moments: how many the idea has. `scenes` is then how many of them the two share.
+    public var moments: Int?
 
-    /// "Niece or nephew of Brandt", "Lodger", or "Often together".
+    /// "Niece or nephew of Brandt", "Lodger", "Often together", or "There in 4 of your 5 moments".
     public var phrase: String {
-        guard let label, let first = label.first else { return scenes > 0 ? "Often together" : "" }
+        guard let label, let first = label.first else { return shared }
         let said = first.uppercased() + label.dropFirst()
-        return kind == nil ? said : "\(said) \(name)"
+        return kind.map { !$0.alone } ?? false ? "\(said) \(name)" : said
+    }
+
+    /// Under the name in a list: "Niece or nephew of Brandt, you said", and between ideas only "Against, you said".
+    public var row: String {
+        guard let label, let first = label.first else { return shared }
+        return (from == .idea || what == .idea ? first.uppercased() + label.dropFirst() : phrase) + ", you said"
+    }
+
+    /// What they share, where no link was named.
+    private var shared: String {
+        guard scenes > 0 else { return "" }
+        if let moments {
+            if from == .idea, what == .idea { return "Together in \(scenes) of your moments" }
+            return from == .idea ? "There in \(scenes) of your \(moments) \(moments == 1 ? "moment" : "moments")" : "In \(scenes) of your moments"
+        }
+        return (from == .place) != (what == .place) ? "Often there" : "Often together"
+    }
+
+    /// Links the listener named first, then the most shared.
+    static func before(_ a: CastLinked, _ b: CastLinked) -> Bool {
+        (a.label != nil) != (b.label != nil) ? a.label != nil : a.scenes != b.scenes ? a.scenes > b.scenes : a.name < b.name
     }
 }
 
@@ -136,9 +230,14 @@ extension CastEdits {
     // MARK: Keeping a name
 
     /// Keeps the place for this name. Someone not in Cast joins it; someone taken out as not a person comes back.
-    public mutating func keep(_ spelling: String, at place: Double) {
-        let spelling = Self.typed(spelling)
+    /// `kind` says what it is; without it, it stays what it was.
+    public mutating func keep(_ spelling: String, at place: Double, as kind: MapKind? = nil) {
+        if kind == .idea { return keepIdea(spelling, at: place) }
+        var spelling = Self.typed(spelling)
         guard !spelling.isEmpty else { return }
+        if let kind {
+            if kind == .person { kinds[spelling] = nil } else { spelling = named(spelling, kind) }
+        }
         for i in lines.indices { lines[i].kept.removeAll { $0 == CastKept(at: place, spelling: spelling) } }
         hidden.removeAll { $0.contains(spelling) }
         if !kept.contains(where: { $0.spelling == spelling && abs($0.at - place) < 1 }) { kept.append(CastKept(at: place, spelling: spelling)) }
@@ -161,16 +260,24 @@ extension CastEdits {
 
     /// Every use of the names the story does not have, in the words: where each starts.
     func uses(in words: [TimedWord], people: [Person]) -> [String: [Double]] {
-        let names = missing(from: people).map { (name: $0, parts: Spelling.words($0)) }.filter { !$0.parts.isEmpty }
-        guard !names.isEmpty else { return [:] }
-        let firsts = Set(names.map(\.parts[0])), longest = names.map(\.parts.count).max() ?? 1
+        let all = missing(from: people).map { (name: $0, parts: Spelling.words($0)) }.filter { !$0.parts.isEmpty }
+        guard !all.isEmpty else { return [:] }
+        // A place or a thing is found in any case, and more than one of it: "the harbour", "two harbours".
+        let loose = all.filter { loosely($0.name) }.map { (name: $0.name, parts: $0.parts.map { $0.lowercased() }) }
+        let names = all.filter { !loosely($0.name) }, looseFirsts = Set(loose.map(\.parts[0]))
+        let firsts = Set(names.map(\.parts[0])), longest = (names + loose).map(\.parts.count).max() ?? 1
         var out: [String: [Double]] = [:]
         for i in words.indices {
             // "Jean-Paul's" is said as Jean and Paul.
             let here = Spelling.words(Spelling.bare(words[i].text))
-            guard here.contains(where: firsts.contains) else { continue }
+            let low = loose.isEmpty ? [] : here.map { $0.lowercased() }
+            let near = low.contains { looseFirsts.contains($0) || ($0.last == "s" && looseFirsts.contains(String($0.dropLast()))) }
+            guard near || here.contains(where: firsts.contains) else { continue }
             let next = words[(i + 1)...].prefix(longest - 1).flatMap { Spelling.words(Spelling.bare($0.text)) }, all = here + next
             for n in names where here.indices.contains(where: { all[$0...].starts(with: n.parts) }) { out[n.name, default: []].append(words[i].start) }
+            guard near else { continue }
+            let allLow = low + next.map { $0.lowercased() }
+            for n in loose where here.indices.contains(where: { Self.says(allLow[$0...], n.parts) }) { out[n.name, default: []].append(words[i].start) }
         }
         return out
     }
@@ -274,11 +381,12 @@ extension CastEdits {
     public mutating func untie(_ a: Person, _ b: Person) { ties.removeAll(where: Self.between(a, b)) }
 
     /// What `a` is to `b`, as the listener said.
-    func tie(from a: Person, to b: Person) -> (label: String, kind: CastTieKind?)? {
+    func tie(from a: Person, to b: Person) -> (label: String, kind: CastTieKind?, mine: Bool)? {
         guard let t = ties.last(where: Self.between(a, b)) else { return nil }
-        guard let kind = t.kind else { return (t.word, nil) }
-        let k = a.spellings[t.a] != nil ? kind : kind.other
-        return (k.label, k)
+        let mine = a.spellings[t.a] != nil
+        guard let kind = t.kind else { return (t.word, nil, mine) }
+        let k = mine ? kind : kind.other
+        return (k.label, k, mine)
     }
 
     // MARK: Undoing
@@ -378,7 +486,7 @@ public func castFixes(_ who: Person, story: Story, listened: Listened, place: Do
         var text: String?
         switch fix {
         case .name(let s):
-            if mine.contains(s), let to = edits.names[s], who.name == to { text = "Renamed to \(to)" }
+            if mine.contains(s), let to = edits.names[s], who.name == to, !CastEdits.onlyArticle(s, to) { text = "Renamed to \(to)" }
         case .merge(let g), .split(let g):
             guard !mine.isDisjoint(with: g) else { continue }
             let before = holders(edits.without(fix)).filter { !mine.isDisjoint(with: $0.spellings.keys) }
@@ -392,7 +500,7 @@ public func castFixes(_ who: Person, story: Story, listened: Listened, place: Do
                 if !rest.isEmpty { text = "Split from \(said(rest))" }
             }
         case .line(let f):
-            guard (f.times + f.kept.map(\.at)).contains(where: heard.has) else { continue }
+            guard f.times.contains(where: heard.has) || f.kept.contains(where: { $0.at < heard.place }) else { continue }
             if let to = f.to, mine.contains(to) {
                 text = f.sources.first.map { "A line moved here from \(name($0))" }
             } else if f.sources.contains(where: mine.contains) {
@@ -419,6 +527,7 @@ public struct JustHeard: Equatable, Sendable, Identifiable {
     /// In the story already.
     public var known: Bool
     public var at: Double
+    public var kind: MapKind = .person
     public var id: String { spelling }
 }
 
@@ -432,6 +541,11 @@ public func justHeard(_ words: [TimedWord], people: [Person], shown: [Int: Strin
     let sentences = heard.sentences(near), tokens = near.map { Spelling.bare($0.text) }
     var taken = Set<Int>(), found: [(key: String, item: JustHeard)] = []
     func sentence(_ t: Double) -> String { sentences.last { $0.start <= t + 0.001 }?.text ?? "" }
+    let low = people.contains { $0.kind != .person } ? tokens.map { $0.lowercased() } : []
+    func loose(_ parts: [String]) -> [Int] {
+        let parts = parts.map { $0.lowercased() }
+        return low.indices.filter { i in CastEdits.says(low[i...], parts) && !parts.indices.contains { taken.contains(i + $0) } }
+    }
     func places(_ parts: [String]) -> [Int] {
         guard let first = parts.first else { return [] }
         return tokens.indices.filter { i in
@@ -442,10 +556,10 @@ public func justHeard(_ words: [TimedWord], people: [Person], shown: [Int: Strin
     let known = people.flatMap { p in p.spellings.keys.map { (person: p, spelling: $0, parts: Spelling.words($0)) } }
         .sorted { ($0.parts.count, $0.person.mentions.count, $1.spelling) > ($1.parts.count, $1.person.mentions.count, $0.spelling) }
     for k in known {
-        for i in places(k.parts) {
+        for i in k.person.kind == .person ? places(k.parts) : loose(k.parts) {
             taken.formUnion(i..<(i + k.parts.count))
             let name = shown[k.person.id] ?? (k.person.typedName ? k.person.name : k.spelling), at = near[i].start
-            found.append(("\(k.person.id)", JustHeard(name: name, spelling: k.spelling, text: sentence(at), known: true, at: at)))
+            found.append(("\(k.person.id)", JustHeard(name: name, spelling: k.spelling, text: sentence(at), known: true, at: at, kind: k.person.kind)))
         }
     }
     let hits = tag(heard.lines(near))

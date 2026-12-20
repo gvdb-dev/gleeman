@@ -434,8 +434,8 @@ struct BookMenu: View {
             Button(book.text == nil ? "Add the book\u{2019}s text" : "The book\u{2019}s text") { model.textSheet = book.id }
             Divider()
         }
-        // Cast for this book, whatever its book rule says. Shows what the book shows now.
-        Toggle("Show Cast", isOn: .init(get: { castOn(showCast: book.showCast, kind: model.castKinds[book.id] ?? nil) },
+        // The people in this book's map, whatever its book rule says. Shows what the book shows now.
+        Toggle("Show people", isOn: .init(get: { castOn(showCast: book.showCast, kind: model.castKinds[book.id] ?? nil) },
                                         set: { on in Task { await model.setShowCast(book, on) } }))
         Divider()
         Button("Mark as finished") { Task { await model.setFinished(book, true) } }

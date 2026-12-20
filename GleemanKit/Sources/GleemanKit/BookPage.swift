@@ -45,6 +45,19 @@ public func castWords(_ names: [String], finished: Bool) -> String? {
     }
 }
 
+/// "8 people, 2 places and things and 3 ideas", from what is on a book's map. Nil when nothing is.
+public func mapWords(_ kinds: [MapKind]) -> String? {
+    func n(_ which: Set<MapKind>, _ one: String, _ many: String) -> String? {
+        let count = kinds.filter(which.contains).count
+        return count == 0 ? nil : count == 1 ? "1 \(one)" : "\(count) \(many)"
+    }
+    let places = n([.place], "place", "places"), things = n([.thing], "thing", "things")
+    let both = places != nil && things != nil ? n([.place, .thing], "", "places and things") : places ?? things
+    let parts = [n([.person], "person", "people"), both, n([.idea], "idea", "ideas")].compactMap(\.self)
+    guard let last = parts.last else { return nil }
+    return parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
+}
+
 /// "book 2 of 4" when books 1 to 4 are all here, else "book 7": how long a series is cannot be told from part of it.
 public func numberInSeries(_ book: Book, in all: [Book]) -> String? {
     guard let number = book.seriesNumber else { return nil }

@@ -1,12 +1,11 @@
 import GleemanKit
 import SwiftUI
 
-/// What Cast is made from for a book: who's who so far, with the listener's edits made, from what was heard before the place.
+/// What a book's map is made from: the people, and the places, things and ideas the listener keeps, from what was heard before the place.
 struct CastLoad: Sendable {
+    /// Whether the people the app finds show; those the listener kept always do, as do places, things and ideas.
     var state: CastState
-    /// Only the people the listener kept by hand show: the book rule has not decided yet.
-    var keptOnly = false
-    /// Everyone heard so far, with their passages and spellings, all made here off the main actor.
+    /// Everyone and everything so far, with passages and spellings, all made here off the main actor. Ideas last.
     var members: [CastEntry]
     /// Those taken out, by the name they had, to put back.
     var takenOut: [CastFixLine] = []
@@ -16,28 +15,23 @@ struct CastLoad: Sendable {
     var listened: Listened
     var place: Double
     var people: [Person] { story.people }
+    /// The listener kept something besides people.
+    var hasKept: Bool { members.contains { $0.person.kind != .person } }
+    /// "8 people and 3 ideas", nil with nothing yet.
+    var words: String? { mapWords(members.map(\.person.kind)) }
 
-    /// Reads the book's story, edits and heard words off the main actor, and makes everything Cast shows. `passages` only for
-    /// the Cast screen itself: the Chapters row needs the count alone.
-    @concurrent nonisolated static func load(folder: URL, listened: Listened, place: Double, showCast: Bool?, passages: Bool) async -> CastLoad {
+    /// Reads the book's story, edits and heard words off the main actor, and makes everything the map shows. `passages` only for
+    /// the map's own screen: the rows that open it need the count alone.
+    @concurrent nonisolated static func load(folder: URL, listened: Listened, place: Double, marks: [Mark], showCast: Bool?, passages: Bool) async -> CastLoad {
         let found = Story.read(folder.appending(path: Story.fileName))
         let edits = CastEdits.read(folder.appending(path: CastEdits.fileName))
         let state = castState(showCast: showCast, kind: found?.kind)
         let story = found ?? Story(people: [], scenes: [], links: [], kind: .undecided, madeFrom: 0, music: false)
-        // Names kept by hand show at once; the rest of Cast waits for the book rule.
-        let keptOnly = state == .reading && !edits.kept.isEmpty
-        var out = CastLoad(state: keptOnly ? .shown : state, keptOnly: keptOnly, members: [], story: story, edits: edits, listened: listened, place: place)
-        guard out.state == .shown else { return out }
+        var out = CastLoad(state: state, members: [], story: story, edits: edits, listened: listened, place: place)
+        guard state == .shown || edits != CastEdits() else { return out }
         let words = HeardWords.read(folder.appending(path: HeardWords.fileName))?.words
-        out.members = castEntries(story, listened: listened, place: place, edits: edits, words: words, passages: passages)
-        if keptOnly {
-            out.members.removeAll { $0.person.kept.isEmpty }
-            let shown = Set(out.members.map(\.person.id))
-            for i in out.members.indices {
-                out.members[i].linked.removeAll { !shown.contains($0.id) }
-                out.members[i].often.removeAll { !shown.contains($0.id) }
-            }
-        }
+        // What was kept by hand shows at once; the people wait for the book rule.
+        out.members = bookMap(story, listened: listened, place: place, edits: edits, words: words, marks: marks, showPeople: state == .shown, passages: passages)
         if passages { out.takenOut = castTakenOut(story: story, listened: listened, place: place, edits: edits, words: words, members: out.members) }
         return out
     }
@@ -50,13 +44,23 @@ struct CastLoad: Sendable {
     /// The last change asked for in each book, which the next one waits for.
     @MainActor private static var saving: [UUID: Task<Void, Never>] = [:]
 
+    /// Returns once every change asked for so far is kept.
+    @MainActor static func settled(_ book: UUID) async { await saving[book]?.value }
+
     /// Makes a change to the edits kept with a book, one after another and always on what the file holds, so no two lose each other.
     /// The catch-up is made again, so the card and Where Was I? use it.
     @MainActor static func change(_ model: Model, _ book: Book, _ edit: @escaping @MainActor (inout CastEdits) -> Void) async {
         let url = model.library.folder(for: book.id).appending(path: CastEdits.fileName), before = saving[book.id]
         let task = Task {
             await before?.value
-            var edits = await Task.detached { CastEdits.read(url) }.value
+            let found = await Task.detached { SavedFile.read(CastEdits.self, from: url) }.value
+            var edits: CastEdits
+            switch found {
+            case .kept(let there): edits = there
+            case .missing: edits = CastEdits()
+            // Nothing is written over what may still be there.
+            case .unreadable: return await model.log.write("cast edit failed", ["why": "unreadable"])
+            }
             edit(&edits)
             edits.stamp()
             let made = edits
@@ -66,16 +70,14 @@ struct CastLoad: Sendable {
             if let why { return await model.log.write("cast edit failed", ["why": why]) }
             await model.log.write("cast edited", ["names": String(made.names.count), "merged": String(made.merged.count), "split": String(made.split.count),
                                                   "taken out": String(made.hidden.count), "lines": String(made.lines.count), "kept": String(made.kept.count),
-                                                  "notes": String(made.notes.count), "links": String(made.ties.count)])
+                                                  "notes": String(made.notes.count), "links": String(made.ties.count), "ideas": String(made.ideas.count),
+                                                  "moments": String(made.ideas.reduce(0) { $0 + $1.moments.count }), "kinds": String(made.kinds.count)])
         }
         saving[book.id] = task
         await task.value
         if let open = model.player.book, open.id == book.id { await model.comeback.prepare(model, open, again: true) }
     }
 }
-
-/// "1 person so far", "8 people so far".
-func peopleSoFar(_ n: Int) -> String { n == 1 ? "1 person so far" : "\(n) people so far" }
 
 /// Where Was I?, whose names open that person in Cast in its place, with the way back to Where Was I?.
 struct WhereWasIWithCast: View {
@@ -94,8 +96,9 @@ struct WhereWasIWithCast: View {
     }
 }
 
-/// Cast: who's who so far, from the book's own words. The list, most named first; a person's page with the listener's note,
-/// who they are linked to and the passages they were named in; the map; and Fix…, which keeps every correction with the book.
+/// The book map: the listener's ideas, who's who so far from the book's own words, and the places and things they named. The list;
+/// a page for each with the listener's note, what it is linked to and where it came up; the map; and Fix…, which keeps every
+/// correction with the book.
 /// Only what was heard, before the place, ever shows.
 struct CastScreen: View {
     let model: Model
@@ -120,10 +123,14 @@ struct CastScreen: View {
     /// What to open once the sheet showing has gone.
     @State private var next: (() -> Void)?
     @State private var renaming = false
+    @State private var taken = false
+    @State private var forgetting = false
+    /// The one kind the list shows, or all.
+    @State private var filter: MapKind?
     @State private var newName = ""
 
     private enum Sheet: Identifiable {
-        case fix, split, merge, note, who(Double), pick, link(Int), move(CastPassage)
+        case fix, split, merge, note, who(Double), pick, link(Int), move(CastPassage), said
         var id: String {
             switch self {
             case .fix: "fix"
@@ -134,6 +141,7 @@ struct CastScreen: View {
             case .pick: "pick"
             case .link(let id): "link \(id)"
             case .move(let line): "move \(line.at)"
+            case .said: "said"
             }
         }
     }
@@ -141,21 +149,14 @@ struct CastScreen: View {
     var body: some View {
         Group {
             if let load {
-                if load.state != .shown {
-                    VStack(alignment: .leading, spacing: 0) {
-                        header("Cast", book.title) { if load.state == .reading { plus } }
-                        Text("Still reading this book. Cast is ready after about an hour of it.")
-                            .font(.system(size: 16)).foregroundStyle(.secondary).padding(.horizontal, 22).padding(.top, 18)
-                        Spacer()
-                    }
-                } else if let step = trail.last, let member = member(step.key, in: load) {
+                if let step = trail.last, let member = member(step.key, in: load) {
                     if case .map = step { map(member, load) } else { page(member, load) }
                 } else {
                     list(load)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    header("Cast", book.title) {}
+                    header("Book map", book.title) {}
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -174,30 +175,43 @@ struct CastScreen: View {
             Button("Cancel", role: .cancel) {}
             Button("Rename") {
                 guard let load, let key = trail.last?.key, let member = member(key, in: load) else { return }
+                if let id = member.ideaID, let other = load.edits.idea(named: newName), other.id != id { taken = true; return }
                 change { $0.rename(member.person, to: newName) }
             }
         }
+        .alert("You already have an idea called that", isPresented: $taken) { Button("OK") {} }
+        .confirmationDialog("Delete this idea?", isPresented: $forgetting, titleVisibility: .visible) {
+            Button("Delete idea", role: .destructive) {
+                guard let load, let key = trail.last?.key, let id = member(key, in: load)?.ideaID else { return }
+                trail.removeLast()
+                change { $0.forgetIdea(id) }
+            }
+        } message: { Text("Its note and links go with it. Your marks stay.") }
     }
 
     // MARK: Sheets
 
     @ViewBuilder private func sheetView(_ which: Sheet, _ load: CastLoad) -> some View {
         if case .who(let place) = which {
-            WhoSheet(model: model, book: book, place: place, playing: model.player.book?.id == book.id && model.player.isPlaying) { spelling, at in
-                change { $0.keep(spelling, at: at) }
-                sheet = nil
+            KeepSheet(model: model, book: book, place: place, playing: model.player.book?.id == book.id && model.player.isPlaying) { kept in
+                change { kept.make(in: &$0, at: place, mark: nil) }
             }
         } else if let key = trail.last?.key, let member = member(key, in: load) {
             let who = member.person, others = load.members.filter { $0.person.id != who.id }
             switch which {
             case .who: EmptyView()
             case .fix:
-                FixSheet(member: member, load: load, folder: model.library.folder(for: book.id), alone: others.isEmpty) { act in
+                FixSheet(member: member, load: load, folder: model.library.folder(for: book.id), alone: others.isEmpty,
+                         same: others.contains { $0.person.kind == who.kind }) { act in
                     switch act {
                     case .rename: then { newName = who.name; renaming = true }
                     case .merge: then { sheet = .merge }
                     case .split: then { sheet = .split }
                     case .link: then { sheet = .pick }
+                    case .kind(let kind):
+                        change { $0.setKind(who, to: kind) }
+                        sheet = nil
+                    case .forget: then { forgetting = true }
                     case .hide:
                         change { $0.hide(who) }
                         trail.removeLast()
@@ -221,26 +235,35 @@ struct CastScreen: View {
                     sheet = nil
                 }
             case .note:
-                NoteSheet(name: who.name, note: member.note ?? "") { text in
+                NoteSheet(name: who.name, hint: who.kind == .person ? "Who they are, in your words" : who.kind == .idea ? "What it means in this book" : "What it is, in your words", note: member.note ?? "") { text in
                     change { $0.setNote(text, for: who) }
                     sheet = nil
                 }
             case .pick:
-                PersonPicker(title: "Link \(who.name) to\u{2026}", sub: "Pick someone. Next, say what \(who.name) is to them.", people: others, typed: false) { found, _ in
+                PersonPicker(title: "Link \(who.inline) to\u{2026}", sub: load.hasKept ? "Next, say how they are linked." : "Pick someone. Next, say what \(who.inline) is to them.", people: others, typed: false) { found, _ in
                     if let found { then { sheet = .link(found.person.id) } }
                 }
             case .link(let id):
                 if let other = others.first(where: { $0.person.id == id }) {
-                    LinkSheet(model: model, book: book, a: member, b: other) { kind, word in
-                        change { if kind == nil && word.isEmpty { $0.untie(who, other.person) } else { $0.tie(who, to: other.person, kind, word: word) } }
+                    // Read with a person first and an idea last: Clark fears loneliness.
+                    let turned = who.kind.rank > other.person.kind.rank, a = turned ? other : member, b = turned ? member : other
+                    LinkSheet(model: model, book: book, a: a, b: b) { kind, word in
+                        change { if kind == nil && word.isEmpty { $0.untie(a.person, b.person) } else { $0.tie(a.person, to: b.person, kind, word: word) } }
                         sheet = nil
                     }
                 }
             case .move(let line):
-                PersonPicker(title: "Who is it here?", sub: "Only this line moves. The others stay with \(who.name).", people: others, typed: true) { found, name in
+                PersonPicker(title: who.kind == .person ? "Who is it here?" : "What is it here?", sub: "Only this line moves. The others stay with \(who.inline).",
+                             people: others.filter { $0.person.kind != .idea }, typed: who.kind == .person) { found, name in
                     // By a spelling heard, so none from further on shows.
                     if let to = found.flatMap({ $0.spellings.first?.spelling ?? lead($0.person) }) ?? name { change { $0.move(who, line: line, to: to) } }
                     sheet = nil
+                }
+            case .said:
+                if let said = member.said {
+                    SaidSheet(model: model, book: book, idea: who.name, said: said) { line in change { $0.keepIdea(who.name, at: line.at) } }
+                } else {
+                    Color.clear.onAppear { sheet = nil }
                 }
             }
         }
@@ -258,9 +281,9 @@ struct CastScreen: View {
     private func reload() async {
         reading += 1
         let mine = reading
-        let records = await Comeback.records(model, book), open = model.player.book
-        let made = await CastLoad.load(folder: model.library.folder(for: book.id), listened: records.listened, place: records.place,
-                                       showCast: (open?.id == book.id ? open?.showCast : nil) ?? book.showCast, passages: true)
+        let records = await Comeback.records(model, book), open = model.player.book, marks = (try? await model.marks.marks(for: book.id)) ?? []
+        let made = await CastLoad.load(folder: model.library.folder(for: book.id), listened: records.listened, place: records.place, marks: marks,
+                                       showCast: open?.id == book.id ? open?.showCast : (model.books.first { $0.id == book.id } ?? book).showCast, passages: true)
         guard mine == reading else { return }
         load = made
         // Someone with no line left has no page to show, nor a sheet about them.
@@ -298,35 +321,55 @@ struct CastScreen: View {
         Button { Task { sheet = .who(await Comeback.records(model, book).place) } } label: {
             Image(systemName: "plus").font(.system(size: 15, weight: .semibold)).frame(width: 34, height: 34).background(Theme.field, in: .circle)
         }
-        .buttonStyle(.plain).accessibilityLabel("Add someone")
+        .buttonStyle(.plain).accessibilityLabel("Add to the map")
     }
 
     private func list(_ load: CastLoad) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header("Cast", "\(book.title) · \(peopleSoFar(load.members.count))") { plus }
+        let all = Dictionary(grouping: load.members, by: \.person.kind)
+        let people = all[.person] ?? [], ideas = all[.idea] ?? [], places = all[.place] ?? [], things = all[.thing] ?? []
+        let kinds = MapKind.allCases.filter { $0 == .person || all[$0] != nil }, only = filter.flatMap { kinds.contains($0) ? $0 : nil }
+        // The map opens round the first in the list that is linked to anything.
+        let middle = ((only == nil || only == .idea ? ideas : []) + (only == nil || only == .person ? people : []) + (only == nil || only == .place ? places : [])
+            + (only == nil || only == .thing ? things : [])).first { !$0.linked.isEmpty }
+        let leads: MapKind = only ?? (ideas.isEmpty ? people.isEmpty && !(places + things).isEmpty ? .place : .person : .idea)
+        return VStack(alignment: .leading, spacing: 0) {
+            header("Book map", "\(book.title) · up to \(placeWords(load.place))") { plus }
+            if kinds.count > 1 { KindFilter(kinds: kinds, chosen: $filter).padding(.top, 4).padding(.bottom, 10) }
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(load.members.enumerated()), id: \.offset) { index, member in
-                        Button { if let key = lead(member.person) { trail.append(.person(key)) } } label: {
-                            HStack(spacing: 12) {
-                                Avatar(name: member.person.name)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(member.person.name).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
-                                    Text("First heard \(ch(member.first)) · last heard \(ch(member.last))").font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                                Spacer(minLength: 6)
-                                Text(times(member.count)).font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit()
-                            }
-                            .padding(.vertical, 9).contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        if index < load.members.count - 1 { Divider() }
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if !ideas.isEmpty, only == nil || only == .idea {
+                        section("Ideas", leads == .idea ? middle : nil)
+                        rows(ideas)
                     }
-                    Text(load.keptOnly ? "The names you kept. The rest of Cast is ready after about an hour of the book."
-                                       : "From what you\u{2019}ve heard, up to \(placeWords(load.place)).")
-                        .font(.system(size: 12.5)).foregroundStyle(.secondary).padding(.top, 12)
-                    if !load.takenOut.isEmpty {
-                        castHeading("Not people").padding(.top, 22)
+                    if only == nil || only == .person {
+                        section("People", leads == .person ? middle : nil).padding(.top, leads == .person ? 0 : 18)
+                        // Places and things stay in reach below a long cast.
+                        let short = only == nil && kinds.count > 1 && people.count > 9
+                        rows(short ? Array(people.prefix(8)) : people)
+                        if short {
+                            Button { filter = .person } label: {
+                                Text("All \(people.count) people").font(.system(size: 15, weight: .semibold)).padding(.vertical, 11).contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        peopleNote(load, none: people.isEmpty)
+                    }
+                    if only == .place || only == .thing {
+                        section(only == .place ? "Places" : "Things", middle)
+                        rows(only == .place ? places : things)
+                    } else if only == nil, !(places + things).isEmpty {
+                        section("Places and things", leads == .place ? middle : nil).padding(.top, 18)
+                        rows((places + things).sorted { $0.count > $1.count })
+                    }
+                    if only == nil || only == .idea, ideas.isEmpty || load.state == .hidden {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Keep as you listen").font(.system(size: 15.5, weight: .semibold))
+                            Text("Press the button beside Mark when an idea comes up, or add a mark to one later.").font(.system(size: 15)).lineSpacing(2)
+                        }
+                        .padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Theme.field, in: .rect(cornerRadius: 16)).padding(.top, 20)
+                    }
+                    if only == nil, !load.takenOut.isEmpty {
+                        castHeading("Taken out").padding(.top, 22)
                         ForEach(load.takenOut) { out in
                             HStack {
                                 Text(out.text).font(.system(size: 15.5)).foregroundStyle(.secondary).lineLimit(1)
@@ -342,12 +385,72 @@ struct CastScreen: View {
         }
     }
 
+    private func section(_ title: String, _ middle: CastEntry?) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            castHeading(title)
+            Spacer()
+            if let middle, let key = lead(middle.person) {
+                Button { trail.append(.map(key)) } label: { Text("See map").font(.system(size: 14.5, weight: .semibold)).contentShape(.rect) }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func rows(_ members: [CastEntry]) -> some View {
+        ForEach(members, id: \.person.id) { member in
+            Button { if let key = lead(member.person) { trail.append(.person(key)) } } label: {
+                HStack(spacing: 12) {
+                    KindMark(name: member.person.name, kind: member.person.kind)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(member.person.name).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
+                        if let under = under(member) { Text(under).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1) }
+                    }
+                    Spacer(minLength: 6)
+                    Text(countWords(member)).font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+                }
+                .padding(.vertical, 9).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            if member.person.id != members.last?.person.id { Divider() }
+        }
+    }
+
+    private func under(_ member: CastEntry) -> String? {
+        if member.person.kind == .idea { return member.about ?? (member.count > 0 ? "First kept \(ch(member.first))" : nil) }
+        return "First heard \(ch(member.first)) · last heard \(ch(member.last))"
+    }
+
+    /// Why the people are not here, or not all of them.
+    @ViewBuilder private func peopleNote(_ load: CastLoad, none: Bool) -> some View {
+        switch load.state {
+        case .shown:
+            if none { quiet("Nobody named yet.") }
+        case .reading:
+            quiet(none ? "Gleeman finds the people after about an hour of the book." : "The ones you kept. Gleeman finds the rest after about an hour of the book.")
+        case .hidden:
+            let off = load.story.kind == .on
+            Button {
+                Task {
+                    await model.setShowCast(book, true)
+                    await reload()
+                }
+            } label: {
+                Text("\(off ? "People are left out of this book\u{2019}s map." : "This book names few people, so Gleeman leaves them out.") \(Text("Show people").fontWeight(.semibold).foregroundStyle(Color.primary))")
+                    .font(.system(size: 14.5)).foregroundStyle(.secondary).lineSpacing(2).multilineTextAlignment(.leading).contentShape(.rect)
+            }
+            .buttonStyle(.plain).padding(.top, 2)
+        }
+    }
+
+    private func quiet(_ text: String) -> some View { Text(text).font(.system(size: 14.5)).foregroundStyle(.secondary).lineSpacing(2).padding(.top, 4) }
+
     // MARK: A person
 
     private func page(_ member: CastEntry, _ load: CastLoad) -> some View {
-        let person = member.person, passages = member.passages
+        let person = member.person, passages = member.passages, kind = person.kind, idea = kind == .idea
+        let sub = idea ? (member.count == 0 ? "Idea · no moments yet" : "Idea · \(countWords(member)) · first kept \(chAt(member.first))")
+            : "\(kind == .person ? "" : kind.title + " · ")\(countWords(member)) · first heard \(chAt(member.first))"
         return VStack(alignment: .leading, spacing: 0) {
-            header(person.name, "\(times(member.count)) · first heard \(chAt(member.first))", lines: 2) {
+            header(person.name, sub, lines: 2) {
                 if !person.spellings.isEmpty { capsule("Fix\u{2026}") { sheet = .fix } }
             }
             ScrollView {
@@ -358,7 +461,7 @@ struct CastScreen: View {
                                 if let note = member.note {
                                     Text("\(Text(note)) \(Text("Edit").font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary))")
                                 } else {
-                                    Text("Add a note about \(person.name)").font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
+                                    Text("Add a note about \(person.inline)").font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
                                 }
                             }
                             .font(.system(size: 15.5)).lineSpacing(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
@@ -380,13 +483,13 @@ struct CastScreen: View {
                             ForEach(Array(member.linked.prefix(8).enumerated()), id: \.offset) { index, other in
                                 Button { open(other.id, in: load) } label: {
                                     HStack(spacing: 12) {
-                                        Avatar(name: other.name)
+                                        KindMark(name: other.name, kind: other.what)
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(other.name).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
-                                            Text(other.label == nil ? other.phrase : "\(other.phrase), you said").font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                                            Text(other.row).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                                         }
                                         Spacer(minLength: 6)
-                                        if other.scenes > 0 { Text(scenes(other.scenes)).font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit() }
+                                        if other.scenes > 0, other.moments == nil { Text(scenes(other.scenes)).font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit() }
                                     }
                                     .padding(.vertical, 8).contentShape(.rect)
                                 }
@@ -395,17 +498,32 @@ struct CastScreen: View {
                             }
                         }
                     }
-                    castHeading("Where \(person.name) came up").padding(.top, 18)
+                    if !passages.isEmpty { castHeading(idea ? "Your moments" : kind == .person ? "Where \(person.name) came up" : "Where it came up").padding(.top, 18) }
                     ForEach(Array(passages.enumerated()), id: \.offset) { index, passage in
                         PassageRow(model: model, book: book, meta: chAt(passage.at, joiner: " · "), passage: passage, done: done)
                             .contextMenu {
                                 Button("Play from here", systemImage: "play") { jump(passage.range.lowerBound) }
-                                if !person.spellings.isEmpty, !passage.text.isEmpty {
-                                    Button("This is someone else\u{2026}", systemImage: "person.2") { sheet = .move(passage) }
-                                    Button("Not a person here", systemImage: "person.slash", role: .destructive) { change { $0.move(person, line: passage, to: nil) } }
+                                if let id = member.ideaID {
+                                    if let moment = passage.moment {
+                                        Button("Take out of \(person.inline)", systemImage: "minus.circle", role: .destructive) { change { $0.drop(moment, from: id) } }
+                                    }
+                                } else if !person.spellings.isEmpty, !passage.text.isEmpty {
+                                    Button(kind == .person ? "This is someone else\u{2026}" : "This is something else\u{2026}", systemImage: kind == .person ? "person.2" : "arrow.left.arrow.right") { sheet = .move(passage) }
+                                    Button(kind == .person ? "Not a person here" : "Not here", systemImage: kind == .person ? "person.slash" : "minus.circle", role: .destructive) {
+                                        change { $0.move(person, line: passage, to: nil) }
+                                    }
                                 }
                             }
                         if index < passages.count - 1 { Divider() }
+                    }
+                    if idea, member.count == 0 { quiet("Press the button beside Mark, or add a mark to it from the marks page.").padding(.top, 14) }
+                    if let said = member.said {
+                        HStack(spacing: 12) {
+                            Text("\u{201C}\(said.word)\u{201D} is said in \(said.lines.count) \(member.count == 0 ? "" : "more ")\(said.lines.count == 1 ? "line" : "lines") you have heard.").font(.system(size: 14.5)).lineSpacing(2)
+                            Spacer(minLength: 0)
+                            smallPill("Look") { sheet = .said }
+                        }
+                        .padding(14).background(Theme.field, in: .rect(cornerRadius: 16)).padding(.top, 14)
                     }
                 }
                 .padding(.horizontal, 22).padding(.bottom, 30)
@@ -457,8 +575,6 @@ struct CastScreen: View {
         }
         .padding(.horizontal, 22).padding(.top, 22)
     }
-
-    private func times(_ n: Int) -> String { n == 1 ? "1 time" : "\(n) times" }
 
     /// "Ch 2".
     private func ch(_ t: Double) -> String { "Ch \(chapterIndex(at: t, in: book.chapters) + 1)" }
@@ -536,14 +652,16 @@ struct PassageRow: View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Group {
-                    if passage.kept {
+                    if passage.mark != nil {
+                        Text("\(Text("Mark").fontWeight(.semibold).foregroundStyle(Theme.keptInk)) · \(meta)")
+                    } else if passage.kept {
                         Text("\(Text("You kept this").fontWeight(.semibold).foregroundStyle(Theme.keptInk)) · \(meta)")
                     } else {
                         Text(meta)
                     }
                 }
                 .font(.system(size: 12.5, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
-                Text(passage.text.isEmpty ? "No words here yet." : "\u{201C}\(passage.text)\u{201D}").font(.system(size: 15, design: .serif)).lineSpacing(2).lineLimit(4)
+                line.font(.system(size: 15, design: .serif)).lineSpacing(2).lineLimit(4)
                 if on {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
@@ -567,6 +685,15 @@ struct PassageRow: View {
             PlayButton(on: on) { on ? previously.stop() : model.hear(book, range) }.padding(.top, 6)
         }
         .padding(.vertical, 9)
+    }
+
+    /// A mark is as it is on the marks page: yellow, and without quotation marks.
+    private var line: Text {
+        if passage.text.isEmpty { return Text("No words here yet.") }
+        guard passage.mark != nil else { return Text("\u{201C}\(passage.text)\u{201D}") }
+        var marked = AttributedString(passage.text)
+        marked.backgroundColor = Theme.mark.opacity(0.34)
+        return Text(marked)
     }
 }
 
@@ -594,6 +721,37 @@ func pill(_ title: String, enabled: Bool, _ action: @escaping () -> Void) -> som
     .buttonStyle(.plain).disabled(!enabled)
 }
 
+/// The lines heard that say an idea's word, to keep the ones that belong to it.
+private struct SaidSheet: View {
+    let model: Model
+    let book: Book
+    let idea: String
+    let said: IdeaSaid
+    let keep: (CastPassage) -> Void
+    /// Kept a moment ago: they go from the list when it is made again.
+    @State private var kept: Set<Double> = []
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                Text("\u{201C}\(said.word)\u{201D}").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
+                Text("Lines you have heard that say it. Keep the ones that belong to \(idea).").font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2).padding(.bottom, 8)
+                ForEach(said.lines, id: \.at) { line in
+                    VStack(alignment: .leading, spacing: 0) {
+                        PassageRow(model: model, book: book, meta: castPlace(line.at, in: book, joiner: " · "), passage: line, done: {})
+                        let gone = kept.contains(line.at)
+                        smallPill(gone ? "Kept" : "Keep") { if kept.insert(line.at).inserted { keep(line) } }.disabled(gone).opacity(gone ? 0.5 : 1).padding(.bottom, 10)
+                    }
+                    Divider()
+                }
+            }
+            .padding(.horizontal, 22).padding(.bottom, 26)
+        }
+        .background(Theme.ground)
+        .presentationDetents([.fraction(0.72), .large])
+    }
+}
+
 /// Split…: tick the spellings that belong to someone else, and name that person.
 private struct SplitSheet: View {
     let model: Model
@@ -613,7 +771,7 @@ private struct SplitSheet: View {
         let n = ticked.count
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Split \(member.person.name)").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
+                Text("Split \(member.person.inline)").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
                 Text("Tick the spellings that belong to someone else.").font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2).padding(.bottom, 10)
                 ForEach(Array(spellings.enumerated()), id: \.offset) { index, s in
                     let on = ticked.contains(s.spelling)
@@ -648,7 +806,7 @@ private struct SplitSheet: View {
                     .padding(.vertical, 8)
                     if index < spellings.count - 1 { Divider() }
                 }
-                Text("The other person").font(.system(size: 12.5, weight: .semibold)).tracking(1).textCase(.uppercase).foregroundStyle(.secondary).padding(.top, 16)
+                Text(member.person.kind == .person ? "The other person" : "The other one").font(.system(size: 12.5, weight: .semibold)).tracking(1).textCase(.uppercase).foregroundStyle(.secondary).padding(.top, 16)
                 HStack(spacing: 10) {
                     Text("Name").font(.system(size: 12.5)).foregroundStyle(.secondary)
                     TextField("", text: Binding(get: { name }, set: { name = $0; typed = true })).font(.system(size: 16))
@@ -686,19 +844,19 @@ private struct MergeSheet: View {
     @State private var picked: Int?
 
     var body: some View {
-        let others = load.members.filter { $0.person.id != member.person.id }
+        let others = load.members.filter { $0.person.id != member.person.id && $0.person.kind == member.person.kind }
         let into = others.first { $0.person.id == picked }
-        let name = member.person.name
+        let name = member.person.inline
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text("\(name) is the same as\u{2026}").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
-                Text("Pick the person \(name) really is.").font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2).padding(.bottom, 10)
+                Text(member.person.kind == .person ? "Pick the person \(name) really is." : "Pick what \(name) really is.").font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2).padding(.bottom, 10)
                 ForEach(Array(others.enumerated()), id: \.offset) { index, other in
                     let on = picked == other.person.id
                     Button { picked = other.person.id } label: {
                         HStack(spacing: 12) {
                             Circle().strokeBorder(on ? Color.primary : Color.secondary.opacity(0.5), lineWidth: on ? 7 : 2).frame(width: 24, height: 24)
-                            Avatar(name: other.person.name)
+                            KindMark(name: other.person.name, kind: other.person.kind)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(other.person.name).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
                                 Text(span(other.first, other.last)).font(.system(size: 12.5)).foregroundStyle(.secondary)
@@ -712,7 +870,7 @@ private struct MergeSheet: View {
                     .accessibilityAddTraits(on ? .isSelected : [])
                     if index < others.count - 1 { Divider() }
                 }
-                pill(into.map { "Join with \($0.person.name)" } ?? "Join", enabled: into != nil) {
+                pill(into.map { "Join with \($0.person.inline)" } ?? "Join", enabled: into != nil) {
                     if let into { merge(into) }
                 }
                 .padding(.top, 18)
