@@ -344,7 +344,7 @@ struct CoverScreen: View {
             }
             .accessibilityLabel("Mark")
             .animation(.snappy(duration: 0.15), value: model.marked)
-            who
+            if model.bookMaps { who }
             }
             }
         }
@@ -532,7 +532,7 @@ struct ChapterList: View {
                                 .frame(width: 30, height: 30).background(Theme.field, in: .rect(cornerRadius: 9))
                             VStack(alignment: .leading, spacing: 1) {
                                 Text("Where was I?").font(.system(size: 15.5, weight: .semibold))
-                                Text("Previously, what changed, the last lines").font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                                Text(model.bookMaps ? "Previously, what changed, the last lines" : "Previously, the last lines").font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer(minLength: 6)
                             Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
@@ -541,7 +541,7 @@ struct ChapterList: View {
                     }
                     .buttonStyle(.plain).padding(.horizontal, 24).padding(.bottom, 10)
                 }
-                if let castLoad {
+                if model.bookMaps, let castLoad {
                     Button { cast = true } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "point.3.filled.connected.trianglepath.dotted").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
@@ -598,6 +598,7 @@ struct ChapterList: View {
             .background(Theme.ground)
             .presentationDragIndicator(.visible)
             .task(id: "\(book.id) \(book.showCast.map(String.init) ?? "rule")") {
+                guard model.bookMaps else { return }
                 await WordsFromAudio.shared.flush(model, book.id)
                 castLoad = await CastLoad.load(MapDoor(book, in: model.library), listened: player.listened, place: player.place,
                                                marks: model.openMarks, showCast: book.showCast, passages: false)

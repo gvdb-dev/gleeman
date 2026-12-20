@@ -66,6 +66,10 @@ struct SettingsScreen: View {
                     ("Show the listening card", AnyView(toggle($listeningCard)), "Your time, goals and badges, at the bottom of the Library. Kept on this iPhone."),
                     ("A raven called \(quillName.isEmpty ? "Quill" : quillName)", AnyView(toggle($quill)), "Says an odd fact each week."),
                 ] + (quill ? [("Name", AnyView(TextField("Quill", text: $quillName).multilineTextAlignment(.trailing).autocorrectionDisabled().frame(maxWidth: 160)), nil)] : []))
+                group("Book maps", [
+                    ("Show book maps", AnyView(toggle(.init(get: { model.bookMaps }, set: { model.setBookMaps($0) }))),
+                     model.bookMaps ? "The people, places and ideas in a book, as far as you have listened." : "No map is shown or made. What you added is kept for when you turn this on."),
+                ])
                 group("Marks", [
                     ("Mark button for new books", AnyView(choice($markButton, MarkButton.allCases.map(\.rawValue)) { MarkButton(saved: $0).name }), "Each book can have its own size, chosen at the top of its marks."),
                     ("A mark keeps the last", AnyView(choice($markLength, [15.0, 30, 45, 60]) { "\(Int($0)) s" }), nil),

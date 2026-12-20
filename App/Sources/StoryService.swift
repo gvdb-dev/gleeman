@@ -21,6 +21,10 @@ import GleemanKit
     private var lastMade: [UUID: Date] = [:]
     /// The books whose story waits for the battery, the heat or the name model.
     private var waits: [UUID: Task<Void, Never>] = [:]
+    /// The making under way or asked for last: a whole book takes a lot of memory, so there is one at a time, whichever book it is for.
+    private var line: Task<Void, Never>?
+    /// Looking for the people in the books listened to while maps were off.
+    private var catchingUp: Task<Void, Never>?
     /// True once the name model is on this phone.
     private var namesReady = false
 
@@ -37,7 +41,7 @@ import GleemanKit
             while let now = next {
                 again[id] = nil
                 guard let fresh = await model.library.book(id) else { break }
-                await once(model, fresh, now)
+                await alone { await self.once(model, fresh, now) }
                 next = again[id]
             }
             again[id] = nil
@@ -50,13 +54,41 @@ import GleemanKit
     /// A book with words and no story, or one made the old way, gets its story when it is opened: its words may have been finished
     /// by a Gleeman from before stories, and nothing else would ask.
     func opened(_ model: Model, _ book: Book) {
-        let folder = model.library.folder(for: book.id)
+        let folder = model.library.folder(for: book.id), behind = Settings.bookMaps && Settings.mapsBehind.contains(book.id)
         Task {
             let due = await Task.detached {
                 guard FileManager.default.fileExists(atPath: folder.appending(path: HeardWords.fileName).path) else { return false }
                 return (Story.read(folder.appending(path: Story.fileName))?.version ?? 0) < Story.currentVersion
             }.value
-            if due { ask(model, book, .ended) }
+            if due || behind { ask(model, book, .ended) }
+        }
+    }
+
+    /// Does this when everything asked for before it is done.
+    private func alone(_ make: @escaping @MainActor () async -> Void) async {
+        let before = line
+        let mine = Task {
+            await before?.value
+            await make()
+        }
+        line = mine
+        await mine.value
+    }
+
+    /// Book maps were turned on: the people in what was heard while they were off are looked for, the open book first, then one
+    /// book after another. A low battery or a hot phone holds up the rest. One whose audio is not here, or that was not reached, is
+    /// made when it is next opened; one that was removed stays on the list for when it comes back.
+    func catchUp(_ model: Model) {
+        guard catchingUp == nil else { return }
+        catchingUp = Task {
+            let open = model.player.book?.id
+            for id in Settings.mapsBehind.sorted(by: { $0 == open && $1 != open }) {
+                guard let book = await model.library.book(id) else { continue }
+                while Settings.bookMaps, model.library.hasAudio(book), model.readAlong.waiting(for: book) != nil { try? await Task.sleep(for: .seconds(300)) }
+                guard Settings.bookMaps else { break }
+                if model.library.hasAudio(book) { await rebuild(model, book, .ended) }
+            }
+            catchingUp = nil
         }
     }
 
@@ -94,6 +126,14 @@ import GleemanKit
     private func once(_ model: Model, _ book: Book, _ why: StoryRebuild.Ask) async {
         // The same rule as the making of the words: a whole book's story is half a minute of work.
         let ask = why
+        let maps = Settings.bookMaps
+        if !maps {
+            Settings.mapsBehind.insert(book.id)
+            // Only the music is measured, once for each book, as Previously goes by it.
+            guard why == .ended else { return }
+            let url = model.library.folder(for: book.id).appending(path: Story.fileName)
+            if await Task.detached(operation: { Story.read(url)?.musicMeasured == true }).value { return }
+        }
         if let why = model.readAlong.waiting(for: book) {
             await model.log.write("story waits", ["why": why])
             later(model, book.id, ask)
@@ -102,6 +142,7 @@ import GleemanKit
         let folder = model.library.folder(for: book.id)
         let heardURL = folder.appending(path: HeardWords.fileName), storyURL = folder.appending(path: Story.fileName)
         let listenedURL = folder.appending(path: Listened.fileName)
+        guard maps else { return await measureOnly(model, book, folder: folder, storyURL: storyURL) }
         let seenBefore = doneSeen[book.id], chapters = book.chapters, duration = book.duration
         // The words being made are held in memory and written now and then: those are the newest. Else the file, after any write in hand.
         let memory = WordsFromAudio.shared.held(book.id)
@@ -121,7 +162,7 @@ import GleemanKit
                         newAll: StoryRebuild.newWords(heard.words, madeOver: madeOver, madeFrom: madeFrom),
                         doneAny: StoryRebuild.chapterDone(newly, chapters: chapters, duration: duration, inside: nil))
         }.value
-        guard let look else { return }
+        guard let look else { Settings.mapsBehind.remove(book.id); return }
         let heard = look.heard, old = look.old
         doneSeen[book.id] = look.seen
         let madeFrom = old?.madeFrom ?? 0
@@ -129,7 +170,11 @@ import GleemanKit
         let older = (old?.version ?? Story.currentVersion) < Story.currentVersion
         let since = lastMade[book.id].map { Date.now.timeIntervalSince($0) }
         guard StoryRebuild.due(why, sinceLast: since, newListened: look.newListened, doneListened: look.doneListened, newAll: look.newAll,
-                               doneAny: look.doneAny, fewer: heard.words.count < madeFrom, older: older) else { return }
+                               doneAny: look.doneAny, fewer: heard.words.count < madeFrom, older: older) else {
+            // Nothing new at all since its people were last looked for.
+            if why == .ended { Settings.mapsBehind.remove(book.id) }
+            return
+        }
         if !namesReady { namesReady = await prepareNames() }
         guard namesReady else {
             await model.log.write("story waits", ["why": "name model not ready"])
@@ -159,6 +204,14 @@ import GleemanKit
                 await model.log.write("music not measured", ["why": "audio could not be read", "stretches read": String(read), "needed": String(MusicMeasure.fewest)])
             }
         }
+        // Maps were turned off meanwhile: only the music is kept.
+        guard Settings.bookMaps else {
+            Settings.mapsBehind.insert(book.id)
+            if let failed = await Task.detached(operation: { Self.keep(music.music, measured: music.measured, old: old, at: storyURL) }).value {
+                await model.log.write("music not kept", ["why": failed])
+            }
+            return
+        }
         let words = heard.words, lined = epub
         let made: Result<(story: Story, spellings: Bool, changed: [String: String]), Error> = await Task.detached {
             var hits = StoryNames.hits(in: StoryNames.lines(words)), spellings = false, changed: [String: String] = [:]
@@ -181,6 +234,8 @@ import GleemanKit
         case .success(let (story, spellings, changed)):
             doneSeen[book.id] = heard.done
             lastMade[book.id] = .now
+            let wasBehind = Settings.mapsBehind.contains(book.id)
+            if wasBehind { Settings.mapsBehind.remove(book.id) }
             // With a map from the Mac the people show whatever the phone's own rule says.
             let door = MapDoor(book, in: model.library)
             model.storyMade(book.id, kind: await Task.detached { door.kind }.value ?? story.kind)
@@ -194,8 +249,29 @@ import GleemanKit
             await model.log.write("story made", ["why": why == .ended ? "making ended" : "words made", "words": String(story.madeFrom), "people": String(story.people.count), "scenes": String(story.scenes.count),
                                                  "links": String(story.links.count), "kind": story.kind.rawValue, "music": String(story.music),
                                                  "epub spellings": String(spellings), "took": String(format: "%.1f", Date.now.timeIntervalSince(began))])
+            // What shows the book was made before its people were found.
+            if wasBehind {
+                model.mapsUsed += 1
+                if let open = model.player.book, open.id == book.id { await model.comeback.prepare(model, open, again: true) }
+            }
         case .failure(let error):
             await model.log.write("story failed", ["why": "\(error)"])
         }
+    }
+
+    /// With maps off: whether music plays under the voice, where that is not known yet. The people already found are left as they are.
+    private func measureOnly(_ model: Model, _ book: Book, folder: URL, storyURL: URL) async {
+        let failed = await Task.detached { () -> String? in
+            let old = Story.read(storyURL)
+            guard old?.musicMeasured != true else { return nil }
+            let found = MusicMeasure.kept(old: old) { MusicMeasure.verdict(MusicMeasure.votes(book, folder: folder)) }
+            return Self.keep(found.music, measured: found.measured, old: old, at: storyURL)
+        }.value
+        if let failed { await model.log.write("music not kept", ["why": failed]) }
+    }
+
+    /// Writes what was measured, where it is new. Why it could not be, or nil.
+    private nonisolated static func keep(_ music: Bool, measured: Bool, old: Story?, at url: URL) -> String? {
+        do { try Story.keepingMusic(old: old, music: music, measured: measured)?.write(to: url); return nil } catch { return "\(error)" }
     }
 }

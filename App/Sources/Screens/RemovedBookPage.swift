@@ -43,8 +43,8 @@ struct RemovedBookPage: View {
                     }
                     .multilineTextAlignment(.center).frame(maxWidth: .infinity)
                     VStack(alignment: .leading, spacing: 0) {
-                        if let words = cast?.words { BookPageRow(name: "Book map", said: words) { sheet = .cast } }
-                        if gone.marks > 0 || !gone.hasMap { BookPageRow(name: "Marks", said: "\(gone.marks)") { sheet = .marks } }
+                        if model.bookMaps, let words = cast?.words { BookPageRow(name: "Book map", said: words) { sheet = .cast } }
+                        if gone.marks > 0 || !gone.hasMap || !model.bookMaps { BookPageRow(name: "Marks", said: "\(gone.marks)") { sheet = .marks } }
                         Divider()
                         Text("The audio is no longer here. Add the same book again and it picks up where you were, with all of this.")
                             .font(.system(size: 14)).foregroundStyle(.secondary).lineSpacing(2).padding(.top, 12)

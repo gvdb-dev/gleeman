@@ -80,7 +80,7 @@ import UIKit
         // Words made and not yet written are written first, as they are read from the file.
         await WordsFromAudio.shared.flush(model, book.id)
         let made = await Self.make(MapDoor(book, in: model.library), listened: player.listened, place: place, log: player.playLog,
-                                   chapters: book.chapters, away: away, showCast: book.showCast)
+                                   chapters: book.chapters, away: away, showCast: book.showCast, maps: model.bookMaps)
         // A newer one was asked for meanwhile (a second move, or coming back to the app): it is the one to keep.
         guard waiting == nil, player.book?.id == book.id else { return }
         self.book = book.id
@@ -143,7 +143,7 @@ import UIKit
     static func glance(_ model: Model, _ book: Book, _ records: Records) async -> (catchUp: CatchUp, due: Bool) {
         let away = comebackAway(pausedAt: records.pausedAt, now: now, playing: records.playing)
         let made = await make(MapDoor(book, in: model.library), listened: records.listened, place: records.place, log: records.log,
-                              chapters: book.chapters, away: away, showCast: book.showCast)
+                              chapters: book.chapters, away: away, showCast: book.showCast, maps: model.bookMaps)
         return (made.catchUp, made.due)
     }
 
@@ -178,12 +178,17 @@ import UIKit
     }
 
     @concurrent private nonisolated static func make(_ door: MapDoor, listened: Listened, place: Double, log: PlayLog, chapters: [Chapter],
-                                                     away: Double?, showCast: Bool?) async -> (catchUp: CatchUp, hasWords: Bool, castOn: Bool, due: Bool) {
+                                                     away: Double?, showCast: Bool?, maps: Bool) async -> (catchUp: CatchUp, hasWords: Bool, castOn: Bool, due: Bool) {
         let words = HeardWords.recent(door.folder.appending(path: HeardWords.fileName))?.words ?? []
         // Missing before the story is first made: the catch-up then has no names. The listener's cast edits are made first,
         // so the names are the ones they gave.
-        let story = door.story(listened: listened, place: place, words: words), edits = door.edits(listened: listened, place: place)
-        let castOn = GleemanKit.castOn(showCast: showCast, kind: story?.kind)
+        // With book maps off nobody is looked for: where its scenes are, for where to play again from, and the lines of the storylines
+        // known before, with no names.
+        let own = maps || words.isEmpty ? nil : Story.read(door.folder.appending(path: Story.fileName))
+        let story = maps ? door.story(listened: listened, place: place, words: words) : words.isEmpty ? nil
+            : Story.scenesOnly(words: words, chapters: chapters, music: own?.music ?? false, people: own?.people ?? [])
+        let edits = maps ? door.edits(listened: listened, place: place) : CastEdits()
+        let castOn = maps && GleemanKit.castOn(showCast: showCast, kind: story?.kind)
         let catchUp = GleemanKit.catchUp(story: story, words: words, listened: listened, place: place, log: log, chapters: chapters, away: away ?? 0,
                                          castOn: castOn, edits: edits)
         // With no pause known there is no break to come back from, so no card.

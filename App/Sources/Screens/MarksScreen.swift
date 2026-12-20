@@ -428,6 +428,7 @@ private struct MarkRow: View {
                 TextField("Add a note", text: $note, axis: .vertical).font(.system(size: 15.5)).focused($writing)
             }
             .fixedSize(horizontal: false, vertical: true)
+            if model.bookMaps {
             Flow(line: 7, gap: 7) {
                 ForEach(ideas, id: \.self) { name in
                     Button(action: map) { IdeaChip(name: name, small: true) }.buttonStyle(.borderless).foregroundStyle(Theme.ground).accessibilityHint("Changes the ideas this mark is under")
@@ -438,6 +439,7 @@ private struct MarkRow: View {
                         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [3.5, 3]))).contentShape(.capsule)
                 }
                 .buttonStyle(.borderless).foregroundStyle(Color.primary).accessibilityLabel("Add this mark to the book map")
+            }
             }
         }
         .padding(.bottom, 16)

@@ -130,7 +130,7 @@ struct BookPage: View {
         let records = await Comeback.records(model, book)
         async let glance = Comeback.glance(model, book, records)
         let marks = model.allMarks.filter { $0.book == book.id }
-        async let cast = CastLoad.load(MapDoor(book, in: model.library), listened: records.listened, place: records.place, marks: marks, showCast: book.showCast, passages: false)
+        async let cast = model.bookMaps ? CastLoad.load(MapDoor(book, in: model.library), listened: records.listened, place: records.place, marks: marks, showCast: book.showCast, passages: false) : nil
         async let rest = Self.beside(book, folder, known: known, here: !model.away.contains(book.id) && !book.isWaiting)
         let made = await (glance: glance, cast: cast, rest: rest)
         guard !Task.isCancelled else { return }
@@ -234,7 +234,8 @@ struct BookPage: View {
     @ViewBuilder private func rows(_ book: Book, _ marks: [Mark], done: Bool, begun: Bool) -> some View {
         let chapter = chapterIndex(at: facts?.place ?? model.progress[id] ?? 0, in: book.chapters)
         VStack(spacing: 0) {
-            if let cast = facts?.cast, let words = cast.words {
+            if !model.bookMaps {
+            } else if let cast = facts?.cast, let words = cast.words {
                 row("Book map", cast.hasKept ? words : castWords(cast.members.map(\.person.name), finished: done) ?? words) { sheet = .cast }
             } else if facts?.cast?.waits == true {
                 row("Book map", facts?.cast?.waitsWords ?? "") { sheet = .cast }

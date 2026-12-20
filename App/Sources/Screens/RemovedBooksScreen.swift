@@ -40,7 +40,7 @@ struct RemovedBooksScreen: View {
                             CoverView(book: one.book, model: model).frame(width: 54, height: 54).clipShape(.rect(cornerRadius: 8)).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(one.book.title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                                Text(one.words()).font(.system(size: 13.5)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                                Text(one.words(maps: model.bookMaps)).font(.system(size: 13.5)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                             }
                             Spacer(minLength: 0)
                             Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)

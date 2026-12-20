@@ -42,8 +42,9 @@ public struct RemovedBook: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// "Book map · 14 marks · finished 2 Nov", or "3 marks · up to Chapter 6".
-    public func words(now: Date = .now, calendar: Calendar = .current, locale: Locale = .current) -> String {
-        var out = hasMap ? ["Book map"] : []
+    /// With book maps off, `maps` is false and the map is not told of.
+    public func words(maps: Bool = true, now: Date = .now, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        var out = hasMap && maps ? ["Book map"] : []
         if marks > 0 { out.append(marks == 1 ? "1 mark" : "\(marks) marks") }
         if let reached = reached(now, calendar, locale) { out.append(reached) }
         return out.joined(separator: " \u{00B7} ")

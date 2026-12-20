@@ -18,6 +18,16 @@ import UIKit
         get { saved.double(forKey: "defaultSpeed") }
         set { saved.set(newValue, forKey: "defaultSpeed") }
     }
+    /// Book maps show, and the people in a book are looked for. Changed through `Model.setBookMaps`.
+    static var bookMaps: Bool {
+        get { saved.object(forKey: "bookMaps") as? Bool ?? true }
+        set { saved.set(newValue, forKey: "bookMaps") }
+    }
+    /// Books listened to while maps were off, whose people are still to be looked for.
+    static var mapsBehind: Set<UUID> {
+        get { Set((saved.stringArray(forKey: "mapsBehind") ?? []).compactMap(UUID.init)) }
+        set { saved.set(newValue.map(\.uuidString), forKey: "mapsBehind") }
+    }
     static var restartEarlier: Bool { saved.bool(forKey: "restartEarlier") }
     static var markLength: Double { saved.double(forKey: "markLength") }
     static var markSound: Bool { saved.bool(forKey: "markSound") }
@@ -101,8 +111,11 @@ import UIKit
     var importProblem: (title: String, message: String)?
     /// A map someone sent, opened and not yet answered.
     var openedMap: OpenedMap?
-    /// How many sent maps were taken into use, so a page showing the book reads it again.
+    /// Goes up when a sent map is taken into use, maps are turned on or off, or the people of a book that was behind are found, so a
+    /// page showing a book reads it again.
     var mapsUsed = 0
+    /// Whether book maps show at all: the switch in Settings.
+    private(set) var bookMaps = Settings.bookMaps
     /// Something to tell the listener about marks that were sent, or could not be.
     var sendNotice: (title: String, message: String)?
     /// The book that has just played to its end, while the cover screen says so.
@@ -419,10 +432,25 @@ import UIKit
         clearOutbox(of: gone.book)
         forgetCover(gone.id)
         castKinds[gone.id] = nil
+        Settings.mapsBehind.remove(gone.id)
         await refresh()
         // With none left there is no list to go back to.
         if removed.isEmpty { stats.path.removeAll { $0 == .removed || $0 == .gone(gone.id) } }
         await refreshMarks()
+    }
+
+    /// The switch in Settings. Off hides every map and looks for nobody; nothing is deleted. On again, the people in what was
+    /// heard meanwhile are looked for, the open book's first.
+    func setBookMaps(_ on: Bool) {
+        guard on != bookMaps else { return }
+        bookMaps = on
+        Settings.bookMaps = on
+        mapsUsed += 1
+        if on { StoryService.shared.catchUp(self) }
+        Task {
+            await log.write("book maps", ["on": String(on)])
+            if let open = player.book { await comeback.prepare(self, open, again: true) }
+        }
     }
 
     /// A book's story was made: its book rule may have changed.

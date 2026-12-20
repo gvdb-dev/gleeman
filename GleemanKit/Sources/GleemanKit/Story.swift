@@ -114,6 +114,23 @@ public struct Story: Codable, Equatable, Sendable {
                      madeFrom: words.count, music: music, musicMeasured: musicMeasured)
     }
 
+    /// For a book whose people are not looked for: only where its scenes are, which is quick. `people` are any found before, who tell
+    /// the storylines apart.
+    public static func scenesOnly(words: [TimedWord], chapters: [Chapter], music: Bool, people: [Person] = []) -> Story {
+        let words = words.sorted { $0.start < $1.start }
+        return Story(people: people, scenes: scenes(words: words, chapters: chapters, music: music, people: people), links: [], kind: .undecided, madeFrom: 0, music: music)
+    }
+
+    /// What to write when the music was measured and nobody was looked for: the story made before, people and all, or one with nobody
+    /// in it, which every word is still new to. Nil when there is nothing new to keep.
+    public static func keepingMusic(old: Story?, music: Bool, measured: Bool) -> Story? {
+        guard measured, old?.musicMeasured != true else { return nil }
+        var out = old ?? Story(people: [], scenes: [], links: [], kind: .undecided, madeFrom: 0, music: music)
+        out.music = music
+        out.musicMeasured = true
+        return out
+    }
+
     /// Scenes break at silences of `sceneGap` or more; in a music book, where the music fills the silences, they are the chapters.
     static func scenes(words: [TimedWord], chapters: [Chapter], music: Bool, people: [Person]) -> [Scene] {
         var groups: [(start: Double, words: ArraySlice<TimedWord>)] = []

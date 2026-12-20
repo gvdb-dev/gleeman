@@ -95,6 +95,8 @@ struct OpenedMapSheet: View {
     let opened: OpenedMap
     @Environment(\.dismiss) private var dismiss
     @State private var using = false
+    /// Book maps were off when it opened. Kept, so the words do not change under the press.
+    @State private var off = !Settings.bookMaps
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -110,10 +112,14 @@ struct OpenedMapSheet: View {
                 if MapDoor(book, in: model.library).hasSent {
                     Text("It takes the place of the map you were sent before.").font(.system(size: 13.5)).foregroundStyle(.secondary).padding(.top, 14)
                 }
+                if off {
+                    Text("Book maps are off. Using this one turns them on for every book.").font(.system(size: 13.5)).foregroundStyle(.secondary).padding(.top, 14)
+                }
                 Button {
                     using = true
+                    model.setBookMaps(true)
                     Task { await model.use(map, for: book); dismiss() }
-                } label: { sheetPill("Use this map") }
+                } label: { sheetPill(off ? "Turn on and use this map" : "Use this map") }
                     .buttonStyle(.plain).disabled(using).padding(.top, 16)
                 Button { dismiss() } label: {
                     Text("Not now").font(.system(size: 16, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 46).contentShape(.rect)

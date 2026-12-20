@@ -431,9 +431,11 @@ struct BookMenu: View {
             Divider()
         }
         // The people in this book's map, whatever its book rule says. Shows what the book shows now.
+        if model.bookMaps {
         Toggle("Show people", isOn: .init(get: { castOn(showCast: book.showCast, kind: model.castKinds[book.id] ?? nil) },
                                         set: { on in Task { await model.setShowCast(book, on) } }))
         Divider()
+        }
         Button("Mark as finished") { Task { await model.setFinished(book, true) } }
         Button("Mark as not started") { Task { await model.setFinished(book, false) } }
         // For when Gleeman's guess about which files are one book was wrong.
