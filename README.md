@@ -2,7 +2,7 @@
 
 An iPhone audiobook player for files you own, built around one thing other players leave out: highlighting what you hear.
 
-> **Status:** early. It builds and runs from source on an iPhone. It is not in the App Store yet.
+> **Status:** version 1.1 is on the [App Store](https://apps.apple.com/app/gleeman/id6845535564), free, for iPhones with iOS 26 or later. It also builds and runs from source: the 1.1 code is on the [`next`](https://github.com/gvdb-dev/gleeman/tree/next) branch, and `main` holds 1.0.1.
 
 <p>
   <img src="docs/screenshots/library.png" width="250" alt="The library: a book to continue, and a grid of covers with a series shown as a stack">
@@ -32,7 +32,8 @@ The name is from the Old English *gleoman*, a travelling minstrel who told stori
 ## What works today
 
 - **Marks.** Press Mark on the screen, on the lock screen, or with the Action Button through the "Mark this" shortcut. Headphones' next track button can make a mark too, if you turn that on. Each mark keeps the words that were spoken, written out on the phone itself, and can be played back, given a note, or binned. Hold a mark to trim it to the line you wanted, a word at a time.
-- **Marks that leave the phone.** Send a book's marks as a file, as a Markdown note, or as plain text.
+- **Marks that leave the phone.** Send a book's marks as a Markdown note, a spreadsheet, plain text, or a file for VoxCarrel.
+- **Read along.** The words follow the voice, with the one being spoken lit. Add the book's EPUB to read its own text. Without one, the words are made from the audio on the iPhone, for books in English.
 - **Library.** Add files from the Files app, by sharing, or by AirDrop, or link a folder and leave the books where they are. Search by title, author, narrator or series. Books in a series sit together as a stack, in reading order, and the next one is offered when you finish. A folder of numbered files is one book.
 - **Listening.** Chapters, speed for one book or for all, a sleep timer that can stop at the end of a chapter, skip back and forward, and a place that is kept for every book. After a pause it starts a few seconds earlier, more after a day.
 - **Sound.** Six presets, for one book or for all, and a switch that evens out the volume.
@@ -50,8 +51,7 @@ Gleeman also works with [Audiobookshelf](https://www.audiobookshelf.org) servers
 
 ## What is planned
 
-- Correcting a mark's words.
-- An App Store release.
+The [roadmap](https://gleemanapp.com/roadmap/) is on the site, with the [docs](https://gleemanapp.com/docs/).
 
 ## Building it
 
@@ -75,7 +75,7 @@ For a build on a phone, copy `App/Local.example.xcconfig` to `App/Local.xcconfig
 
 ## Free and Pro
 
-The code here builds a working free app: the player, marks, and sending marks by hand are all in it. The App Store version will add a paid Pro part, a one-off unlock, which is closed source and kept elsewhere. Pro is for what happens by itself: keeping in step with VoxCarrel or an Audiobookshelf server, and sending marks to Readwise.
+The code here builds a working free app: the player, marks, read along, and sending marks by hand are all in it. The App Store version adds Gleeman Pro, a single purchase with no subscription, which is closed source and kept elsewhere. Pro is for what happens by itself: keeping in step with VoxCarrel or an Audiobookshelf server, and sending marks and listening to Readwise.
 
 ## Contributing
 
