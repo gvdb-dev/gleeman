@@ -41,11 +41,6 @@ struct LibraryScreen: View {
         .sheet(isPresented: .init(get: { model.textSheet != nil && !model.showingCover }, set: { if !$0 { model.textSheet = nil } })) {
             if let book = model.books.first(where: { $0.id == model.textSheet }) { TextSheet(model: model, book: book) }
         }
-        .alert(model.importProblem?.title ?? "", isPresented: .init(get: { model.importProblem != nil }, set: { if !$0 { model.importProblem = nil } })) {
-            Button("OK") {}
-        } message: {
-            Text(model.importProblem?.message ?? "")
-        }
         .confirmationDialog("Remove \u{201C}\(removing?.title ?? "")\u{201D} from \(removing?.link == nil ? "this iPhone" : "the library")?", isPresented: .init(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let book = removing { Task { await model.remove(book) } } }
         } message: {

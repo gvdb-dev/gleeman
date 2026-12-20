@@ -4,7 +4,7 @@ import SwiftUI
 /// What the listener keeps for the book map.
 enum MapKeep {
     /// A name, by its spelling; what it is, where they said.
-    case name(String, MapKind?)
+    case name(String, MapKind?, common: Bool = false)
     /// The name of an idea, new or not.
     case idea(String)
     /// A mark is no longer under this idea.
@@ -14,7 +14,7 @@ enum MapKeep {
     func make(in edits: inout CastEdits, at place: Double, mark: UUID?) {
         switch self {
         // A moment before the press, so it counts as heard even when the book is paused there.
-        case .name(let s, let kind): edits.keep(s, at: max(0, place - 0.5), as: kind)
+        case .name(let s, let kind, let common): edits.keep(s, at: max(0, place - 0.5), as: kind, common: common)
         case .idea(let name): edits.keepIdea(name, at: mark == nil ? max(0, place - 0.5) : place, mark: mark)
         case .out(let idea): if let mark { edits.drop(mark: mark, from: idea) }
         }
@@ -42,6 +42,9 @@ struct KeepSheet: View {
     /// What the listener says it is, and before that what it most likely is.
     @State private var picked: MapKind?
     @State private var guess = MapKind.idea
+    /// The words the guess is for.
+    @State private var guessed = ""
+    @State private var saving = false
     @State private var detent = PresentationDetent.fraction(0.62)
     @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
@@ -143,7 +146,7 @@ struct KeepSheet: View {
         let exact = found.first { $0.person.name.caseInsensitiveCompare(said) == .orderedSame }, kind = picked ?? guess
         return VStack(alignment: .leading, spacing: 0) {
             TextField("Type a name or an idea", text: $name).font(.system(size: 16)).autocorrectionDisabled().textInputAutocapitalization(.sentences).focused($focused)
-                .submitLabel(.done).onSubmit { if let exact { pick(exact) } else if !said.isEmpty { new(said, kind) } }
+                .submitLabel(.done).onSubmit { submit(said) }
                 .padding(.horizontal, 14).frame(height: 46)
                 .background(Theme.card, in: .rect(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(.primary))
             if !found.isEmpty {
@@ -171,16 +174,36 @@ struct KeepSheet: View {
                 GridRow { choice(.thing, kind); choice(.idea, kind) }
             }
             Text(hint(kind)).font(.system(size: 12.5)).foregroundStyle(.secondary).padding(.top, 8)
-            pill(said.isEmpty ? "Keep" : "Keep \u{201C}\(said)\u{201D}", enabled: !said.isEmpty) { new(said, kind) }.padding(.top, 12)
+            pill(said.isEmpty ? "Keep" : "Keep \u{201C}\(said)\u{201D}", enabled: !said.isEmpty && !saving) { submit(said) }.padding(.top, 12)
         }
         .task(id: said) {
             guard !said.isEmpty, picked == nil else { return }
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled else { return }
-            if let exact { guess = exact.person.kind; return }
-            let words = words
-            let made = await Task.detached { guessKind(said, words: words) }.value
-            if !Task.isCancelled, picked == nil { guess = made }
+            let made = await likely(said)
+            if !Task.isCancelled, picked == nil { guess = made; guessed = said }
+        }
+    }
+
+    private func exact(_ said: String) -> [CastEntry] { matches(said).filter { $0.person.name.caseInsensitiveCompare(said) == .orderedSame } }
+
+    /// What this most likely is: what it is already, or a guess from the words.
+    private func likely(_ said: String) async -> MapKind {
+        if let there = exact(said).first { return there.person.kind }
+        let words = words
+        return await Task.detached { guessKind(said, words: words) }.value
+    }
+
+    /// Keeps what was typed. Pressed before the guess had caught up with the typing, it waits for it.
+    private func submit(_ said: String) {
+        guard !said.isEmpty, !saving else { return }
+        saving = true
+        Task {
+            let kind: MapKind = if let picked { picked } else if guessed == said { guess } else { await likely(said) }
+            let words = words, common = kind == .idea || kind == .person ? false : await Task.detached { isCommonWord(said, in: words) }.value
+            saving = false
+            // One of this name and kind is there already.
+            if let there = exact(said).first(where: { $0.person.kind == kind }) { pick(there) } else { new(said, kind, common: common) }
         }
     }
 
@@ -224,8 +247,8 @@ struct KeepSheet: View {
         if let s = member.spellings.first?.spelling ?? p.spellings.max(by: { $0.value < $1.value })?.key { done(.name(s, nil)) }
     }
 
-    private func new(_ said: String, _ kind: MapKind) {
-        guard mark != nil, kind == .idea else { return done(kind == .idea ? .idea(said) : .name(said, kind)) }
+    private func new(_ said: String, _ kind: MapKind, common: Bool = false) {
+        guard mark != nil, kind == .idea else { return done(kind == .idea ? .idea(said) : .name(said, kind, common: common)) }
         // Back to the mark's ideas, with this one among them.
         keep(.idea(said))
         Task {
@@ -233,6 +256,7 @@ struct KeepSheet: View {
             await look()
             name = ""
             picked = nil
+            guessed = ""
             typing = false
         }
     }

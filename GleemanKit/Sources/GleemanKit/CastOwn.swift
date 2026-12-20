@@ -231,13 +231,13 @@ extension CastEdits {
     // MARK: Keeping a name
 
     /// Keeps the place for this name. Someone not in Cast joins it; someone taken out as not a person comes back.
-    /// `kind` says what it is; without it, it stays what it was.
-    public mutating func keep(_ spelling: String, at place: Double, as kind: MapKind? = nil) {
+    /// `kind` says what it is; without it, it stays what it was. `common`: the book says the word in lower case too.
+    public mutating func keep(_ spelling: String, at place: Double, as kind: MapKind? = nil, common: Bool = false) {
         if kind == .idea { return keepIdea(spelling, at: place) }
         var spelling = Self.typed(spelling)
         guard !spelling.isEmpty else { return }
         if let kind {
-            if kind == .person { kinds[spelling] = nil } else { spelling = named(spelling, kind) }
+            if kind == .person { kinds[spelling] = nil } else { spelling = named(spelling, kind, common: common) }
         }
         for i in lines.indices { lines[i].kept.removeAll { $0 == CastKept(at: place, spelling: spelling) } }
         hidden.removeAll { $0.contains(spelling) }
@@ -255,7 +255,7 @@ extension CastEdits {
     /// The names the edits bring that none of these people has.
     func missing(from people: [Person]) -> [String] {
         var seen = Set(people.flatMap(\.spellings.keys)), out: [String] = []
-        for name in kept.map(\.spelling) + lines.compactMap(\.to) where seen.insert(name).inserted { out.append(name) }
+        for name in kept.map(\.spelling) + lines.compactMap(\.to) + known where seen.insert(name).inserted { out.append(name) }
         return out
     }
 
@@ -265,6 +265,10 @@ extension CastEdits {
         guard !all.isEmpty else { return [:] }
         // A place or a thing is found in any case, and more than one of it: "the harbour", "two harbours".
         let loose = all.filter { loosely($0.name) }.map { (name: $0.name, parts: $0.parts.map { $0.lowercased() }) }
+        // Those found in lower case beside someone of the same name.
+        let others = people.flatMap(\.spellings.keys) + all.map(\.name).filter { !loosely($0) }
+        let apart = Dictionary(loose.compactMap { n in others.first { $0 != n.name && $0.caseInsensitiveCompare(n.name) == .orderedSame }.map { (n.name, Spelling.words($0)) } },
+                               uniquingKeysWith: { a, _ in a })
         let names = all.filter { !loosely($0.name) }, looseFirsts = Set(loose.map(\.parts[0]))
         let firsts = Set(names.map(\.parts[0])), longest = (names + loose).map(\.parts.count).max() ?? 1
         var out: [String: [Double]] = [:]
@@ -278,7 +282,13 @@ extension CastEdits {
             for n in names where here.indices.contains(where: { all[$0...].starts(with: n.parts) }) { out[n.name, default: []].append(words[i].start) }
             guard near else { continue }
             let allLow = low + next.map { $0.lowercased() }
-            for n in loose where here.indices.contains(where: { Self.says(allLow[$0...], n.parts) }) { out[n.name, default: []].append(words[i].start) }
+            // Said just as someone's name, it is theirs, unless it follows an article: "Rose", and "the Rose".
+            func theirs(_ j: Int, _ n: (name: String, parts: [String])) -> Bool {
+                guard let own = apart[n.name], all.count >= j + own.count, Array(all[j..<(j + own.count)]) == own else { return false }
+                let before = j > 0 ? low[j - 1] : i > 0 ? Spelling.bare(words[i - 1].text).lowercased() : ""
+                return !Self.articles.contains(before)
+            }
+            for n in loose where here.indices.contains(where: { Self.says(allLow[$0...], n.parts) && !theirs($0, n) }) { out[n.name, default: []].append(words[i].start) }
         }
         return out
     }
@@ -555,7 +565,7 @@ public func justHeard(_ words: [TimedWord], people: [Person], shown: [Int: Strin
         }
     }
     let known = people.flatMap { p in p.spellings.keys.map { (person: p, spelling: $0, parts: Spelling.words($0)) } }
-        .sorted { ($0.parts.count, $0.person.mentions.count, $1.spelling) > ($1.parts.count, $1.person.mentions.count, $0.spelling) }
+        .sorted { ($0.parts.count, $0.person.kind == .person ? 1 : 0, $0.person.mentions.count, $1.spelling) > ($1.parts.count, $1.person.kind == .person ? 1 : 0, $1.person.mentions.count, $0.spelling) }
     for k in known {
         for i in k.person.kind == .person ? places(k.parts) : loose(k.parts) {
             taken.formUnion(i..<(i + k.parts.count))

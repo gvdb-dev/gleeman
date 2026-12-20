@@ -20,6 +20,8 @@ public struct CastEdits: Codable, Equatable, Sendable {
     public var hidden: [[String]] = []
     /// Names kept while listening.
     public var kept: [CastKept] = []
+    /// Names kept in another part of a book taken apart: looked for here too, with no place of their own.
+    public var known: [String] = []
     /// Single lines put right.
     public var lines: [CastLineFix] = []
     /// A spelling, and the listener's note on whoever has it.
@@ -42,7 +44,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
         self.namedFrom = namedFrom
     }
 
-    private enum CodingKeys: String, CodingKey { case names, merged, split, namedFrom, hidden, kept, lines, notes, ties, kinds, ideas, when, replaced }
+    private enum CodingKeys: String, CodingKey { case names, merged, split, namedFrom, hidden, kept, known, lines, notes, ties, kinds, ideas, when, replaced }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -52,6 +54,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
         namedFrom = try c.decodeIfPresent([[String]].self, forKey: .namedFrom) ?? []
         hidden = try c.decodeIfPresent([[String]].self, forKey: .hidden) ?? []
         kept = try c.decodeIfPresent([CastKept].self, forKey: .kept) ?? []
+        known = try c.decodeIfPresent([String].self, forKey: .known) ?? []
         lines = try c.decodeIfPresent([CastLineFix].self, forKey: .lines) ?? []
         notes = try c.decodeIfPresent([String: String].self, forKey: .notes) ?? [:]
         ties = try c.decodeIfPresent([CastTie].self, forKey: .ties) ?? []
@@ -195,10 +198,17 @@ public struct CastEdits: Codable, Equatable, Sendable {
     public mutating func rename(_ who: Person, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if who.kind == .idea { return renameIdea(who, to: name) }
-        for s in who.spellings.keys { names[s] = nil }
-        guard !name.isEmpty, let lead = Self.ordered(who).first else { return }
+        // "The harbour" was the name typed, not a fix: undoing goes back to it.
+        var typed: [String: String] = [:]
+        for s in who.spellings.keys {
+            if let old = names[s], Self.onlyArticle(s, old) { typed[s] = old }
+            if let r = replaced.removeValue(forKey: CastFix.name(s).key) { typed.merge(r.gone.names) { a, _ in a } }
+            names[s] = nil
+        }
+        guard !name.isEmpty, let lead = Self.ordered(who).first else { return names.merge(typed) { a, _ in a } }
         names[lead] = name
         when[CastFix.name(lead).key] = nil
+        if !typed.isEmpty { replaced[CastFix.name(lead).key] = CastReplaced(gone: .init(names: typed), added: .init(names: [lead: name])) }
     }
 
     /// Joins `who` into `into`, who keeps the name. `people` are the story's people, before any edits. Merging a person that

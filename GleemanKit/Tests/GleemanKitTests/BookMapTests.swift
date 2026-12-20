@@ -361,6 +361,135 @@ struct BookMapTests {
         #expect(names(400).isEmpty)
     }
 
+    // MARK: Found in review
+
+    /// In the bin or gone, a mark from further on still tells nothing.
+    @Test func anIdeaFromFurtherOnHidesWhenItsMarkIsBinned() {
+        let m = mark(5000, 5010)
+        var edits = CastEdits()
+        edits.keepIdea("Murder", at: 5010, mark: m.id)
+        #expect(map(story([]), edits, marks: [], to: 100).isEmpty)
+        #expect(map(story([]), edits, marks: [], to: 6000).map(\.person.name) == ["Murder"])
+    }
+
+    /// A mark that runs on past the place shows only what was said before it.
+    @Test func aMarkShowsNothingPastThePlace() {
+        var m = mark(2, 8, "Anna met the killer by name tonight.")
+        m.pressed = 4
+        var edits = CastEdits()
+        edits.keepIdea("Murder", at: 4, mark: m.id)
+        let said = words("One. Two. Anna met the killer by name tonight. More.")
+        let line = map(story([]), edits, said, marks: [m], to: 5).first?.passages.first
+        #expect(line?.text == "Anna met the" && line?.range == 2...5)
+        #expect(map(story([]), edits, said, marks: [m], to: 20).first?.passages.first?.text == m.text)
+    }
+
+    /// Rose is someone, and a rose is a thing.
+    @Test func aThingWithAPersonsNameIsItsOwn() {
+        let said = words("Then Rose took a rose. He drank at the Rose with Rose."), base = story([person(1, "Rose", [1, 11])])
+        #expect(isCommonWord("Rose", in: said) && !isCommonWord("Marlow", in: words("He left Marlow.")))
+        var edits = CastEdits()
+        edits.keep("Rose", at: 5, as: .thing, common: true)
+        let all = map(base, edits, said)
+        #expect(all.filter { $0.person.name == "Rose" }.map(\.person.kind).sorted { $0.rawValue < $1.rawValue } == [.person, .thing])
+        // "a rose" and "the Rose", not the person.
+        #expect(all.first { $0.person.kind == .thing }?.count == 2)
+        #expect(base.applying(edits, words: said).peopleOnly.people.map(\.name) == ["Rose"])
+        var pub = CastEdits()
+        pub.keep("The Rose", at: 9, as: .place)
+        #expect(Set(map(base, pub, said).map(\.person.name)) == ["Rose", "The Rose"])
+    }
+
+    /// A name the book only ever writes with a capital is put right, as it was meant.
+    @Test func aPlaceTakenForAPersonIsPutRight() {
+        let said = words("He left Marlow early."), base = story([person(1, "Marlow", [2])])
+        var edits = CastEdits()
+        edits.keep("Marlow", at: 3, as: .place)
+        #expect(map(base, edits, said).map(\.person.kind) == [.place])
+    }
+
+    /// Every spelling of a joined one is what the listener says it is, and stays so when taken apart again.
+    @Test func aKindIsOfEverySpelling() {
+        let said = words("The harbour slept. The Quay woke. The quay slept. The harbour woke."), base = story([])
+        var edits = CastEdits()
+        edits.keep("The harbour", at: 2, as: .place)
+        edits.keep("The quay", at: 5, as: .place)
+        func who(_ name: String) -> Person? { only(map(base, edits, said), name)?.person }
+        edits.merge(who("The quay")!, into: who("The harbour")!, people: edits.adding(to: [], uses: edits.uses(in: said, people: [])))
+        #expect(map(base, edits, said).map(\.count) == [4])
+        edits.setKind(who("The harbour")!, to: .thing)
+        #expect(map(base, edits, said).map(\.count) == [4])
+        let join = edits.fixes.first { if case .merge = $0 { true } else { false } }
+        if let join { edits = edits.without(join) }
+        #expect(map(base, edits, said).allSatisfy { $0.person.kind == .thing })
+    }
+
+    @Test func undoingARenameBringsTheArticleBack() {
+        let said = words("The harbour slept.")
+        var edits = CastEdits()
+        edits.keep("The harbour", at: 2, as: .place)
+        func who() -> Person { map(story([]), edits, said)[0].person }
+        edits.rename(who(), to: "Saltmouth")
+        edits.rename(who(), to: "Saltport")
+        #expect(who().name == "Saltport")
+        edits = edits.without(.name("harbour"))
+        #expect(who().name == "The harbour")
+        edits.rename(who(), to: "Saltmouth")
+        edits.rename(who(), to: "")
+        #expect(who().name == "The harbour")
+    }
+
+    /// A place kept in the first part is on the map of every part that says it.
+    @Test func namesAreFoundInEveryPart() throws {
+        var edits = CastEdits()
+        edits.keep("The harbour", at: 2, as: .place)
+        edits.keep("Hope", at: 3)
+        edits.setNote("Where it began", for: map(story([]), edits, words("The harbour slept."))[0].person)
+        let second = edits.part(1000..<2000), said = words("The harbour woke. Then Hope came.")
+        let kept = try JSONDecoder().decode(CastEdits.self, from: JSONEncoder().encode(second))
+        let all = map(story([]), kept, said, people: false)
+        #expect(Set(all.map(\.person.name)) == ["The harbour", "Hope"])
+        #expect(only(all, "The harbour")?.count == 1 && only(all, "The harbour")?.note == "Where it began")
+        // One never said there does not show.
+        #expect(map(story([]), kept, words("Nothing here.")).isEmpty)
+        // Joined again, each shows once.
+        let back = CastEdits.joined([(edits.part(0..<1000), 0), (second, 1000)])
+        #expect(map(story([]), back, words("The harbour slept.") + words("The harbour woke.", from: 1000)).filter { $0.person.kind == .place }.map(\.count) == [2])
+    }
+
+    @Test func someoneKeptInOnePartIsNotHiddenByAnother() {
+        let said = words("Then Hope came. Then Hope left."), base = story([person(1, "Hope", [1, 4])])
+        var a = CastEdits(), b = CastEdits()
+        a.hide(base.people[0])
+        b.keep("Hope", at: 1)
+        #expect(map(base, .joined([(a, 0), (b, 3)]), said).count == 1)
+        #expect(map(base, .joined([(b, 0), (a, 3)]), said).count == 1)
+        #expect(map(base, .joined([(a, 0), (CastEdits(), 3)]), said).isEmpty)
+    }
+
+    @Test func aPlaceInTwoPartsIsOneInAnyCase() {
+        let base = story([])
+        var a = CastEdits(), b = CastEdits()
+        a.keep("The harbour", at: 2, as: .place)
+        b.keep("Harbour", at: 1, as: .place)
+        b.setNote("Cold", for: map(base, b, words("Harbour lights."))[0].person)
+        let all = map(base, .joined([(a, 0), (b, 100)]), words("The harbour slept.") + words("Harbour lights.", from: 100))
+        #expect(all.count == 1 && all.first?.count == 2 && all.first?.note == "Cold")
+    }
+
+    /// Two ideas that were one before the book was split keep apart.
+    @Test func ideasRenamedApartStayApart() {
+        var edits = CastEdits()
+        edits.keepIdea("Loss", at: 5)
+        edits.keepIdea("Loss", at: 1005)
+        var second = edits.part(1000..<2000)
+        second.renameIdea(map(story([]), second)[0].person, to: "Grief")
+        second.setNote("Only here", for: map(story([]), second)[0].person)
+        let all = CastEdits.joined([(edits.part(0..<1000), 0), (second, 1000)])
+        #expect(Set(all.ideas.map(\.id)).count == 2 && all.ideas.map(\.name) == ["Loss", "Grief"])
+        #expect(only(map(story([]), all), "Grief")?.note == "Only here" && only(map(story([]), all), "Loss")?.note == nil)
+    }
+
     // MARK: Books joined and split
 
     @Test func joiningBooksKeepsEveryIdea() {

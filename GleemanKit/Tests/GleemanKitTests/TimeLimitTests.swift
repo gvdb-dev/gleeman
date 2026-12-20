@@ -37,6 +37,21 @@ struct TimeLimitTests {
         #expect(answer == 7 && tries.count == 2 && gaveUp.count == 1)
     }
 
+    /// Work that stops the moment it is cancelled still ran out of time: it was not called off. Many times, since it can only just
+    /// answer first.
+    @Test func runningOutOfTimeIsSaidAsSuch() async {
+        var wrong = 0
+        for _ in 0..<500 {
+            do {
+                try await withTimeLimit(0.0005) {
+                    while !Task.isCancelled {}
+                    throw CancellationError()
+                }
+            } catch is TimedOut {} catch { wrong += 1 }
+        }
+        #expect(wrong == 0)
+    }
+
     @Test func workThatAnswersInTimeIsDoneOnce() async throws {
         let tries = Counter(), gaveUp = Counter()
         let answer = try await twice(giveUpAfter: 5, gaveUp: { gaveUp.add() }) { () async throws -> Int in tries.add() }

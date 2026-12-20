@@ -37,20 +37,21 @@ extension CastEdits {
     /// Says what someone or something in the map really is.
     public mutating func setKind(_ who: Person, to kind: MapKind) {
         guard who.kind != .idea, kind != .idea else { return }
-        for s in who.spellings.keys { kinds[s] = nil }
-        if kind != .person, let lead = Self.ordered(who).first { kinds[lead] = kind }
+        // Of every spelling, so one taken apart later is still what it was.
+        for s in who.spellings.keys { kinds[s] = kind == .person ? nil : kind }
     }
 
-    /// The spelling a place or thing is found by, kept with its name as typed: "The harbour" is found as "harbour".
-    mutating func named(_ typed: String, _ kind: MapKind) -> String {
-        let found = Self.withoutArticle(typed)
+    /// The spelling a place or thing is found by, kept with its name as typed: "The harbour" is found as "harbour". With an article,
+    /// or said in lower case too, it is in lower case, so it is never someone who has the word for a name.
+    mutating func named(_ typed: String, _ kind: MapKind, common: Bool) -> String {
+        let bare = Self.withoutArticle(typed), found = common || bare != typed ? bare.lowercased() : bare
         let spelling = kinds.keys.sorted().first { $0.caseInsensitiveCompare(found) == .orderedSame } ?? found
         kinds[spelling] = kind
-        if found != typed, names[spelling] == nil { names[spelling] = typed.prefix(1).uppercased() + typed.dropFirst() }
+        if bare != typed, names[spelling] == nil { names[spelling] = typed.prefix(1).uppercased() + typed.dropFirst() }
         return spelling
     }
 
-    private static let articles: Set<String> = ["the", "a", "an"]
+    static let articles: Set<String> = ["the", "a", "an"]
 
     static func withoutArticle(_ name: String) -> String {
         let parts = Spelling.words(name)
@@ -135,21 +136,71 @@ extension CastEdits {
         return out
     }
 
+    /// The same edits with some spellings, or ideas' keys, written another way.
+    private func respelled(_ new: [String: String]) -> CastEdits {
+        guard !new.isEmpty else { return self }
+        func s(_ old: String) -> String { new[old] ?? old }
+        func all(_ groups: [[String]]) -> [[String]] { groups.map { $0.map(s) } }
+        func k(_ old: CastKept) -> CastKept { CastKept(at: old.at, spelling: s(old.spelling)) }
+        func fix(_ f: CastLineFix) -> CastLineFix { CastLineFix(times: f.times, said: f.said.map(s), to: f.to.map(s), kept: f.kept.map(k)) }
+        var out = self
+        out.names = Dictionary(names.map { (s($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
+        out.kinds = Dictionary(kinds.map { (s($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
+        out.notes = Dictionary(notes.sorted { $0.key < $1.key }.map { (s($0.key), $0.value) }, uniquingKeysWith: { $0 == $1 ? $0 : $0 + "\n" + $1 })
+        out.merged = all(merged)
+        out.split = all(split)
+        out.namedFrom = all(namedFrom)
+        out.hidden = all(hidden)
+        out.kept = kept.map(k)
+        out.known = known.map(s)
+        out.lines = lines.map(fix)
+        out.ties = ties.map { CastTie(a: s($0.a), b: s($0.b), kind: $0.kind, word: $0.word) }
+        for old in fixes {
+            let now: CastFix = switch old {
+            case .name(let x): .name(s(x))
+            case .merge(let g): .merge(g.map(s))
+            case .split(let g): .split(g.map(s))
+            case .line(let f): .line(fix(f))
+            case .hide(let g): .hide(g.map(s))
+            }
+            guard now.key != old.key else { continue }
+            if let date = out.when.removeValue(forKey: old.key) { out.when[now.key] = date }
+            func part(_ p: CastReplaced.Part) -> CastReplaced.Part {
+                .init(names: Dictionary(p.names.map { (s($0.key), $0.value) }, uniquingKeysWith: { a, _ in a }), merged: all(p.merged), split: all(p.split), namedFrom: all(p.namedFrom))
+            }
+            if let r = out.replaced.removeValue(forKey: old.key) { out.replaced[now.key] = CastReplaced(gone: part(r.gone), added: part(r.added)) }
+        }
+        return out
+    }
+
     /// The edits of books that became one, each moved on by where it starts. Ideas of one name become one.
     public static func joined(_ parts: [(edits: CastEdits, offset: Double)]) -> CastEdits {
-        var out = CastEdits()
+        var out = CastEdits(), stay = Set<String>()
         for part in parts {
-            let more = part.edits.moved(by: part.offset)
-            var keys: [String: String] = [:]
+            var more = part.edits.moved(by: part.offset), keys: [String: String] = [:]
+            // "Harbour" here and "harbour" there are one place.
+            for spelling in more.kinds.keys {
+                if let same = out.kinds.keys.sorted().first(where: { $0.caseInsensitiveCompare(spelling) == .orderedSame }), same != spelling { keys[spelling] = same }
+            }
             for idea in more.ideas {
                 if let same = out.idea(named: idea.name), let i = out.ideas.firstIndex(where: { $0.id == same.id }) {
                     out.ideas[i].moments += idea.moments
                     keys[idea.key] = same.key
                 } else {
+                    var idea = idea
+                    // One idea before the book was taken apart, two since: the second gets an id of its own.
+                    if out.ideas.contains(where: { $0.id == idea.id }) {
+                        let old = idea.key
+                        idea.id = UUID()
+                        keys[old] = idea.key
+                    }
                     out.ideas.append(idea)
                 }
             }
-            func key(_ k: String) -> String { keys[k] ?? k }
+            more = more.respelled(keys)
+            // Kept in one part and taken out in another, it stays.
+            let gone = Set(more.hidden.joined())
+            stay.formUnion(more.kept.map(\.spelling).filter { !gone.contains($0) })
             out.names.merge(more.names) { a, _ in a }
             out.kinds.merge(more.kinds) { a, _ in a }
             out.merged += more.merged.filter { !out.merged.contains($0) }
@@ -157,15 +208,18 @@ extension CastEdits {
             out.namedFrom += more.namedFrom.filter { !out.namedFrom.contains($0) }
             out.hidden += more.hidden.filter { !out.hidden.contains($0) }
             out.kept += more.kept
+            out.known += more.known.filter { !out.known.contains($0) }
             out.lines += more.lines
-            out.notes.merge(more.notes.map { (key($0.key), $0.value) }) { a, b in a == b ? a : a + "\n" + b }
-            for tie in more.ties {
-                let t = CastTie(a: key(tie.a), b: key(tie.b), kind: tie.kind, word: tie.word)
+            out.notes.merge(more.notes) { a, b in a == b ? a : a + "\n" + b }
+            for t in more.ties {
                 if !out.ties.contains(where: { Set([$0.a, $0.b]) == Set([t.a, t.b]) }) { out.ties.append(t) }
             }
             out.when.merge(more.when) { a, _ in a }
             out.replaced.merge(more.replaced) { a, _ in a }
         }
+        out.hidden.removeAll { !stay.isDisjoint(with: $0) }
+        let kept = Set(out.kept.map(\.spelling))
+        out.known.removeAll(where: kept.contains)
         return out
     }
 
@@ -174,6 +228,9 @@ extension CastEdits {
         var out = self
         out.kept = kept.filter { range.contains($0.at) }
         out.lines = lines.filter { f in (f.times.first ?? f.kept.first?.at).map(range.contains) ?? false }
+        // Their names are looked for here as well.
+        let there = Set(out.kept.map(\.spelling) + out.lines.compactMap(\.to))
+        out.known = Set(known + kept.map(\.spelling) + lines.compactMap(\.to)).subtracting(there).sorted()
         out.ideas = ideas.compactMap { idea in
             var mine = idea
             mine.moments = idea.moments.filter { range.contains($0.at) }
@@ -216,7 +273,8 @@ public func bookMap(_ story: Story, listened: Listened, place: Double, edits: Ca
     let edited = story.applying(edits, words: words), book = CastBook(words: words, listened: listened, place: place)
     var all = castEntries(edited, in: book, edits: edits, passages: passages)
     if !showPeople {
-        all.removeAll { $0.person.kind == .person && $0.person.kept.isEmpty }
+        let known = Set(edits.known)
+        all.removeAll { $0.person.kind == .person && $0.person.kept.isEmpty && known.isDisjoint(with: $0.person.spellings.keys) }
         let left = Set(all.map(\.id))
         for i in all.indices {
             all[i].linked.removeAll { !left.contains($0.id) }
@@ -232,9 +290,18 @@ public func bookMap(_ story: Story, listened: Listened, place: Double, edits: Ca
         for m in idea.moments {
             if let id = m.mark {
                 // In the bin, it waits there.
-                guard let mark = byID[id], mark.binned == nil else { continue }
+                guard let mark = byID[id], mark.binned == nil else {
+                    if m.at >= place + 1 { later = true }
+                    continue
+                }
                 guard mark.pressed <= place + 1 else { later = true; continue }
-                out.append(CastPassage(at: mark.trimmed == true ? mark.start : mark.pressed, text: mark.text, range: mark.start...max(mark.end, mark.start + 1), mark: id, moment: m))
+                var line = CastPassage(at: mark.trimmed == true ? mark.start : mark.pressed, text: mark.text, range: mark.start...max(mark.end, mark.start + 1), mark: id, moment: m)
+                if mark.end > place {
+                    // It runs on past the place: only what was said before it.
+                    line.text = (words ?? []).filter { $0.start >= mark.start - 0.05 && $0.start < place }.map(\.text).joined(separator: " ")
+                    line.range = min(mark.start, place)...place
+                }
+                out.append(line)
             } else {
                 // The listener was there when they kept it, whether or not they had listened up to it.
                 guard m.at < place else { later = true; continue }
@@ -382,6 +449,17 @@ func linesSaying(_ ideas: [(name: String, lines: [CastPassage])], words: [TimedW
 }
 
 // MARK: Guessing
+
+/// Whether the book says this in lower case, so a thing or place of this name is not someone who has it: a rose, and Rose.
+public func isCommonWord(_ name: String, in words: [TimedWord]) -> Bool {
+    let parts = Spelling.words(CastEdits.withoutArticle(CastEdits.typed(name))).map { $0.lowercased() }
+    guard let first = parts.first, let last = parts.last else { return false }
+    return words.indices.contains { i in
+        guard words[i].text.contains(first), i + parts.count <= words.count else { return false }
+        return Spelling.bare(words[i].text) == first && Spelling.bare(words[i + parts.count - 1].text) == last
+            && parts.indices.allSatisfy { Spelling.bare(words[i + $0].text) == parts[$0] }
+    }
+}
 
 /// What a word typed in most likely is, from the words heard: a name on Person or Place, a common word on Idea, and something
 /// with its article on Thing. Only the start of the choice; the listener has the last word.

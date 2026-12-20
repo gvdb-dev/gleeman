@@ -88,6 +88,12 @@ struct Root: View {
                     }
                 }
         }
+        // Here and not on the library, which a book's page covers.
+        .alert(model.importProblem?.title ?? "", isPresented: .init(get: { model.importProblem != nil }, set: { if !$0 { model.importProblem = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(model.importProblem?.message ?? "")
+        }
         // The badge screen never covers a playing book; the cover screen waits until it is closed.
         .fullScreenCover(isPresented: Binding(get: { model.stats.celebrating != nil && !model.player.isPlaying },
                                               set: { if !$0, let badge = model.stats.celebrating { model.stats.seen(badge) } })) {
