@@ -83,6 +83,8 @@ import UIKit
     let comeback = Comeback()
     /// The time listened, goals and badges.
     let stats: Stats
+    /// When to ask for a rating.
+    let rating = Rating()
     /// What has been added to the app; nothing, in the open app.
     let extensions = AppExtensions()
     @ObservationIgnored private(set) var marking: Marking!
@@ -108,7 +110,7 @@ import UIKit
     /// True for two seconds after a mark, while the button says so.
     var marked: Bool { justMarked != nil }
     /// A message for the listener about a file that could not be added.
-    var importProblem: (title: String, message: String)?
+    var importProblem: (title: String, message: String)? { didSet { if importProblem != nil { rating.notThisVisit() } } }
     /// A map someone sent, opened and not yet answered.
     var openedMap: OpenedMap?
     /// Goes up when a sent map is taken into use, maps are turned on or off, or the people of a book that was behind are found, so a
@@ -117,7 +119,7 @@ import UIKit
     /// Whether book maps show at all: the switch in Settings.
     private(set) var bookMaps = Settings.bookMaps
     /// Something to tell the listener about marks that were sent, or could not be.
-    var sendNotice: (title: String, message: String)?
+    var sendNotice: (title: String, message: String)? { didSet { if sendNotice != nil { rating.notThisVisit() } } }
     /// The book that has just played to its end, while the cover screen says so.
     var justFinished: UUID?
     /// The book whose text is being added or looked at.
@@ -248,6 +250,7 @@ import UIKit
         player.onChange = { [weak self] in Task { await self?.refresh() } }
         player.onFinish = { [weak self] book in
             self?.justFinished = book.id
+            self?.rating.heardOut(book)
             self?.stats.flush()
         }
         player.onOpen = { [weak self] book in Task { await self?.readAlong.opened(book) } }
@@ -266,6 +269,7 @@ import UIKit
             await syncFolders()
             await refreshMarks()
             settleTips()
+            rating.settle()
             stats.celebrateIfDue(playing: player.isPlaying, covered: showingCover)
             try? await marks.emptyBin(now: .now)
             for start in extensions.onStart { start(self) }

@@ -193,7 +193,7 @@ struct BadgeEarned: View {
             }
         }
         .preferredColorScheme(.dark)
-        .onAppear { withAnimation(.spring(duration: 0.6, bounce: 0.35)) { shown = true } }
+        .onAppear { model.rating.notThisVisit(); withAnimation(.spring(duration: 0.6, bounce: 0.35)) { shown = true } }
     }
 }
 

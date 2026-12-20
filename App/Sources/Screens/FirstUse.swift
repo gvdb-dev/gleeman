@@ -56,7 +56,7 @@ struct ReadAlongTip: View {
         .presentationBackground(Theme.paper)
         .presentationDetents([.fraction(0.5), .large])
         .presentationDragIndicator(.visible)
-        .onAppear { Model.readAlongShown = true }
+        .onAppear { Model.readAlongShown = true; Model.shared?.rating.notThisVisit() }
     }
 }
 
@@ -89,7 +89,7 @@ struct SendTip: View {
         .presentationBackground(Theme.paper)
         .presentationDetents([.fraction(0.6), .large])
         .presentationDragIndicator(.visible)
-        .onAppear { Model.sendShown = true }
+        .onAppear { Model.sendShown = true; Model.shared?.rating.notThisVisit() }
     }
 }
 

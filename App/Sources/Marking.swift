@@ -44,6 +44,7 @@ struct Shortcuts: AppShortcutsProvider {
             findWords(for: made.mark, in: book)
         } catch {
             UINotificationFeedbackGenerator().notificationOccurred(.error)
+            model.rating.notThisVisit()
             await model.log.write("mark failed", ["source": source.rawValue, "why": "\(error)"])
         }
     }

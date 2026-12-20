@@ -223,6 +223,7 @@ struct MarksScreen: View {
             .animation(.snappy, value: undo?.id)
             .presentationDragIndicator(.visible)
             .task { await load(book) }
+            .onAppear { model.rating.opened(marksOf: book.id, in: model) }
             .alert(model.sendNotice?.title ?? "", isPresented: .init(get: { model.sendNotice != nil }, set: { if !$0 { model.sendNotice = nil } })) {
                 Button("OK") { model.sendNotice = nil }
             } message: { Text(model.sendNotice?.message ?? "") }
