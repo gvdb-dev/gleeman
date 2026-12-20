@@ -89,9 +89,101 @@ struct BadgesTests {
         #expect(earned(books: voices)[.manyVoices] == nil)
     }
 
-    @Test func thereAreFifteenAndSixAreHidden() {
-        #expect(Badge.allCases.count == 15)
-        #expect(Badge.allCases.filter(\.hidden).count == 6)
+    @Test func thereAreTwentyTwoAndTenAreHidden() {
+        #expect(Badge.allCases.count == 22)
+        #expect(Badge.allCases.filter(\.hidden) == [.marathon, .ultraMarathon, .roundTheClock, .newYear, .christmas, .midnightMark, .hundredDays, .manyVoices, .witchingHour, .timeTraveler])
+    }
+
+    @Test func fifteenHoursInOneDayEarnsUltraMarathon() {
+        func clock(_ n: Int) -> [Int: Double] { Dictionary(uniqueKeysWithValues: (0..<n).map { ($0 + 6, 3600.0) }) }
+        #expect(earned(days: ["2026-12-10": day(hours: clock(14))])[.ultraMarathon] == nil)
+        let won = earned(days: ["2026-12-10": day(hours: clock(15))])
+        #expect(won[.ultraMarathon] == stamp("2026-12-10 00:00"))
+        #expect(won[.marathon] != nil)
+    }
+
+    @Test func listeningOnThe25thOfDecemberEarnsChristmas() {
+        #expect(earned(days: ["2026-12-25": day(hours: [10: 90])])[.christmas] != nil)
+        #expect(earned(days: ["2026-12-25": day(hours: [10: 30]), "2026-12-24": day(hours: [10: 600]), "2026-11-25": day(hours: [10: 600])])[.christmas] == nil)
+    }
+
+    @Test func tenHoursFromFridayAtFiveToSundayEarnsWeekendWarrior() {
+        // 11 December 2026 is a Friday.
+        let won = earned(days: ["2026-12-11": day(hours: [17: 3600, 18: 3600]), "2026-12-12": day(hours: [10: 14_400]), "2026-12-13": day(hours: [10: 14_400])])
+        #expect(won[.weekendWarrior] == stamp("2026-12-13 00:00"))
+        // Before five on Friday, and Monday, are not the weekend.
+        #expect(earned(days: ["2026-12-11": day(hours: [16: 3600, 17: 3600]), "2026-12-12": day(hours: [10: 14_400]), "2026-12-13": day(hours: [10: 14_400]), "2026-12-14": day(hours: [10: 3600])])[.weekendWarrior] == nil)
+        // Nor do two weekends add up.
+        #expect(earned(days: ["2026-12-05": day(hours: [10: 18_000]), "2026-12-12": day(hours: [10: 18_000])])[.weekendWarrior] == nil)
+        // A Sunday alone will do.
+        #expect(earned(days: ["2026-12-13": day(hours: [10: 36_000])])[.weekendWarrior] != nil)
+    }
+
+    @Test func threeSpeedsInOneWeekEarnGoldilocks() {
+        func at(_ speeds: [Int: Double]) -> TimeDay { TimeDay(books: [UUID(): 600], hours: [10: 600], speeds: speeds) }
+        // Monday 7 to Sunday 13 December 2026.
+        let won = earned(days: ["2026-12-07": at([100: 300]), "2026-12-09": at([150: 60]), "2026-12-13": at([250: 90])])
+        #expect(won[.goldilocks] == stamp("2026-12-13 00:00"))
+        // Sunday and the Monday after are two weeks.
+        #expect(earned(days: ["2026-12-13": at([100: 300, 150: 300]), "2026-12-14": at([200: 300])])[.goldilocks] == nil)
+        // A speed passed through is not listened at, and 1.45 is not 1.5.
+        #expect(earned(days: ["2026-12-07": at([100: 300, 150: 20, 200: 300])])[.goldilocks] == nil)
+        #expect(earned(days: ["2026-12-07": at([100: 300, 145: 300, 200: 300])])[.goldilocks] == nil)
+    }
+
+    @Test func twoTimeZonesInOneDayEarnTimeTraveler() {
+        func at(_ zones: [String: Double]) -> TimeDay { TimeDay(books: [UUID(): 600], hours: [10: 600], zones: zones) }
+        #expect(earned(days: ["2026-12-10": at(["Europe/London": 300, "America/New_York": 60])])[.timeTraveler] == stamp("2026-12-10 00:00"))
+        // Two names for the same time, a moment in one, or one each day, are not.
+        #expect(earned(days: ["2026-12-10": at(["Europe/London": 300, "Europe/Dublin": 300])])[.timeTraveler] == nil)
+        #expect(earned(days: ["2026-12-10": at(["Europe/London": 300, "America/New_York": 20])])[.timeTraveler] == nil)
+        #expect(earned(days: ["2026-12-10": at(["Europe/London": 300]), "2026-12-11": at(["America/New_York": 300])])[.timeTraveler] == nil)
+    }
+
+    @Test func aNewBookStartedInTheHourOfThreeEarnsWitchingHour() {
+        func started(_ text: String, from place: Double = 0) -> Book {
+            var b = book("New")
+            b.played(from: place, at: stamp(text))
+            return b
+        }
+        #expect(earned(books: [started("2026-12-10 03:59")])[.witchingHour] == stamp("2026-12-10 03:59"))
+        #expect(earned(books: [started("2026-12-10 04:00")])[.witchingHour] == nil)
+        // One under way elsewhere is not new.
+        #expect(earned(books: [started("2026-12-10 03:10", from: 5000)])[.witchingHour] == nil)
+        var later = started("2026-12-09 20:00")
+        later.played(from: 0, at: stamp("2026-12-10 03:10"))
+        #expect(earned(books: [later])[.witchingHour] == nil)
+    }
+
+    @Test func theSameBookStartedAndFinishedTwiceEarnsReReader() {
+        var b = book("Again")
+        b.played(from: 0, at: stamp("2026-01-01 10:00"))
+        b.setFinished(true, at: stamp("2026-01-05 10:00"))
+        #expect(earned(books: [b])[.reReader] == nil)
+        // Its last minutes heard once more are not a second time.
+        b.played(from: 8 * 3600 - 60, at: stamp("2026-01-05 10:05"))
+        b.setFinished(true, at: stamp("2026-01-05 10:06"))
+        #expect(earned(books: [b])[.reReader] == nil)
+        // Nor is the switch in its menu, off and on.
+        b.setFinished(false, at: stamp("2026-01-06 10:00"))
+        b.setFinished(true, at: stamp("2026-01-06 10:01"))
+        #expect(earned(books: [b])[.reReader] == nil)
+        b.played(from: 0, at: stamp("2026-06-01 10:00"))
+        b.played(from: 9000, at: stamp("2026-06-02 10:00"))
+        #expect(earned(books: [b])[.reReader] == nil)
+        b.setFinished(true, at: stamp("2026-06-05 10:00"))
+        #expect(earned(books: [b])[.reReader] == stamp("2026-06-05 10:00"))
+    }
+
+    @Test func aBookFinishedBeforeFinishesWereCountedHasItsFirst() throws {
+        var old = book("Old")
+        (old.finished, old.finishedAt, old.lastPlayed) = (true, stamp("2026-01-05 10:00"), stamp("2026-01-05 09:00"))
+        var b = try JSONDecoder().decode(Book.self, from: JSONEncoder().encode(old))
+        b.played(from: 0, at: stamp("2026-06-01 10:00"))
+        // Finished on the Mac this time.
+        b.take(finished: true, at: stamp("2026-06-05 10:00"))
+        #expect(earned(books: [b])[.reReader] == stamp("2026-06-05 10:00"))
+        #expect(b.firstPlayed == nil)
     }
 }
 

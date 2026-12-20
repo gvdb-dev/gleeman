@@ -44,6 +44,12 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     public var finished: Bool
     /// When "finished" was last set or cleared, here or on another device. Nil for a book it was never set on.
     public var finishedAt: Date?
+    /// When it was first played here, from its beginning. Nil for one started before this was kept, or already under way elsewhere.
+    public var firstPlayed: Date?
+    /// Each time it was finished after being started from the beginning. Nil before the first, and for one finished before this was kept.
+    public var finishes: [Date]?
+    /// Started from the beginning again since it was last finished.
+    public var begunAgain: Bool?
     /// Nil means the speed set for all books.
     public var speed: Double?
     /// Nil means the sound of its narrator, or of all books.
@@ -96,8 +102,26 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     /// Marks the book finished, or not, and notes when. Saying what it already is changes nothing.
     public mutating func setFinished(_ now: Bool, at: Date = .now) {
         guard now != finished else { return }
+        take(finished: now, at: at)
+    }
+
+    /// What another device says of it, with when it was said there.
+    public mutating func take(finished now: Bool, at: Date) {
         finished = now
         finishedAt = at
+        guard now else { return }
+        if finishes?.isEmpty != false { finishes = [at] } else if begunAgain == true { finishes?.append(at) }
+        begunAgain = nil
+    }
+
+    /// The listener pressed play at `place`.
+    public mutating func played(from place: Double, at now: Date = .now) {
+        if lastPlayed == nil, firstPlayed == nil, !finished, place < 60 { firstPlayed = now }
+        if finished, finishes == nil { finishes = [finishedAt ?? lastPlayed ?? now] }
+        // The opening credits may be skipped before play is pressed.
+        if finishes?.isEmpty == false, place < max(60, duration * 0.05) { begunAgain = true }
+        lastPlayed = now
+        setFinished(false, at: now)
     }
 
     /// Whether the volume is evened out for this book: its own choice, else the switch for all books.

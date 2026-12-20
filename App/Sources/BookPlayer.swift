@@ -59,6 +59,7 @@ enum SleepLength: Equatable {
     @ObservationIgnored var replayStopped: Date?
     static let replayKeepsPlace: TimeInterval = 600
     @ObservationIgnored var onPlay: () -> Void = {}
+    @ObservationIgnored var onSpeed: (Double) -> Void = { _ in }
     @ObservationIgnored var onPause: () -> Void = {}
     @ObservationIgnored var onNextTrack: (Date) -> Void = { _ in }
     /// The library changed: a book was played, finished or given a speed.
@@ -316,8 +317,9 @@ enum SleepLength: Equatable {
         wantsToPlay = true
         player.volume = 1
         player.playImmediately(atRate: Float(speed))
+        let from = place
         Task {
-            try? await library.update(book.id) { $0.lastPlayed = .now; $0.setFinished(false) }
+            try? await library.update(book.id) { $0.played(from: from) }
             onChange()
         }
     }
@@ -424,6 +426,7 @@ enum SleepLength: Equatable {
         speed = min(3.5, max(0.5, (new * 20).rounded() / 20))
         touched()
         if isPlaying { player.rate = Float(speed) }
+        onSpeed(speed)
         if forAllBooks { Settings.defaultSpeed = speed }
         let speed = speed
         Task {

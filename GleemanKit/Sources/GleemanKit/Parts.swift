@@ -131,6 +131,7 @@ public enum Joining {
                           hasCover: books.contains(where: \.hasCover), added: books.map(\.added).min() ?? .now, lastPlayed: books.compactMap(\.lastPlayed).max(),
                           finished: books.allSatisfy(\.finished), speed: books.compactMap(\.speed).first, sound: books.compactMap(\.sound).first)
         joined.keep = books.compactMap(\.keep).first
+        joined.firstPlayed = books.compactMap(\.firstPlayed).min()
         joined.numbers = BookNumbers.shared(books.map(\.numbers))
         if var link = first.link {
             let sizes = books.compactMap { $0.link?.size }
@@ -159,6 +160,7 @@ public enum Joining {
             var part = Book(id: ids[index], title: title, author: book.author, narrator: book.narrator, series: book.series, seriesNumber: book.seriesNumber, files: [file],
                             chapters: chapters, hasCover: book.hasCover, added: book.added, lastPlayed: nil, finished: book.finished, speed: book.speed, sound: book.sound)
             part.keep = book.keep
+            part.firstPlayed = book.firstPlayed
             if let link = book.link { part.link = BookLink(folder: link.folder, path: file.path ?? link.path) }
             return part
         }

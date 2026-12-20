@@ -235,10 +235,11 @@ import UIKit
         previously.onFinish = { [weak self] book, range in self?.comeback.replayed(book, range) }
         player.onPlay = { [weak self] in
             self?.justFinished = nil
-            if let book = self?.player.book { self?.stats.started(book.id); self?.comeback.played(book.id) }
+            if let book = self?.player.book { self?.stats.started(book.id, speed: self?.player.speed); self?.comeback.played(book.id) }
             if let self { WordsFromAudio.shared.played(self) }
             Task { await self?.activity.show(why: "play") }
         }
+        player.onSpeed = { [weak self] in self?.stats.speed(now: $0) }
         player.onPause = { [weak self] in self?.stats.stopped(); Task { await self?.activity.paused() } }
         player.onNextTrack = { [weak self] pressed in
             guard let self else { return }

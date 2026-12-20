@@ -44,6 +44,7 @@ enum QuillMood: String {
     /// When the stretch being counted began, on a clock that moving the phone's time does not change.
     @ObservationIgnored private var since: ContinuousClock.Instant?
     @ObservationIgnored private var playing: UUID?
+    @ObservationIgnored private var speed: Double?
     @ObservationIgnored private var ticking: Task<Void, Never>?
     @ObservationIgnored private let saved = UserDefaults.standard
 
@@ -80,8 +81,9 @@ enum QuillMood: String {
     // MARK: Recording
 
     /// A book started playing.
-    func started(_ book: UUID) {
+    func started(_ book: UUID, speed: Double?) {
         flush()
+        self.speed = speed
         since = .now
         playing = book
         ticking?.cancel()
@@ -93,6 +95,13 @@ enum QuillMood: String {
                 self?.flush()
             }
         }
+    }
+
+    /// The speed changed: what was listened to before it counts at the old one.
+    func speed(now new: Double) {
+        guard new != speed else { return }
+        flush()
+        speed = new
     }
 
     /// Playing stopped, or Gleeman is going to the background.
@@ -110,8 +119,9 @@ enum QuillMood: String {
         let now = ContinuousClock.now, end = Date.now
         let part = start.duration(to: now).components, seconds = Double(part.seconds) + Double(part.attoseconds) / 1e18
         since = now
+        let speed = speed
         Task {
-            try? await log.add(seconds: seconds, book: book, endingAt: end, calendar: Self.calendar)
+            try? await log.add(seconds: seconds, book: book, speed: speed, endingAt: end, calendar: Self.calendar)
             await reload()
         }
     }
@@ -224,6 +234,13 @@ enum QuillMood: String {
         case .midnightMark: return "A mark made in the very first minute of a day."
         case .hundredDays: return "You have listened on a hundred different days."
         case .manyVoices: return "Books finished in five different voices."
+        case .goldilocks: return "1x, 1.5x and 2x, all in one week. One of them must be just right."
+        case .reReader: return "You finished \(books.first { $0.finishes?.dropFirst().first == when }?.title ?? "a book") for the second time. Old friends are the best."
+        case .weekendWarrior: return "Ten hours between Friday evening and Sunday night. \(name) saluted."
+        case .ultraMarathon: return "Fifteen hours in one day. \(name) is lying down."
+        case .christmas: return "A story on 25 December\(title.map { ", in \($0)" } ?? ""). \(name) wore a hat."
+        case .witchingHour: return "You started \(books.first { $0.firstPlayed == when }?.title ?? "a new book") at 3 in the morning. \(name) kept the light on."
+        case .timeTraveler: return "You listened in two time zones in one day. \(name) has no idea what time it is."
         }
     }
 
