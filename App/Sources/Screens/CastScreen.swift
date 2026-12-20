@@ -14,6 +14,8 @@ struct CastLoad: Sendable {
     var edits: CastEdits
     var listened: Listened
     var place: Double
+    /// Where the names kept by hand are said, so the sheets need not look again.
+    var uses = CastUses()
     /// Which reading of the book this is: the numbers of its members hold for this one only.
     var reading = 0
     var people: [Person] { story.people }
@@ -24,44 +26,61 @@ struct CastLoad: Sendable {
 
     /// Reads the book's story, edits and heard words off the main actor, and makes everything the map shows. `passages` only for
     /// the map's own screen: the rows that open it need the count alone.
-    @concurrent nonisolated static func load(folder: URL, listened: Listened, place: Double, marks: [Mark], showCast: Bool?, passages: Bool) async -> CastLoad {
+    @concurrent nonisolated static func load(folder: URL, map: URL, listened: Listened, place: Double, marks: [Mark], showCast: Bool?, passages: Bool) async -> CastLoad {
         let found = Story.read(folder.appending(path: Story.fileName))
-        let edits = CastEdits.read(folder.appending(path: CastEdits.fileName))
+        let edits = CastEdits.read(map)
         let state = castState(showCast: showCast, kind: found?.kind)
-        let story = found ?? Story(people: [], scenes: [], links: [], kind: .undecided, madeFrom: 0, music: false)
+        var story = found ?? Story(people: [], scenes: [], links: [], kind: .undecided, madeFrom: 0, music: false)
         var out = CastLoad(state: state, members: [], story: story, edits: edits, listened: listened, place: place)
         guard state == .shown || edits != CastEdits() else { return out }
-        let words = HeardWords.read(folder.appending(path: HeardWords.fileName))?.words
+        let words = HeardWords.recent(folder.appending(path: HeardWords.fileName))?.words
+        // Two names only a line still to come makes one person are two until then.
+        story = story.asHeard(listened, place: place, words: words)
+        out.story = story
         // What was kept by hand shows at once; the people wait for the book rule.
-        out.members = bookMap(story, listened: listened, place: place, edits: edits, words: words, marks: marks, showPeople: state == .shown, passages: passages)
-        if passages { out.takenOut = castTakenOut(story: story, listened: listened, place: place, edits: edits, words: words, members: out.members) }
+        out.members = bookMap(story, listened: listened, place: place, edits: edits, words: words, marks: marks, showPeople: state == .shown, passages: passages, memo: out.uses)
+        if passages { out.takenOut = castTakenOut(story: story, listened: listened, place: place, edits: edits, words: words, members: out.members, memo: out.uses) }
         return out
     }
 
     /// The fixes that made this person, off the main actor.
     @concurrent nonisolated func fixes(of who: Person, folder: URL) async -> [CastFixLine] {
-        castFixes(who, story: story, listened: listened, place: place, edits: edits, words: HeardWords.read(folder.appending(path: HeardWords.fileName))?.words)
+        castFixes(who, story: story, listened: listened, place: place, edits: edits, words: HeardWords.recent(folder.appending(path: HeardWords.fileName))?.words, memo: uses)
     }
 
+    static let notKept = (title: "That was not kept", message: "The iPhone could not save it. Check there is room, then try again.")
+
     /// The last change asked for in each book, which the next one waits for.
-    @MainActor private static var saving: [UUID: Task<Void, Never>] = [:]
+    @MainActor private static var saving: [UUID: Task<Bool, Never>] = [:]
 
     /// Returns once every change asked for so far is kept.
-    @MainActor static func settled(_ book: UUID) async { await saving[book]?.value }
+    @MainActor static func settled(_ book: UUID) async { _ = await saving[book]?.value }
 
     /// Makes a change to the edits kept with a book, one after another and always on what the file holds, so no two lose each other.
-    /// The catch-up is made again, so the card and Where Was I? use it.
-    @MainActor static func change(_ model: Model, _ book: Book, _ edit: @escaping @MainActor (inout CastEdits) -> Void) async {
-        let url = model.library.folder(for: book.id).appending(path: CastEdits.fileName), before = saving[book.id]
-        let task = Task {
-            await before?.value
+    /// The catch-up is made again after, so the card and Where Was I? use it. False when it could not be kept.
+    @discardableResult @MainActor static func change(_ model: Model, _ book: Book, _ edit: @escaping @MainActor (inout CastEdits) -> Void) async -> Bool {
+        let url = model.library.map(for: book.id), before = saving[book.id]
+        let task = Task { () -> Bool in
+            _ = await before?.value
             let found = await Task.detached { SavedFile.read(CastEdits.self, from: url) }.value
             var edits: CastEdits
             switch found {
             case .kept(let there): edits = there
             case .missing: edits = CastEdits()
             // Nothing is written over what may still be there.
-            case .unreadable: return await model.log.write("cast edit failed", ["why": "unreadable"])
+            case .unreadable:
+                await model.log.write("cast edit failed", ["why": "unreadable"])
+                return false
+            }
+            if edits.dropped > 0 {
+                // Some of it made no sense: the file is kept beside the new one as it was.
+                await model.log.write("cast edits damaged", ["left out": String(edits.dropped)])
+                let aside = url.deletingLastPathComponent().appending(path: "\(url.lastPathComponent).damaged-\(Int(Date.now.timeIntervalSince1970))")
+                do { try FileManager.default.copyItem(at: url, to: aside) } catch {
+                    await model.log.write("cast edit failed", ["why": "\(error)"])
+                    return false
+                }
+                edits.dropped = 0
             }
             edit(&edits)
             edits.stamp()
@@ -69,15 +88,21 @@ struct CastLoad: Sendable {
             let why = await Task.detached { () -> String? in
                 do { try made.write(to: url); return nil } catch { return "\(error)" }
             }.value
-            if let why { return await model.log.write("cast edit failed", ["why": why]) }
+            if let why {
+                await model.log.write("cast edit failed", ["why": why])
+                return false
+            }
             await model.log.write("cast edited", ["names": String(made.names.count), "merged": String(made.merged.count), "split": String(made.split.count),
                                                   "taken out": String(made.hidden.count), "lines": String(made.lines.count), "kept": String(made.kept.count),
                                                   "notes": String(made.notes.count), "links": String(made.ties.count), "ideas": String(made.ideas.count),
                                                   "moments": String(made.ideas.reduce(0) { $0 + $1.moments.count }), "kinds": String(made.kinds.count)])
+            return true
         }
         saving[book.id] = task
-        await task.value
-        if let open = model.player.book, open.id == book.id { await model.comeback.prepare(model, open, again: true) }
+        let kept = await task.value
+        // Not waited for: on a long book it takes seconds, and what was changed is kept already.
+        if kept, let open = model.player.book, open.id == book.id { Task { await model.comeback.prepare(model, open, again: true) } }
+        return kept
     }
 }
 
@@ -133,8 +158,13 @@ struct CastScreen: View {
     /// How the whole map was left.
     @State private var look = MapLook()
 
+    /// A change could not be kept.
+    @State private var notKept = false
+    /// Everyone on the page is listed, not only the first eight they are linked to.
+    @State private var allLinks: String?
+
     private enum Sheet: Identifiable {
-        case fix, split, merge, note, who(Double), pick, link(Int), move(CastPassage), said
+        case fix, split, merge, note, who(Double), pick, link(String), move(CastPassage), said
         var id: String {
             switch self {
             case .fix: "fix"
@@ -143,7 +173,7 @@ struct CastScreen: View {
             case .note: "note"
             case .who: "who"
             case .pick: "pick"
-            case .link(let id): "link \(id)"
+            case .link(let key): "link \(key)"
             case .move(let line): "move \(line.at)"
             case .said: "said"
             }
@@ -185,6 +215,7 @@ struct CastScreen: View {
                 change { $0.rename(member.person, to: newName) }
             }
         }
+        .alert(CastLoad.notKept.title, isPresented: $notKept) { Button("OK") {} } message: { Text(CastLoad.notKept.message) }
         .alert("You already have an idea called that", isPresented: $taken) { Button("OK") {} }
         .confirmationDialog("Delete this idea?", isPresented: $forgetting, titleVisibility: .visible) {
             Button("Delete idea", role: .destructive) {
@@ -247,10 +278,10 @@ struct CastScreen: View {
                 }
             case .pick:
                 PersonPicker(title: "Link \(who.inline) to\u{2026}", sub: load.hasKept ? "Next, say how they are linked." : "Pick someone. Next, say what \(who.inline) is to them.", people: others, typed: false) { found, _ in
-                    if let found { then { sheet = .link(found.person.id) } }
+                    if let key = found.flatMap({ lead($0.person) }) { then { sheet = .link(key) } }
                 }
-            case .link(let id):
-                if let other = others.first(where: { $0.person.id == id }) {
+            case .link(let key):
+                if let other = others.first(where: { $0.person.spellings[key] != nil }) {
                     // Read with a person first and an idea last: Clark fears loneliness.
                     let turned = who.kind.rank > other.person.kind.rank, a = turned ? other : member, b = turned ? member : other
                     LinkSheet(model: model, book: book, a: a, b: b) { kind, word in
@@ -288,7 +319,7 @@ struct CastScreen: View {
         reading += 1
         let mine = reading
         let records = await Comeback.records(model, book), open = model.player.book, marks = (try? await model.marks.marks(for: book.id)) ?? []
-        let made = await CastLoad.load(folder: model.library.folder(for: book.id), listened: records.listened, place: records.place, marks: marks,
+        let made = await CastLoad.load(folder: model.library.folder(for: book.id), map: model.library.map(for: book.id), listened: records.listened, place: records.place, marks: marks,
                                        showCast: open?.id == book.id ? open?.showCast : (model.books.first { $0.id == book.id } ?? book).showCast, passages: true)
         guard mine == reading else { return }
         load = made
@@ -303,7 +334,7 @@ struct CastScreen: View {
 
     private func change(_ edit: @escaping @MainActor (inout CastEdits) -> Void) {
         Task {
-            await CastLoad.change(model, book, edit)
+            if await !CastLoad.change(model, book, edit) { notKept = true }
             await reload()
         }
     }
@@ -490,8 +521,9 @@ struct CastScreen: View {
                         }
                         .padding(.top, 16)
                         // Their own stack: in the lazy one their row numbers clash with the passages' and rows draw blank.
+                        let shown = allLinks == lead(person) ? member.linked.count : 8
                         VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(member.linked.prefix(8).enumerated()), id: \.offset) { index, other in
+                            ForEach(Array(member.linked.prefix(shown).enumerated()), id: \.offset) { index, other in
                                 Button { open(other.id, in: load) } label: {
                                     HStack(spacing: 12) {
                                         KindMark(name: other.name, kind: other.what)
@@ -505,7 +537,13 @@ struct CastScreen: View {
                                     .padding(.vertical, 8).contentShape(.rect)
                                 }
                                 .buttonStyle(.plain)
-                                if index < min(8, member.linked.count) - 1 { Divider() }
+                                if index < min(shown, member.linked.count) - 1 { Divider() }
+                            }
+                            if member.linked.count > shown {
+                                Button { allLinks = lead(person) } label: {
+                                    Text("Show all \(member.linked.count)").font(.system(size: 14.5, weight: .semibold)).padding(.vertical, 10).contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
@@ -573,7 +611,9 @@ struct CastScreen: View {
                 if let found = load.members.first(where: { $0.person.id == id }), !found.linked.isEmpty, let key = lead(found.person) {
                     withAnimation(.spring(duration: 0.5)) { trail[trail.count - 1] = .map(key) }
                 }
-            }, open: { open($0, in: load) }, link: { sheet = .link($0) })
+            }, open: { open($0, in: load) }, link: { id in
+                if let found = load.members.first(where: { $0.person.id == id }), let key = lead(found.person) { sheet = .link(key) }
+            })
         }
     }
 

@@ -103,7 +103,7 @@ struct BookPage: View {
         .confirmationDialog("Remove \u{201C}\(book.title)\u{201D} from \(book.link == nil ? "this iPhone" : "the library")?", isPresented: .init(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { await model.remove(book) } }
         } message: {
-            Text(book.link == nil ? "Your marks and your place are kept." : "The file stays in its folder. Your marks and your place are kept.")
+            Text(book.link == nil ? "Your marks, your place and your book map are kept." : "The file stays in its folder. Your marks, your place and your book map are kept.")
         }
         .task(id: Reading(book: book, marks: marks.count, playing: model.player.book?.id == id && model.player.isPlaying, covered: model.showingCover, kind: model.castKinds[id] ?? nil, sheet: sheet?.rawValue,
                           away: model.away.contains(id))) {
@@ -129,7 +129,7 @@ struct BookPage: View {
         let records = await Comeback.records(model, book)
         async let glance = Comeback.glance(model, book, records)
         let marks = model.allMarks.filter { $0.book == book.id }
-        async let cast = CastLoad.load(folder: folder, listened: records.listened, place: records.place, marks: marks, showCast: book.showCast, passages: false)
+        async let cast = CastLoad.load(folder: folder, map: model.library.map(for: book.id), listened: records.listened, place: records.place, marks: marks, showCast: book.showCast, passages: false)
         async let rest = Self.beside(book, folder, known: known, here: !model.away.contains(book.id) && !book.isWaiting)
         let made = await (glance: glance, cast: cast, rest: rest)
         guard !Task.isCancelled else { return }

@@ -86,7 +86,7 @@ public actor Library {
         if next.books != kept.books { try save(next) }
     }
 
-    /// Deletes the book's audio and cover. Its marks and its place are kept.
+    /// Deletes the book's audio and cover. Its marks, its place and its map are kept.
     public func remove(_ id: UUID) throws {
         guard let book = book(id) else { return }
         var next = kept
@@ -109,7 +109,7 @@ public actor Library {
         try save(next)
     }
 
-    /// Takes a folder's books off the list and frees their copies. Their marks and places are kept, and the folder is not touched.
+    /// Takes a folder's books off the list and frees their copies. Their marks, places and maps are kept, and the folder is not touched.
     public func unlink(_ id: UUID) throws {
         var next = kept
         let gone = kept.books.filter { $0.link?.folder == id }
@@ -140,6 +140,10 @@ public actor Library {
         next.books += new
         try save(next)
     }
+
+    /// What the listener kept for a book's map. Beside the places and marks, not in the book's folder: it stays when the book goes,
+    /// and it is in the phone's backup.
+    public nonisolated func map(for id: UUID) -> URL { root.appending(path: "Maps").appending(path: id.uuidString).appending(path: CastEdits.fileName) }
 
     /// Where a book's audio and cover are kept.
     public nonisolated func folder(for id: UUID) -> URL { root.appending(path: "Books").appending(path: id.uuidString) }

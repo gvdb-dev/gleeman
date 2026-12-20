@@ -22,7 +22,10 @@ import UIKit
     /// The pause that started the break.
     @ObservationIgnored private(set) var pausedAt = Date.distantPast
     /// Counts the catch-ups asked for, so only the newest one is kept when two are made at once.
-    @ObservationIgnored private var asked = 0
+    /// Where Was I? is open, so the catch-up is made however short the break was.
+    @ObservationIgnored var asking = false
+    @ObservationIgnored private var running: Task<Void, Never>?
+    @ObservationIgnored private var waiting: Task<Void, Never>?
     private var dismissals = Settings.cardDismissals
 
     /// Whether the card shows on this book's cover now.
@@ -42,16 +45,44 @@ import UIKit
         // A card on show keeps what it was made with, unless the place has moved: then it is made again at the new place,
         // still for the same break. Pressing play is what ends the break, not a move.
         if cardDue(book.id), place == player.place, !again { return }
+        // One at a time, and one more after it however often it is asked for meanwhile: on a long book each takes seconds and a lot of
+        // memory, and skipping about while paused asks every time.
+        if let waiting { return await waiting.value }
+        let before = running
+        let task = Task {
+            await before?.value
+            running = waiting
+            waiting = nil
+            await make(model, book.id)
+        }
+        waiting = task
+        await task.value
+    }
+
+    private func make(_ model: Model, _ id: UUID) async {
+        let player = model.player
+        guard let book = player.book, book.id == id else { return }
         let paused = player.pausedAt, place = player.place
-        asked += 1
-        let ask = asked
         let away = comebackAway(pausedAt: paused, now: Self.now, playing: player.isPlaying)
+        // Back within the day there is no card: nothing is made until Where Was I? asks for it.
+        if !asking, (away ?? 0) < CatchUpRule.cardAway {
+            let words = await WordsFromAudio.shared.load(model, book.id)
+            guard waiting == nil, player.book?.id == book.id else { return }
+            self.book = book.id
+            pausedAt = paused
+            self.place = place
+            self.away = away
+            catchUp = nil
+            hasWords = words?.words.isEmpty == false
+            due = false
+            return
+        }
         // Words made and not yet written are written first, as they are read from the file.
         await WordsFromAudio.shared.flush(model, book.id)
-        let made = await Self.make(folder: model.library.folder(for: book.id), listened: player.listened, place: place, log: player.playLog,
+        let made = await Self.make(folder: model.library.folder(for: book.id), map: model.library.map(for: book.id), listened: player.listened, place: place, log: player.playLog,
                                    chapters: book.chapters, away: away, showCast: book.showCast)
         // A newer one was asked for meanwhile (a second move, or coming back to the app): it is the one to keep.
-        guard ask == asked, player.book?.id == book.id else { return }
+        guard waiting == nil, player.book?.id == book.id else { return }
         self.book = book.id
         pausedAt = paused
         self.place = place
@@ -111,7 +142,7 @@ import UIKit
     /// The catch-up for any book, for its own page. The card's own one is left as it is.
     static func glance(_ model: Model, _ book: Book, _ records: Records) async -> (catchUp: CatchUp, due: Bool) {
         let away = comebackAway(pausedAt: records.pausedAt, now: now, playing: records.playing)
-        let made = await make(folder: model.library.folder(for: book.id), listened: records.listened, place: records.place, log: records.log,
+        let made = await make(folder: model.library.folder(for: book.id), map: model.library.map(for: book.id), listened: records.listened, place: records.place, log: records.log,
                               chapters: book.chapters, away: away, showCast: book.showCast)
         return (made.catchUp, made.due)
     }
@@ -146,12 +177,12 @@ import UIKit
         if id == book, range == catchUp?.replay { dismiss(id) }
     }
 
-    @concurrent private nonisolated static func make(folder: URL, listened: Listened, place: Double, log: PlayLog, chapters: [Chapter],
+    @concurrent private nonisolated static func make(folder: URL, map: URL, listened: Listened, place: Double, log: PlayLog, chapters: [Chapter],
                                                      away: Double?, showCast: Bool?) async -> (catchUp: CatchUp, hasWords: Bool, castOn: Bool, due: Bool) {
-        let words = HeardWords.read(folder.appending(path: HeardWords.fileName))?.words ?? []
+        let words = HeardWords.recent(folder.appending(path: HeardWords.fileName))?.words ?? []
         // Missing before the story is first made: the catch-up then has no names. The listener's cast edits are made first,
         // so the names are the ones they gave.
-        let story = Story.read(folder.appending(path: Story.fileName)), edits = CastEdits.read(folder.appending(path: CastEdits.fileName))
+        let story = Story.read(folder.appending(path: Story.fileName))?.asHeard(listened, place: place, words: words), edits = CastEdits.read(map)
         let castOn = GleemanKit.castOn(showCast: showCast, kind: story?.kind)
         let catchUp = GleemanKit.catchUp(story: story, words: words, listened: listened, place: place, log: log, chapters: chapters, away: away ?? 0,
                                          castOn: castOn, edits: edits)

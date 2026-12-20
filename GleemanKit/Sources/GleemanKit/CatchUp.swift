@@ -60,9 +60,9 @@ public enum Change: Equatable, Sendable {
     case together(String, String)
 }
 
-enum CatchUpRule {
+public enum CatchUpRule {
     /// The card shows after this long away.
-    static let cardAway = 86_400.0
+    public static let cardAway = 86_400.0
     /// A last line with fewer words than this takes the one before it too.
     static let shortLine = 6
     static let mostPeople = 3
@@ -144,14 +144,23 @@ struct Heard: Sendable {
     let stretches: [ClosedRange<Double>]
     let place: Double
 
-    func listened(_ t: Double) -> Bool { stretches.contains { $0.contains(t) } }
+    func listened(_ t: Double) -> Bool { stretch(of: t) != nil }
+    /// Which stretch holds `t`, by halving: they are in order and apart.
+    func stretch(of t: Double) -> Int? {
+        var low = 0, high = stretches.count - 1
+        while low <= high {
+            let mid = (low + high) / 2
+            if stretches[mid].upperBound < t { low = mid + 1 } else if stretches[mid].lowerBound > t { high = mid - 1 } else { return mid }
+        }
+        return nil
+    }
     func has(_ t: Double) -> Bool { t < place && listened(t) }
 
     /// The heard words as sentences, split in each stretch on its own so no sentence joins words across a gap.
     func sentences(_ words: [TimedWord]) -> [(text: String, start: Double, end: Double)] {
         var out: [(text: String, start: Double, end: Double)] = [], group: [TimedWord] = [], stretch: Int?
         for word in words.filter({ has($0.start) }).sorted(by: { $0.start < $1.start }) {
-            let i = stretches.firstIndex { $0.contains(word.start) }
+            let i = self.stretch(of: word.start)
             if i != stretch { out += Sentences.split(group); group = []; stretch = i }
             group.append(word)
         }
@@ -162,7 +171,7 @@ struct Heard: Sendable {
     func lines(_ words: [TimedWord]) -> [StoryNames.Line] {
         var out: [StoryNames.Line] = [], group: [TimedWord] = [], stretch: Int?
         for word in words.filter({ has($0.start) }).sorted(by: { $0.start < $1.start }) {
-            let i = stretches.firstIndex { $0.contains(word.start) }
+            let i = self.stretch(of: word.start)
             if i != stretch { out += StoryNames.lines(group); group = []; stretch = i }
             group.append(word)
         }

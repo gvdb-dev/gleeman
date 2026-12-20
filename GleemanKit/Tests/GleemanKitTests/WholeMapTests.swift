@@ -169,6 +169,103 @@ struct WholeMapTests {
         #expect(!WholeMap(all, kind: nil, everyone: false, place: 500).nodes.contains { $0.id == 39 })
     }
 
+    // MARK: From the second review
+
+    /// With someone tapped, the word on a named link reads from their side; with nobody, from the side it was said of.
+    @Test func aNamedLinkReadsFromTheOneTapped() {
+        var all = [entry(1, "Ada", 9), entry(2, "Ben", 8)]
+        join(&all, 1, 2, 4, "parent of")
+        let line = WholeMap(all, kind: nil, everyone: false).lines[0]
+        #expect(line.word(from: 1) == "parent of" && line.word(from: 2) == "other side of parent of" && line.word(from: nil) == "parent of")
+    }
+
+    /// Kept in another part of a book taken apart: kept here too.
+    @Test func keptInAnotherPartCountsAsKept() {
+        let all = book(40) + [entry(90, "Hale", 1)]
+        #expect(!WholeMap(all, kind: nil, everyone: true).nodes.contains { $0.id == 90 })
+        #expect(WholeMap(all, kind: nil, everyone: false, known: ["Hale"]).nodes.contains { $0.id == 90 })
+    }
+
+    /// The fewer fit at full size, the sooner they are drawn small: no sign is on another on a small phone either.
+    @Test(arguments: [(375.0, 330.0), (375, 400), (393, 470), (400, 520)]) func signsFitOnSmallerPhones(wide: Double, tall: Double) {
+        let here = CGSize(width: wide, height: tall)
+        for n in [16, 18, 20, 22, 24, 25, 40] {
+            for seed in 1...4 {
+                let map = WholeMap(book(n, seed: UInt64(seed)), kind: nil, everyone: true, size: here), spots = map.spots(in: here)
+                var on = 0
+                for (i, a) in map.nodes.enumerated() { for b in map.nodes[..<i] where hypot((spots[a.id]!.x - spots[b.id]!.x) * wide, (spots[a.id]!.y - spots[b.id]!.y) * tall) < a.radius + b.radius - 1 { on += 1 } }
+                #expect(on == 0, "\(n) at \(wide) by \(tall), seed \(seed)")
+            }
+        }
+        #expect(!WholeMap(book(16), kind: nil, everyone: true, size: here).crowded)
+    }
+
+    /// One alone is in the middle, and stays there.
+    @Test func oneAloneIsInTheMiddle() {
+        let map = WholeMap([entry(1, "The harbour at night", 1, .place, kept: true)], kind: nil, everyone: false), spots = map.spots(in: size)
+        #expect(abs(spots[1]!.x - 0.5) < 0.01 && abs(spots[1]!.y - 0.5) < 0.1)
+        #expect(map.spots(in: size, before: map.saved(spots)) == spots)
+    }
+
+    /// Named links ask for room that is not always there: what was settled for stays.
+    @Test(arguments: 1...6) func namedLinksDoNotMakeTheMapMove(seed: Int) {
+        for (n, labels, here) in [(60, 20, CGSize(width: 393, height: 470)), (60, 20, CGSize(width: 375, height: 400)), (16, 8, CGSize(width: 375, height: 400))] {
+            var random = MapRandom(seed: UInt64(seed)), all = (0..<n).map { entry($0, "Person Name\($0)", max(1, 300 / ($0 + 1))) }, there: Set<[Int]> = []
+            for k in 0..<labels {
+                let b = 1 + Int(random.next() % UInt64(n - 1)), a = Int(random.next() % UInt64(b))
+                if there.insert([a, b]).inserted { join(&all, a, b, 3, ["fears", "lives in", "brother of", "married to", "works for"][k % 5]) }
+            }
+            for i in 1..<n { for j in Set((0..<3).map { _ in Int(random.next() % UInt64(i)) }).sorted() where there.insert([j, i]).inserted { join(&all, j, i, 2 + Int(random.next() % 9)) } }
+            let map = WholeMap(all, kind: nil, everyone: true, size: here), spots = map.spots(in: here)
+            #expect(map.spots(in: here, before: map.saved(spots)) == spots, "\(n) at \(here)")
+        }
+    }
+
+    /// The ones heard most linked only to some heard little: they show, not an empty map.
+    @Test func anEmptyMapIsNeverShownWhenThereAreLinks() {
+        var all = (0..<40).map { entry($0, "P\($0)", 100 - $0) }
+        for i in 0..<20 { join(&all, i, i + 20, 3) }
+        #expect(WholeMap(all, kind: nil, everyone: false).nodes.count == 40)
+    }
+
+    /// Those not showing this time are where they were when they are back.
+    @Test func oneAwayForAWhileComesBackToItsPlace() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), places = MapPlaces()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let whole = WholeMap(book(12), kind: nil, everyone: true), less = WholeMap(book(11), kind: nil, everyone: true)
+        let first = await places.lay(whole, in: size, folder: folder, key: "all")
+        _ = await places.lay(less, in: size, folder: folder, key: "all")
+        let back = await places.lay(whole, in: size, folder: folder, key: "all")
+        #expect(hypot((back![11]!.x - first![11]!.x) * 400, (back![11]!.y - first![11]!.y) * 520) < 1)
+    }
+
+    @Test func theMapSaysWhatItHolds() {
+        var all = book(4)
+        #expect(!WholeMap(all, kind: nil, everyone: false).hasKept && WholeMap(all, kind: nil, everyone: false).allLinked)
+        all.append(entry(9, "Debt", 1, .idea))
+        #expect(WholeMap(all, kind: nil, everyone: false).hasKept && !WholeMap(all, kind: nil, everyone: false).allLinked)
+    }
+
+    /// The one tapped always has its name, though it is over another; nobody else's name is ever on a sign.
+    @Test func theOneTappedAlwaysHasItsName() {
+        let map = WholeMap(book(3), kind: nil, everyone: true)
+        let on = [0: CGPoint(x: 200, y: 200), 1: CGPoint(x: 200, y: 232), 2: CGPoint(x: 60, y: 60)], all = CGRect(x: 0, y: 0, width: 400, height: 520)
+        #expect(map.named(at: on, in: all, first: [])[0] == nil)
+        #expect(map.named(at: on, in: all, always: 0, first: [])[0] != nil)
+    }
+
+    /// The ends of a named link are far enough apart for its word.
+    @Test func aNamedLinkHasRoomForItsWord() {
+        var all = [entry(1, "Ada", 9), entry(2, "Ben", 8), entry(3, "Cy", 7)]
+        join(&all, 1, 2, 4, "was once married to")
+        join(&all, 2, 3, 4)
+        let map = WholeMap(all, kind: nil, everyone: false), old = [1: CGPoint(x: 0.4, y: 0.5), 2: CGPoint(x: 0.52, y: 0.5), 3: CGPoint(x: 0.52, y: 0.8)]
+        let spots = map.spots(in: size, before: map.saved(old))
+        let gap = hypot((spots[1]!.x - spots[2]!.x) * 400, (spots[1]!.y - spots[2]!.y) * 520)
+        #expect(gap > map.nodes[0].radius + map.nodes[1].radius + 40)
+    }
+
     // MARK: Kept places
 
     /// Two maps of a book laid at once both keep their places; a damaged file is begun again; a stopped layout keeps nothing.

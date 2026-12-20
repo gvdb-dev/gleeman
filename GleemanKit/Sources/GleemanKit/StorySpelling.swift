@@ -141,6 +141,22 @@ enum Spelling {
 
     /// A heard word as `clean` writes it, but keeping titles: "Jean-Paul's," is "Jean Paul".
     static func bare(_ word: String) -> String {
+        // Nearly every word is plain ASCII, and the whole book is read this way: its bytes are looked at as they are.
+        var word = word
+        let quick: String?? = word.withUTF8 { u in
+            func plain(_ c: UInt8) -> Bool { (c | 32) &- 97 < 26 || c &- 48 < 10 }
+            var split = false
+            for c in u {
+                if c >= 128 { return nil }
+                if c == 45 || c == 32 || (c >= 9 && c <= 13) || (c >= 28 && c <= 31) { split = true }
+            }
+            var from = 0, to = u.count
+            while from < to, !plain(u[from]) { from += 1 }
+            while to > from, !plain(u[to - 1]) { to -= 1 }
+            if to - from >= 2, u[to - 1] == 115, u[to - 2] == 39 { to -= 2 }
+            return split ? .some(nil) : .some(String(decoding: u[from..<to], as: UTF8.self))
+        }
+        if case .some(.some(let found)) = quick { return found }
         let letters = word.replacingOccurrences(of: "\u{2019}", with: "'").drop { !$0.isLetter && !$0.isNumber }
         var t = letters
         while let c = t.last, !c.isLetter, !c.isNumber { t.removeLast() }

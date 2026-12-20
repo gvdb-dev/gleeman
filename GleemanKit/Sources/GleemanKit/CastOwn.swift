@@ -247,6 +247,8 @@ extension CastEdits {
     /// A typed name as the story writes names: "Jean-Paul" is "Jean Paul", and a curly apostrophe is a straight one.
     static func typed(_ name: String) -> String {
         let marks = name.replacingOccurrences(of: "\u{2019}", with: "'")
+        // Only signs: there is no name in it to look for, but it is what they typed.
+        guard marks.contains(where: { $0.isLetter || $0.isNumber }) else { return Spelling.words(marks).joined(separator: " ") }
         let letters = marks.drop { !$0.isLetter && !$0.isNumber }
         let end = letters.lastIndex { $0.isLetter || $0.isNumber }.map { letters.index(after: $0) } ?? letters.startIndex
         return letters[..<end].split { $0 == "-" || $0.isWhitespace }.joined(separator: " ")
@@ -260,19 +262,34 @@ extension CastEdits {
     }
 
     /// Every use of the names the story does not have, in the words: where each starts.
-    func uses(in words: [TimedWord], people: [Person]) -> [String: [Double]] {
-        let all = missing(from: people).map { (name: $0, parts: Spelling.words($0)) }.filter { !$0.parts.isEmpty }
+    /// With `memo`, names looked for before in the same book are not looked for again.
+    func uses(in words: [TimedWord], people: [Person], memo: CastUses? = nil) -> [String: [Double]] {
+        let names = missing(from: people)
+        guard let memo else { return uses(of: names, in: words, people: people) }
+        return memo.found(CastUses.Key(names: names, loose: names.filter(loosely))) { uses(of: names, in: words, people: people) }
+    }
+
+    private func uses(of names: [String], in words: [TimedWord], people: [Person]) -> [String: [Double]] {
+        // As the words are read: "Mr. Vale" is looked for as Mr and Vale.
+        func parts(_ name: String) -> [String] { Spelling.words(name).flatMap { Spelling.words(Spelling.bare($0)) } }
+        let all = names.map { (name: $0, parts: parts($0)) }.filter { !$0.parts.isEmpty }
         guard !all.isEmpty else { return [:] }
         // A place or a thing is found in any case, and more than one of it: "the harbour", "two harbours".
         let loose = all.filter { loosely($0.name) }.map { (name: $0.name, parts: $0.parts.map { $0.lowercased() }) }
         // Those found in lower case beside someone of the same name.
         let others = people.flatMap(\.spellings.keys) + all.map(\.name).filter { !loosely($0) }
-        let apart = Dictionary(loose.compactMap { n in others.first { $0 != n.name && $0.caseInsensitiveCompare(n.name) == .orderedSame }.map { (n.name, Spelling.words($0)) } },
+        let apart = Dictionary(loose.compactMap { n in others.first { $0 != n.name && $0.caseInsensitiveCompare(n.name) == .orderedSame }.map { (n.name, parts($0)) } },
                                uniquingKeysWith: { a, _ in a })
         let names = all.filter { !loosely($0.name) }, looseFirsts = Set(loose.map(\.parts[0]))
         let firsts = Set(names.map(\.parts[0])), longest = (names + loose).map(\.parts.count).max() ?? 1
         var out: [String: [Double]] = [:]
+        // The first letters looked for: nearly every word of a book is put aside by its own.
+        var starts = [Bool](repeating: false, count: 128), plain = true
+        for p in firsts.union(looseFirsts) {
+            if let c = p.utf8.first, c < 128 { starts[Int(c)] = true; starts[Int(c ^ 32) & 127] = true } else { plain = false }
+        }
         for i in words.indices {
+            if plain, !Self.mayStart(words[i].text, starts) { continue }
             // "Jean-Paul's" is said as Jean and Paul.
             let here = Spelling.words(Spelling.bare(words[i].text))
             let low = loose.isEmpty ? [] : here.map { $0.lowercased() }
@@ -291,6 +308,17 @@ extension CastEdits {
             for n in loose where here.indices.contains(where: { Self.says(allLow[$0...], n.parts) && !theirs($0, n) }) { out[n.name, default: []].append(words[i].start) }
         }
         return out
+    }
+
+    /// False only when no name starting with one of these letters can be in the word.
+    private static func mayStart(_ word: String, _ starts: [Bool]) -> Bool {
+        var first: UInt8?
+        for c in word.utf8 {
+            // With a dash or a space in it, or an accent, it is read in full.
+            if c >= 128 || c == 45 || c <= 32 { return true }
+            if first == nil, (c | 32) &- 97 < 26 || c &- 48 < 10 { first = c }
+        }
+        return first.map { starts[Int($0)] } ?? false
     }
 
     /// These people and those the edits bring.
@@ -455,18 +483,51 @@ extension CastEdits {
     }
 }
 
+/// Where the names kept by hand are said, for one story and its words, so they are looked for once however often the map is made.
+public final class CastUses: @unchecked Sendable {
+    struct Key: Hashable { var names: [String], loose: [String] }
+    private let lock = NSLock()
+    private var kept: [Key: [String: [Double]]] = [:]
+    private var read: (listened: Listened, place: Double, book: CastBook)?
+
+    /// The words as lines, made once for a place.
+    func book(_ words: [TimedWord]?, _ listened: Listened, _ place: Double) -> CastBook {
+        lock.lock()
+        defer { lock.unlock() }
+        if let read, read.place == place, read.listened == listened { return read.book }
+        let new = CastBook(words: words, listened: listened, place: place)
+        read = (listened, place, new)
+        return new
+    }
+
+    /// How many times they were looked for.
+    private(set) var made = 0
+
+    public init() {}
+
+    func found(_ key: Key, _ look: () -> [String: [Double]]) -> [String: [Double]] {
+        lock.lock()
+        defer { lock.unlock() }
+        if let there = kept[key] { return there }
+        let new = look()
+        kept[key] = new
+        made += 1
+        return new
+    }
+}
+
 /// How long before the press a name counts as the one meant.
 let keptReach = 35.0
 
 /// Those the listener took out, to put back, by the name they had: not people, and anyone whose every line was taken out.
 /// `members` is everyone in Cast now. Only what was heard is told.
-public func castTakenOut(story: Story, listened: Listened, place: Double, edits: CastEdits, words: [TimedWord]?, members: [CastEntry]) -> [CastFixLine] {
+public func castTakenOut(story: Story, listened: Listened, place: Double, edits: CastEdits, words: [TimedWord]?, members: [CastEntry], memo: CastUses? = nil) -> [CastFixLine] {
     let cut = edits.lines.filter { f in f.to == nil && !members.contains { m in f.sources.contains { m.person.spellings[$0] != nil } } }
     guard !edits.hidden.isEmpty || !cut.isEmpty else { return [] }
     var whole = edits
     whole.hidden = []
     whole.lines.removeAll(where: cut.contains)
-    let all = castEntries(story, listened: listened, place: place, edits: whole, words: words, passages: false)
+    let all = castEntries(story.applying(whole, words: words, memo: memo), in: memo?.book(words, listened, place) ?? CastBook(words: words, listened: listened, place: place), edits: whole, passages: false)
     var seen = Set<String>(), out: [CastFixLine] = []
     for (fix, group) in edits.hidden.map({ (CastFix.hide($0), $0) }) + cut.map({ (CastFix.line($0), $0.sources) }) {
         guard let who = all.first(where: { p in group.contains { s in p.spellings.contains { $0.spelling == s } } }) else { continue }
@@ -484,10 +545,12 @@ extension CastLineFix {
 }
 
 /// The fixes that made this person what they are in Cast, newest first, in words made only from what was heard.
-public func castFixes(_ who: Person, story: Story, listened: Listened, place: Double, edits: CastEdits, words: [TimedWord]?) -> [CastFixLine] {
+public func castFixes(_ who: Person, story: Story, listened: Listened, place: Double, edits: CastEdits, words: [TimedWord]?, memo: CastUses = CastUses()) -> [CastFixLine] {
+    // The words are read once, however many fixes there are.
+    let book = memo.book(words, listened, place)
     let mine = Set(who.spellings.keys), lead = CastEdits.ordered(who).first
     func holders(_ e: CastEdits) -> [Person] {
-        castEntries(story, listened: listened, place: place, edits: e, words: words, passages: false).map(\.person)
+        castEntries(story.applying(e, words: words, memo: memo), in: book, edits: e, passages: false).map(\.person)
     }
     let now = holders(edits), heard = Heard(stretches: listened.upTo(place), place: place)
     func name(_ spelling: String) -> String { now.first { $0.spellings[spelling] != nil }?.name ?? spelling }

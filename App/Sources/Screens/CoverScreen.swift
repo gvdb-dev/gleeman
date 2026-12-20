@@ -15,6 +15,7 @@ struct CoverScreen: View {
     /// The place at the press of the button beside Mark, and when a name was last kept for one.
     @State private var whoAt = 0.0
     @State private var nameKept = false
+    @State private var notKept = false
     /// Set when a skip button was held, so letting go does not skip as well.
     @State private var held = false
     @State private var chapterJumps = 0
@@ -174,7 +175,7 @@ struct CoverScreen: View {
                     KeepSheet(model: model, book: book, place: whoAt, playing: player.isPlaying) { kept in
                         let at = whoAt
                         Task {
-                            await CastLoad.change(model, book) { kept.make(in: &$0, at: at, mark: nil) }
+                            guard await CastLoad.change(model, book, { kept.make(in: &$0, at: at, mark: nil) }) else { notKept = true; return }
                             nameKept = true
                             try? await Task.sleep(for: .seconds(1.5))
                             nameKept = false
@@ -362,6 +363,7 @@ struct CoverScreen: View {
         }
         .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle)
         .sensoryFeedback(.success, trigger: nameKept) { _, now in now }
+        .alert(CastLoad.notKept.title, isPresented: $notKept) { Button("OK") {} } message: { Text(CastLoad.notKept.message) }
         .accessibilityLabel(nameKept ? "Kept" : "What was that?").accessibilityHint("Keeps this place in the book map")
     }
 
@@ -597,7 +599,7 @@ struct ChapterList: View {
             .presentationDragIndicator(.visible)
             .task(id: "\(book.id) \(book.showCast.map(String.init) ?? "rule")") {
                 await WordsFromAudio.shared.flush(model, book.id)
-                castLoad = await CastLoad.load(folder: model.library.folder(for: book.id), listened: player.listened, place: player.place,
+                castLoad = await CastLoad.load(folder: model.library.folder(for: book.id), map: model.library.map(for: book.id), listened: player.listened, place: player.place,
                                                marks: model.openMarks, showCast: book.showCast, passages: false)
             }
         }

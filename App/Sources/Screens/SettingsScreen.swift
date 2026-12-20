@@ -190,7 +190,7 @@ struct SettingsScreen: View {
         .confirmationDialog("Stop linking \u{201C}\(unlinking?.name ?? "")\u{201D}?", isPresented: .init(get: { unlinking != nil }, set: { if !$0 { unlinking = nil } }), titleVisibility: .visible) {
             Button("Stop linking", role: .destructive) { if let folder = unlinking { Task { await model.unlink(folder); bytes = await model.storage() } } }
         } message: {
-            Text("Its books leave your library. The folder and its files are not touched, and your marks and places are kept.")
+            Text("Its books leave your library. The folder and its files are not touched, and your marks, places and book maps are kept.")
         }
         .onDisappear { model.player.settingsChanged() }
     }

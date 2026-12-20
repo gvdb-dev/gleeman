@@ -46,6 +46,22 @@ public struct Listened: Codable, Equatable, Sendable {
         add(from: 0, to: place)
     }
 
+    /// What was heard of books made into one: each with where it starts in the whole.
+    public static func joined(_ parts: [(listened: Listened, offset: Double)]) -> Listened {
+        var out = Listened()
+        out.opened = true
+        for part in parts { for s in part.listened.stretches { out.add(from: s.lowerBound + part.offset, to: s.upperBound + part.offset) } }
+        return out
+    }
+
+    /// What was heard of one part of a book taken apart, from the part's own start.
+    public func part(_ range: Range<Double>) -> Listened {
+        var out = Listened()
+        out.opened = true
+        for s in stretches { out.add(from: max(s.lowerBound, range.lowerBound) - range.lowerBound, to: min(s.upperBound, range.upperBound) - range.lowerBound) }
+        return out
+    }
+
     public static func read(_ url: URL) -> Listened? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(Listened.self, from: data)

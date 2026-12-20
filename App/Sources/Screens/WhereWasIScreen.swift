@@ -17,6 +17,8 @@ struct WhereWasIScreen: View {
     private static let soft = Color.secondary
     private static let line = Color(red: 0.769, green: 0.796, blue: 0.784)
 
+    @State private var allChanged = false
+
     var body: some View {
         let comeback = model.comeback
         VStack(alignment: .leading, spacing: 0) {
@@ -30,7 +32,11 @@ struct WhereWasIScreen: View {
             }
         }
         .background(Theme.ground)
-        .task(id: book.id) { await comeback.prepare(model, book) }
+        .task(id: book.id) {
+            comeback.asking = true
+            await comeback.prepare(model, book)
+        }
+        .onDisappear { comeback.asking = false }
     }
 
     private var header: some View {
@@ -70,16 +76,31 @@ struct WhereWasIScreen: View {
             if model.comeback.castOn, !catchUp.changed.isEmpty {
                 Text("What changed").font(.system(size: 12.5, weight: .semibold)).tracking(1).textCase(.uppercase).foregroundStyle(.secondary)
                     .padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 4)
-                VStack(spacing: 0) {
-                    ForEach(Array(catchUp.changed.enumerated()), id: \.offset) { index, change in
-                        changeRow(change, spelling: index < catchUp.changedPeople.count ? catchUp.changedPeople[index] : nil)
-                        if index < catchUp.changed.count - 1 { Divider() }
+                // With many, the first few: these stay at the top, and the thread under them must show too.
+                if catchUp.changed.count > 5, !allChanged {
+                    changes(catchUp, 4)
+                    Button { allChanged = true } label: {
+                        Text("Show all \(catchUp.changed.count)").font(.system(size: 14.5, weight: .semibold)).padding(.vertical, 8).contentShape(.rect)
                     }
+                    .buttonStyle(.plain).padding(.horizontal, 22)
+                } else if catchUp.changed.count > 5 {
+                    ScrollView { changes(catchUp, catchUp.changed.count) }.frame(height: 230)
+                } else {
+                    changes(catchUp, catchUp.changed.count)
                 }
-                .padding(.horizontal, 22)
             }
             Spacer().frame(height: 8)
         }
+    }
+
+    private func changes(_ catchUp: CatchUp, _ most: Int) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(catchUp.changed.prefix(most).enumerated()), id: \.offset) { index, change in
+                changeRow(change, spelling: index < catchUp.changedPeople.count ? catchUp.changedPeople[index] : nil)
+                if index < most - 1 { Divider() }
+            }
+        }
+        .padding(.horizontal, 22)
     }
 
     @ViewBuilder private func changeRow(_ change: Change, spelling: String?) -> some View {

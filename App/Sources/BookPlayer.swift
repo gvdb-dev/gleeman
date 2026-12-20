@@ -41,6 +41,8 @@ enum SleepLength: Equatable {
     private(set) var playLog = PlayLog()
     /// The stretches of the open book that were played, never including what a jump or skip passed over.
     private(set) var listened = Listened()
+    /// False while the open book's record could not be read.
+    @ObservationIgnored private var listenedWritable = true
     /// The book `playLog`, `listened`, the place and `heard` belong to, set with them.
     @ObservationIgnored private var recordsFor: UUID?
     /// Where the stretch being played now began, or was last counted to.
@@ -153,12 +155,15 @@ enum SleepLength: Equatable {
         kept.prune(now: .now)
         let start = min(saved.seconds, max(0, book.duration - 1))
         let record: Listened
-        if let read = Listened.read(library.folder(for: book.id).appending(path: Listened.fileName)) {
-            record = read
-        } else {
+        var writable = true
+        switch SavedFile.read(Listened.self, from: library.folder(for: book.id).appending(path: Listened.fileName)) {
+        case .kept(let read): record = read
+        case let found:
             var first = Listened()
             first.firstOpen(at: start)
             record = first
+            // What may still be there is not written over.
+            writable = found == .missing
         }
         // From here nothing waits until the book, its place and its records are all the new book's.
         self.book = book
@@ -167,6 +172,7 @@ enum SleepLength: Equatable {
         pausedAt = saved.saved
         playLog = kept
         listened = record
+        listenedWritable = writable
         recordsFor = book.id
         replayStopped = nil
         jumps.forget()
@@ -455,7 +461,7 @@ enum SleepLength: Equatable {
         let kept = playLog
         let record = listened
         let listenedFile = library.folder(for: book.id).appending(path: Listened.fileName)
-        try? record.write(to: listenedFile)
+        if listenedWritable { try? record.write(to: listenedFile) }
         try? await places.save(Place(seconds: place, heard: heard, saved: isPlaying ? .now : pausedAt), for: book.id)
         try? await playLogs.save(kept, for: book.id)
     }

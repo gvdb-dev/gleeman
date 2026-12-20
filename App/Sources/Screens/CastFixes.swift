@@ -91,19 +91,23 @@ struct NoteSheet: View {
     @State var note: String
     let save: (String) -> Void
     @FocusState private var focused: Bool
+    /// The note as it was, to tell whether there is anything to keep; nil once it is kept.
+    @State private var was: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("About \(name)").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
             TextField(hint, text: $note, axis: .vertical).font(.system(size: 16)).lineLimit(3...8).focused($focused)
                 .padding(14).background(Theme.card, in: .rect(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hair)).padding(.top, 12)
-            pill("Save", enabled: true) { save(note) }.padding(.top, 14)
+            pill("Save", enabled: true) { was = nil; save(note) }.padding(.top, 14)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 22).frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.ground)
         .presentationDetents([.medium, .large])
-        .onAppear { focused = true }
+        .onAppear { if was == nil { was = note }; focused = true }
+        // Swiped away, what was typed is kept too.
+        .onDisappear { if let was, was != note { save(note) } }
     }
 }
 

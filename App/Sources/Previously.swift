@@ -202,7 +202,7 @@ import Observation
         let music = Story.read(folder.appending(path: Story.fileName))?.music ?? false
         let pauses = await findReplayPauses(book: book, folder: folder, range: range)
         let cut = replayCut(range, pauses: pauses, files: book.files, music: music, startsAStretch: startsAStretch)
-        let words = HeardWords.read(folder.appending(path: HeardWords.fileName))?.words ?? []
+        let words = HeardWords.recent(folder.appending(path: HeardWords.fileName))?.words ?? []
         // The cut may run a moment past the place to end at a pause; the words lit never do.
         let end = min(cut.end, range.upperBound)
         let heard = words.filter { $0.start >= cut.start - 0.05 && $0.start < end }.sorted { $0.start < $1.start }

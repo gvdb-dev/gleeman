@@ -36,6 +36,8 @@ public struct CastEdits: Codable, Equatable, Sendable {
     public var when: [String: Date] = [:]
     /// What each join or split took the place of, by its key, so undoing it brings that back.
     var replaced: [String: CastReplaced] = [:]
+    /// How many entries of the file it was read from made no sense and were left out. Not kept.
+    public var dropped = 0
 
     public init(names: [String: String] = [:], merged: [[String]] = [], split: [[String]] = [], namedFrom: [[String]] = []) {
         self.names = names
@@ -48,20 +50,40 @@ public struct CastEdits: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        names = try c.decodeIfPresent([String: String].self, forKey: .names) ?? [:]
-        merged = try c.decodeIfPresent([[String]].self, forKey: .merged) ?? []
-        split = try c.decodeIfPresent([[String]].self, forKey: .split) ?? []
-        namedFrom = try c.decodeIfPresent([[String]].self, forKey: .namedFrom) ?? []
-        hidden = try c.decodeIfPresent([[String]].self, forKey: .hidden) ?? []
-        kept = try c.decodeIfPresent([CastKept].self, forKey: .kept) ?? []
-        known = try c.decodeIfPresent([String].self, forKey: .known) ?? []
-        lines = try c.decodeIfPresent([CastLineFix].self, forKey: .lines) ?? []
-        notes = try c.decodeIfPresent([String: String].self, forKey: .notes) ?? [:]
-        ties = try c.decodeIfPresent([CastTie].self, forKey: .ties) ?? []
-        kinds = try c.decodeIfPresent([String: String].self, forKey: .kinds)?.mapValues { MapKind(rawValue: $0) ?? .thing } ?? [:]
-        ideas = try c.decodeIfPresent([MapIdea].self, forKey: .ideas) ?? []
-        when = try c.decodeIfPresent([String: Date].self, forKey: .when) ?? [:]
-        replaced = try c.decodeIfPresent([String: CastReplaced].self, forKey: .replaced) ?? [:]
+        var dropped = 0
+        // Entry by entry, so one that makes no sense never hides the rest of the map.
+        func list<T: Decodable>(_ key: CodingKeys) -> [T] {
+            guard c.contains(key), (try? c.decodeNil(forKey: key)) != true else { return [] }
+            guard let all = try? c.decode([Entry<T>].self, forKey: key) else { dropped += 1; return [] }
+            dropped += all.count { $0.value == nil }
+            return all.compactMap(\.value)
+        }
+        func named<T: Decodable>(_ key: CodingKeys) -> [String: T] {
+            guard c.contains(key), (try? c.decodeNil(forKey: key)) != true else { return [:] }
+            guard let all = try? c.decode([String: Entry<T>].self, forKey: key) else { dropped += 1; return [:] }
+            dropped += all.values.count { $0.value == nil }
+            return all.compactMapValues(\.value)
+        }
+        names = named(.names)
+        merged = list(.merged)
+        split = list(.split)
+        namedFrom = list(.namedFrom)
+        hidden = list(.hidden)
+        kept = list(.kept)
+        known = list(.known)
+        lines = list(.lines)
+        notes = named(.notes)
+        ties = list(.ties)
+        kinds = (named(.kinds) as [String: String]).mapValues { MapKind(rawValue: $0) ?? .thing }
+        ideas = list(.ideas)
+        when = named(.when)
+        replaced = named(.replaced)
+        self.dropped = dropped
+    }
+
+    private struct Entry<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) throws { value = try? T(from: decoder) }
     }
 
     /// The people with the edits made: names kept by hand join first, then merges, splits, single lines, those taken out, and names.
@@ -110,6 +132,23 @@ public struct CastEdits: Codable, Equatable, Sendable {
             person.name = displayName(person.spellings)
             out = out.indices.filter { !gone.contains($0) }.map { out[$0] }
             out.append(person)
+        }
+        // "Paris" kept as a place is one beside Paris Hale, who is mostly called something else.
+        let own = Set(kept.map(\.spelling) + known)
+        for i in out.indices {
+            let total = out[i].spellings.values.reduce(0) { $0 &+ $1 }
+            for s in Self.ordered(out[i]) where own.contains(s) {
+                guard let kind = kinds[s], out[i].spellings.contains(where: { kinds[$0.key] != kind }), out[i].spellings[s]! * 2 < total else { continue }
+                let (part, rest) = take([s], from: out[i])
+                guard let rest else { continue }
+                var place = part
+                place.id = nextID
+                nextID += 1
+                place.nameFrom = nil
+                place.name = displayName(place.spellings)
+                out[i] = rest
+                out.append(place)
+            }
         }
         for from in namedFrom {
             guard let first = from.first, let i = out.firstIndex(where: { $0.spellings[first] != nil }) else { continue }
@@ -284,6 +323,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
     }
 
     public func write(to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(self).write(to: url, options: .atomic)
     }
 }
@@ -292,15 +332,11 @@ extension Story {
     /// The story with the listener's cast edits made: its people edited, and each scene's people and the links made again
     /// from the edited people's mentions.
     /// With `words`, a name kept by hand has every use of it there.
-    public func applying(_ edits: CastEdits, words: [TimedWord]? = nil) -> Story {
+    public func applying(_ edits: CastEdits, words: [TimedWord]? = nil, memo: CastUses? = nil) -> Story {
         guard edits != CastEdits() else { return self }
         var out = self
-        out.people = edits.apply(to: people, uses: words.map { edits.uses(in: $0, people: people) } ?? [:])
-        out.scenes = scenes.map { scene in
-            var s = scene
-            s.people = Story.named(out.people, from: scene.start, to: scene.end)
-            return s
-        }
+        out.people = edits.apply(to: people, uses: words.map { edits.uses(in: $0, people: people, memo: memo) } ?? [:])
+        out.scenes = Story.peopled(scenes, by: out.people)
         out.links = Story.links(out.scenes)
         return out
     }
@@ -472,7 +508,7 @@ struct CastBook {
                 lines[i].keeps.append(keep)
             } else {
                 if let i { lines.remove(at: i) }
-                lines.append(CastPassage(at: k, text: near?.text ?? "", range: near?.range ?? max(0, k - 10)...(k + 2), keeps: [keep]))
+                lines.append(CastPassage(at: k, text: near?.text ?? "", range: near?.range ?? max(0, k - 10)...max(0, k + 2), keeps: [keep]))
             }
         }
         return lines.sorted { $0.at > $1.at }
@@ -552,11 +588,11 @@ func castEntries(_ edited: Story, in book: CastBook, edits: CastEdits, passages:
     var people = edited.people
     let said = people.map { book.mentions($0) }
     for i in people.indices { people[i].name = heardName(people[i], said[i], book: book) }
-    let times = said.map { $0.map(\.t) }
+    let times = said.map { $0.map(\.t).sorted() }
     var shared = [[Int: Int]](repeating: [:], count: people.count), met = [[Int: Double]](repeating: [:], count: people.count)
     for scene in edited.scenes {
         let end = min(scene.end, place)
-        let inIt = people.indices.compactMap { i in times[i].first { $0 >= scene.start - 0.001 && $0 <= end + 0.001 }.map { (i, $0) } }
+        let inIt = people.indices.compactMap { i in Story.first(times[i], from: scene.start, to: end).map { (i, $0) } }
         for (a, ta) in inIt {
             for (b, tb) in inIt where b != a {
                 shared[a][b, default: 0] += 1

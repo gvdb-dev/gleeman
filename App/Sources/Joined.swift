@@ -8,11 +8,27 @@ extension Model {
         var all: [CastEdits] = []
         for book in books {
             await CastLoad.settled(book.id)
-            switch SavedFile.read(CastEdits.self, from: library.folder(for: book.id).appending(path: CastEdits.fileName)) {
+            switch SavedFile.read(CastEdits.self, from: library.map(for: book.id)) {
             case .kept(let edits): all.append(edits)
             case .missing: all.append(CastEdits())
             case .unreadable: return nil
             }
+        }
+        return all
+    }
+
+    /// What was heard of each of these, and its words, as their files have them.
+    private func heardOf(_ books: [Book]) async -> [(listened: Listened, words: HeardWords?)] {
+        var all: [(listened: Listened, words: HeardWords?)] = []
+        for book in books {
+            await WordsFromAudio.shared.letGo(self, book.id)
+            let folder = library.folder(for: book.id), place = await places.place(for: book.id).seconds
+            all.append(await Task.detached {
+                // One from before this was kept: what is before its place was heard.
+                var first = Listened()
+                first.firstOpen(at: place)
+                return (Listened.read(folder.appending(path: Listened.fileName)) ?? first, HeardWords.read(folder.appending(path: HeardWords.fileName)))
+            }.value)
         }
         return all
     }
@@ -27,10 +43,6 @@ extension Model {
             importProblem = ("These files could not be joined", "Two of them have the same file name.")
             return
         }
-        guard let edits = await castEdits(of: found) else {
-            importProblem = ("These files could not be joined", "The book map of one of them could not be read. Nothing was changed.")
-            return
-        }
         let wasOpen = player.book.map { open in found.contains { $0.id == open.id } } ?? false
         if wasOpen { await player.close() }
         // Files played end to end need their exact lengths.
@@ -40,13 +52,19 @@ extension Model {
             if library.hasAudio(part), let read = try? await AVBookReader(precise: true).read(file), read.duration > 0 { part.files[0].duration = read.duration }
             parts.append(part)
         }
+        // Read last, so a change made while the files were looked at is in it.
+        guard let edits = await castEdits(of: found) else {
+            importProblem = ("These files could not be joined", "The book map of one of them could not be read. Nothing was changed.")
+            if wasOpen, let open = found.first(where: library.hasAudio) { await player.open(open) }
+            return
+        }
+        let listening = await heardOf(parts)
         let id = parts[0].id, joined = Joining.join(parts, id: id), offsets = Joining.offsets(parts), files = FileManager.default, home = library.folder(for: id)
         // Names, places and ideas kept by hand come first: nothing else is changed until they are safe in the whole.
         let kept = CastEdits.joined(zip(parts, edits).map { ($1, offsets[$0.id] ?? 0) })
         if kept != CastEdits() {
             do {
-                try files.createDirectory(at: home, withIntermediateDirectories: true)
-                try kept.write(to: home.appending(path: CastEdits.fileName))
+                try kept.write(to: library.map(for: id))
             } catch {
                 await log.write("cast edit failed", ["why": "joining: \(error)"])
                 importProblem = ("These files could not be joined", "Their book map could not be saved. Nothing was changed.")
@@ -73,15 +91,27 @@ extension Model {
             try? await marks.transfer(from: part.id) { Joining.moved($0, into: id, by: offset) }
             for file in part.files { try? files.moveItem(at: from.appending(path: file.name), to: home.appending(path: file.name)) }
             if !files.fileExists(atPath: home.appending(path: "cover.jpg").path) { try? files.moveItem(at: from.appending(path: "cover.jpg"), to: home.appending(path: "cover.jpg")) }
-            // A map that did not make sense once was put aside: it is kept.
-            for name in (try? files.contentsOfDirectory(atPath: from.path)) ?? [] where name.hasPrefix(CastEdits.fileName + ".damaged") {
-                try? files.moveItem(at: from.appending(path: name), to: home.appending(path: name))
-            }
             try? files.removeItem(at: from)
         }
+        // What was heard, and its words, moved on by where each part starts. The people are found again in the whole.
+        try? Listened.joined(zip(parts, listening).map { ($1.listened, offsets[$0.id] ?? 0) }).write(to: home.appending(path: Listened.fileName))
+        let words = HeardWords.joined(zip(parts, listening).map { ($1.words, $0.chapters, $0.duration) }, chapters: joined.chapters, duration: joined.duration)
+        try? words?.write(to: home.appending(path: HeardWords.fileName))
+        try? files.removeItem(at: home.appending(path: Story.fileName))
         for told in extensions.onRemade { await told(self, parts.map(\.id), [joined]) }
         try? await library.replace(parts.map(\.id), with: [joined])
         for part in parts { forgetCover(part.id) }
+        // The parts' own maps are in the whole's now. One put aside for making no sense is kept with it.
+        let maps = library.map(for: id).deletingLastPathComponent()
+        for part in parts where part.id != id {
+            let from = library.map(for: part.id).deletingLastPathComponent()
+            for name in (try? files.contentsOfDirectory(atPath: from.path)) ?? [] where name.hasPrefix(CastEdits.fileName + ".damaged") {
+                try? files.createDirectory(at: maps, withIntermediateDirectories: true)
+                try? files.moveItem(at: from.appending(path: name), to: maps.appending(path: name))
+            }
+            try? files.removeItem(at: from)
+        }
+        if words != nil { StoryService.shared.ask(self, joined, .ended) }
         await log.write("books joined", ["files": String(joined.files.count)])
         await refresh()
         if wasOpen, library.hasAudio(joined) { await player.open(joined) }
@@ -91,12 +121,14 @@ extension Model {
     /// Makes a book for each file of a book of several. Places and marks go to the file they were in.
     func split(_ book: Book) async {
         guard let book = await library.book(book.id), book.files.count > 1 else { return }
-        guard let kept = await castEdits(of: [book])?.first else {
-            importProblem = ("This book could not be taken apart", "Its book map could not be read. Nothing was changed.")
-            return
-        }
         let wasOpen = player.book?.id == book.id
         if wasOpen { await player.close() }
+        guard let kept = await castEdits(of: [book])?.first else {
+            importProblem = ("This book could not be taken apart", "Its book map could not be read. Nothing was changed.")
+            if wasOpen, library.hasAudio(book) { await player.open(book) }
+            return
+        }
+        let listening = await heardOf([book])[0]
         var ids = [book.id]
         for file in book.files.dropFirst() {
             // A file that was a book of its own before gets its old identity back.
@@ -113,7 +145,10 @@ extension Model {
                 return low < high ? (low - start)...(high - start) : nil
             }
             let here = index == at.file && place.seconds > 0
-            try? await places.save(Place(seconds: here ? at.seconds : 0, heard: heard, saved: place.saved), for: ids[index])
+            // A part heard already stands where it was heard to, so its map is not empty.
+            let reached = listening.listened.part(start..<end).stretches.last?.upperBound ?? 0
+            // A moment older than the part being listened to, so joined again the place is in that one.
+            try? await places.save(Place(seconds: here ? at.seconds : reached, heard: heard, saved: here ? place.saved : place.saved.addingTimeInterval(-1)), for: ids[index])
             if here { parts[index].lastPlayed = book.lastPlayed }
         }
         // The whole book's log is in whole-book seconds, which mean nothing in a part: each part starts afresh.
@@ -133,14 +168,27 @@ extension Model {
             do {
                 for index in parts.indices.reversed() {
                     let start = book.offset(ofFile: index)
-                    try kept.part(start..<(index == parts.count - 1 ? .infinity : start + parts[index].duration)).write(to: library.folder(for: ids[index]).appending(path: CastEdits.fileName))
+                    var mine = kept.part(start..<(index == parts.count - 1 ? .infinity : start + parts[index].duration))
+                    // A map kept from when the file was a book of its own stays.
+                    let url = library.map(for: ids[index])
+                    if index > 0, case .kept(let there) = SavedFile.read(CastEdits.self, from: url) { mine = CastEdits.joined([(there, 0), (mine, 0)]) }
+                    try mine.write(to: url)
                 }
             } catch { await log.write("cast edit failed", ["why": "taking apart: \(error)"]) }
         }
+        for index in parts.indices {
+            let start = book.offset(ofFile: index), range = start..<(start + parts[index].duration), folder = library.folder(for: ids[index])
+            try? listening.listened.part(range).write(to: folder.appending(path: Listened.fileName))
+            try? files.removeItem(at: folder.appending(path: HeardWords.fileName))
+            try? listening.words?.part(range, of: book.chapters, duration: book.duration, chapters: parts[index].chapters)?.write(to: folder.appending(path: HeardWords.fileName))
+        }
+        try? files.removeItem(at: home.appending(path: Story.fileName))
         for told in extensions.onRemade { await told(self, [book.id], parts) }
         try? await library.replace([book.id], with: parts)
         forgetCover(book.id)
         await log.write("book split", ["files": String(parts.count)])
+        // One after another: each is a while's work on a long part.
+        if listening.words != nil { Task { for part in parts { await StoryService.shared.rebuild(self, part, .ended) } } }
         await refresh()
         if wasOpen, library.hasAudio(parts[at.file]) { await player.open(parts[at.file]) }
         await refreshMarks()

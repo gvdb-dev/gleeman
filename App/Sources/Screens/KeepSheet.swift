@@ -72,7 +72,7 @@ struct KeepSheet: View {
 
     private var banner: String {
         if let mark { return mark.text.isEmpty ? "Mark: \(castPlaceWords(place, in: book))" : "\u{201C}\(mark.text)\u{201D}" }
-        return "Place kept: \(castPlaceWords(place, in: book)).\(playing ? " The book plays on." : "")"
+        return castPlaceWords(place, in: book) + (playing ? ". The book plays on." : "")
     }
 
     // MARK: One tap
@@ -281,11 +281,11 @@ struct KeepSheet: View {
         let records = await Comeback.records(model, book), folder = model.library.folder(for: book.id), place = place, mark = mark
         let marks = (try? await model.marks.marks(for: book.id)) ?? []
         // A mark may be from further on than the place, when listening again: its ideas are still its own.
-        let load = await CastLoad.load(folder: folder, listened: records.listened, place: max(place + 0.01, records.place), marks: marks, showCast: true, passages: false)
+        let load = await CastLoad.load(folder: folder, map: model.library.map(for: book.id), listened: records.listened, place: max(place + 0.01, records.place), marks: marks, showCast: true, passages: false)
         let memory = WordsFromAudio.shared.held(book.id), reach = mark.map { $0.end - $0.start + 0.5 } ?? 30, at = mark.map { $0.end + 0.01 } ?? place
         let found = await Task.detached { () -> (heard: [JustHeard], words: [TimedWord]) in
-            guard let words = memory?.words ?? HeardWords.read(folder.appending(path: HeardWords.fileName))?.words else { return ([], []) }
-            let people = load.story.applying(load.edits, words: words).people
+            guard let words = memory?.words ?? HeardWords.recent(folder.appending(path: HeardWords.fileName))?.words else { return ([], []) }
+            let people = load.story.applying(load.edits, words: words, memo: load.uses).people
             return (justHeard(words, people: people, shown: Dictionary(load.members.map { ($0.person.id, $0.person.name) }, uniquingKeysWith: { a, _ in a }),
                               listened: records.listened, place: at, within: reach), words.filter { $0.start < place })
         }.value

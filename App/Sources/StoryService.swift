@@ -19,6 +19,8 @@ import GleemanKit
     private var doneSeen: [UUID: Set<Int>] = [:]
     /// When each book's story was last made, while the app has been running.
     private var lastMade: [UUID: Date] = [:]
+    /// The books whose story waits for the battery, the heat or the name model.
+    private var waits: [UUID: Task<Void, Never>] = [:]
     /// True once the name model is on this phone.
     private var namesReady = false
 
@@ -45,6 +47,29 @@ import GleemanKit
         return task
     }
 
+    /// A book with words and no story, or one made the old way, gets its story when it is opened: its words may have been finished
+    /// by a Gleeman from before stories, and nothing else would ask.
+    func opened(_ model: Model, _ book: Book) {
+        let folder = model.library.folder(for: book.id)
+        Task {
+            let due = await Task.detached {
+                guard FileManager.default.fileExists(atPath: folder.appending(path: HeardWords.fileName).path) else { return false }
+                return (Story.read(folder.appending(path: Story.fileName))?.version ?? 0) < Story.currentVersion
+            }.value
+            if due { ask(model, book, .ended) }
+        }
+    }
+
+    /// Asks again in a while for a story that had to wait.
+    private func later(_ model: Model, _ id: UUID, _ why: StoryRebuild.Ask) {
+        guard waits[id] == nil else { return }
+        waits[id] = Task {
+            try? await Task.sleep(for: .seconds(300))
+            waits[id] = nil
+            if let book = await model.library.book(id) { ask(model, book, why) }
+        }
+    }
+
     /// Asks for the book's story, and returns when the making it asked for is over.
     func rebuild(_ model: Model, _ book: Book, _ why: StoryRebuild.Ask) async {
         await ask(model, book, why).value
@@ -68,8 +93,10 @@ import GleemanKit
 
     private func once(_ model: Model, _ book: Book, _ why: StoryRebuild.Ask) async {
         // The same rule as the making of the words: a whole book's story is half a minute of work.
+        let ask = why
         if let why = model.readAlong.waiting(for: book) {
             await model.log.write("story waits", ["why": why])
+            later(model, book.id, ask)
             return
         }
         let folder = model.library.folder(for: book.id)
@@ -106,6 +133,7 @@ import GleemanKit
         if !namesReady { namesReady = await prepareNames() }
         guard namesReady else {
             await model.log.write("story waits", ["why": "name model not ready"])
+            later(model, book.id, why)
             return
         }
         // For a book whose EPUB is lined up, the names take the EPUB's spellings.
@@ -132,26 +160,34 @@ import GleemanKit
             }
         }
         let words = heard.words, lined = epub
-        let made: Result<(story: Story, spellings: Bool), Error> = await Task.detached {
-            var hits = StoryNames.hits(in: StoryNames.lines(words)), spellings = false
+        let made: Result<(story: Story, spellings: Bool, changed: [String: String]), Error> = await Task.detached {
+            var hits = StoryNames.hits(in: StoryNames.lines(words)), spellings = false, changed: [String: String] = [:]
             if let lined, let text = try? BookText(epub: lined.url) {
+                let heardAs = hits
                 hits = correctSpellings(hits, text: text, map: lined.map)
+                changed = respellings(heardAs, hits)
                 spellings = true
             }
             var story = Story.build(words: words, hits: hits, chapters: chapters, music: music.music, musicMeasured: music.measured)
             story.madeOver = heard.made(chapters: chapters, duration: duration)
             do {
                 try story.write(to: storyURL)
-                return .success((story, spellings))
+                return .success((story, spellings, changed))
             } catch {
                 return .failure(error)
             }
         }.value
         switch made {
-        case .success(let (story, spellings)):
+        case .success(let (story, spellings, changed)):
             doneSeen[book.id] = heard.done
             lastMade[book.id] = .now
             model.storyMade(book.id, kind: story.kind)
+            // What the listener kept goes with a name to its spelling in the book.
+            if !changed.isEmpty {
+                let url = model.library.map(for: book.id)
+                let moves = await Task.detached { let edits = CastEdits.read(url); return edits.following(changed, people: story.people) != edits }.value
+                if moves { await CastLoad.change(model, book) { $0 = $0.following(changed, people: story.people) } }
+            }
             if epub != nil, !spellings { await model.log.write("spellings skipped", ["why": "the EPUB could not be read"]) }
             await model.log.write("story made", ["why": why == .ended ? "making ended" : "words made", "words": String(story.madeFrom), "people": String(story.people.count), "scenes": String(story.scenes.count),
                                                  "links": String(story.links.count), "kind": story.kind.rawValue, "music": String(story.music),

@@ -136,6 +136,26 @@ extension CastEdits {
         return out
     }
 
+    /// The edits after the book's own text gave some names another spelling (`respellings`): they go to the new one, where the old is
+    /// no one's any more.
+    public func following(_ new: [String: String], people: [Person]) -> CastEdits {
+        let have = Set(people.flatMap(\.spellings.keys))
+        var all = Set(known)
+        all.formUnion(kept.map(\.spelling))
+        all.formUnion(names.keys)
+        all.formUnion(notes.keys)
+        all.formUnion(kinds.keys)
+        for t in ties { all.formUnion([t.a, t.b]) }
+        for f in lines { all.formUnion(f.sources); if let to = f.to { all.insert(to) } }
+        for groups in [merged, split, namedFrom, hidden] { all.formUnion(groups.joined()) }
+        var moved: [String: String] = [:]
+        for old in all where !have.contains(old) {
+            let now = new[old] ?? Spelling.words(old).map { new[$0] ?? $0 }.joined(separator: " ")
+            if now != old, have.contains(now) { moved[old] = now }
+        }
+        return respelled(moved)
+    }
+
     /// The same edits with some spellings, or ideas' keys, written another way.
     private func respelled(_ new: [String: String]) -> CastEdits {
         guard !new.isEmpty else { return self }
@@ -184,7 +204,8 @@ extension CastEdits {
             }
             for idea in more.ideas {
                 if let same = out.idea(named: idea.name), let i = out.ideas.firstIndex(where: { $0.id == same.id }) {
-                    out.ideas[i].moments += idea.moments
+                    // Never twice: a join cut short is made again over what it had done.
+                    out.ideas[i].moments += idea.moments.filter { !out.ideas[i].moments.contains($0) }
                     keys[idea.key] = same.key
                 } else {
                     var idea = idea
@@ -207,10 +228,10 @@ extension CastEdits {
             out.split += more.split.filter { !out.split.contains($0) }
             out.namedFrom += more.namedFrom.filter { !out.namedFrom.contains($0) }
             out.hidden += more.hidden.filter { !out.hidden.contains($0) }
-            out.kept += more.kept
+            out.kept += more.kept.filter { !out.kept.contains($0) }
             out.known += more.known.filter { !out.known.contains($0) }
-            out.lines += more.lines
-            out.notes.merge(more.notes) { a, b in a == b ? a : a + "\n" + b }
+            out.lines += more.lines.filter { !out.lines.contains($0) }
+            out.notes.merge(more.notes) { a, b in a == b || a.hasSuffix("\n" + b) ? a : a + "\n" + b }
             for t in more.ties {
                 if !out.ties.contains(where: { Set([$0.a, $0.b]) == Set([t.a, t.b]) }) { out.ties.append(t) }
             }
@@ -269,8 +290,8 @@ let sameMoment = 60.0
 /// linked to each other. Without `showPeople` the people the app found are left out; those the listener kept stay.
 /// Only what was heard, before the place.
 public func bookMap(_ story: Story, listened: Listened, place: Double, edits: CastEdits, words: [TimedWord]?, marks: [Mark] = [], showPeople: Bool = true,
-                    passages: Bool = true) -> [CastEntry] {
-    let edited = story.applying(edits, words: words), book = CastBook(words: words, listened: listened, place: place)
+                    passages: Bool = true, memo: CastUses? = nil) -> [CastEntry] {
+    let edited = story.applying(edits, words: words, memo: memo), book = memo?.book(words, listened, place) ?? CastBook(words: words, listened: listened, place: place)
     var all = castEntries(edited, in: book, edits: edits, passages: passages)
     if !showPeople {
         let known = Set(edits.known)
@@ -306,7 +327,7 @@ public func bookMap(_ story: Story, listened: Listened, place: Double, edits: Ca
                 // The listener was there when they kept it, whether or not they had listened up to it.
                 guard m.at < place else { later = true; continue }
                 let near = book.spoken(at: m.at)
-                out.append(CastPassage(at: m.at, text: near?.text ?? "", range: near?.range ?? max(0, m.at - 10)...(m.at + 2), keeps: [CastKept(at: m.at, spelling: idea.key)], moment: m))
+                out.append(CastPassage(at: m.at, text: near?.text ?? "", range: near?.range ?? max(0, m.at - 10)...max(0, m.at + 2), keeps: [CastKept(at: m.at, spelling: idea.key)], moment: m))
             }
         }
         return out.isEmpty && later ? nil : out.sorted { $0.at < $1.at }

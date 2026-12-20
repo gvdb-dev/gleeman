@@ -59,7 +59,11 @@ import SwiftUI
             guard !book.files.isEmpty else { return nil }
             return AnyView(WordsFromAudioCard(model: model, book: book, words: shared))
         }
-        extensions.onOpen.append { model, book in shared.opened(model, book) }
+        extensions.onOpen.append { model, book in
+            shared.opened(model, book)
+            if let book { StoryService.shared.opened(model, book) }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { _ in HeardWords.forget() }
     }
 
     private func file(_ model: Model, _ book: UUID) -> URL { model.library.folder(for: book).appending(path: HeardWords.fileName) }
@@ -161,6 +165,12 @@ import SwiftUI
     func flush(_ model: Model, _ id: UUID) async {
         writeNow(model, id)
         _ = try? await writes[id]?.value
+    }
+
+    /// Lets go of a book's words once its file has them, as the file is about to be another's: books joined, or taken apart.
+    func letGo(_ model: Model, _ id: UUID) async {
+        await flush(model, id)
+        forget(model, id)
     }
 
     /// Writes every book's words not yet written: when the app goes to the background.

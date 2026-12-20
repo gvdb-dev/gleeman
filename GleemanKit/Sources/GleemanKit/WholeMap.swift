@@ -20,8 +20,13 @@ public struct MapLine: Sendable, Hashable {
     public var strength: Double
     /// What the listener said they are, read from the side it was said of.
     public var label: String?
+    /// The same, read from each end.
+    var labels: [Int: String] = [:]
     /// Among the two strongest of either, or named: drawn without a tap.
     public var strong = false
+
+    /// The word on it, read from this one's side where they are at an end of it.
+    public func word(from id: Int?) -> String? { id.flatMap { labels[$0] } ?? label }
 
     public func joins(_ id: Int) -> Bool { a == id || b == id }
     public func other(_ id: Int) -> Int { a == id ? b : a }
@@ -36,9 +41,10 @@ public func mapLines(among entries: [CastEntry]) -> [MapLine] {
             let pair = [min(e.id, o.id), max(e.id, o.id)]
             if let i = at[pair] {
                 if o.mine, o.label != nil { out[i].label = o.label } else if out[i].label == nil { out[i].label = o.label }
+                out[i].labels[e.id] = o.label
             } else {
                 at[pair] = out.count
-                out.append(MapLine(a: pair[0], b: pair[1], strength: Double(o.scenes) / (o.moments == nil ? 3 : 1), label: o.label))
+                out.append(MapLine(a: pair[0], b: pair[1], strength: Double(o.scenes) / (o.moments == nil ? 3 : 1), label: o.label, labels: o.label.map { [e.id: $0] } ?? [:]))
             }
         }
     }
@@ -60,7 +66,7 @@ public struct WholeMap: Sendable {
     public private(set) var nodes: [MapNode] = []
     public private(set) var lines: [MapLine] = []
     /// So many that the least heard are dots, and names wait for room.
-    public var crowded: Bool { nodes.count > 24 }
+    public private(set) var crowded = false
     /// How many there are of what was asked for, shown or not.
     public private(set) var total = 0
 
@@ -70,20 +76,29 @@ public struct WholeMap: Sendable {
     /// How many show before the listener asks for everyone, and how many of the people heard most show however much was kept.
     private static let few = 16, people = 8
 
-    /// `place` is how far the listener is: what they kept further on is not among what they kept here.
-    public init(_ entries: [CastEntry], kind: MapKind?, everyone: Bool, place: Double = .infinity) {
+    /// How much of the map one sign with its name needs: with less for each, they are drawn small.
+    private static let room = 7700.0
+
+    /// `place` is how far the listener is: what they kept further on is not among what they kept here. `known` are the names they kept
+    /// in another part of a book taken apart.
+    public init(_ entries: [CastEntry], kind: MapKind?, everyone: Bool, place: Double = .infinity, known: Set<String> = [], size: CGSize = CGSize(width: 400, height: 520)) {
         let all = entries.filter { kind == nil || $0.person.kind == kind }, ids = Set(all.map(\.id))
         total = all.count
-        func own(_ e: CastEntry) -> Bool { e.person.kind != .person || e.person.kept.contains { $0.at <= place + 1 } }
+        func own(_ e: CastEntry) -> Bool { e.person.kind != .person || e.person.kept.contains { $0.at <= place + 1 } || !known.isDisjoint(with: e.person.spellings.keys) }
         let found = all.filter { e in !own(e) && e.linked.contains { ids.contains($0.id) } }.sorted { ($0.count, $1.id) > ($1.count, $0.id) }
         let kept = all.filter(own)
-        var shown = kept + (everyone ? found : Array(found.prefix(max(Self.people, Self.few - kept.count))))
-        // Linked only to someone who does not show: in the list, with the rest.
-        while true {
-            let here = Set(shown.map(\.id)), left = shown.filter { e in own(e) || e.linked.contains { here.contains($0.id) } }
-            if left.count == shown.count { break }
-            shown = left
+        func linked(_ some: [CastEntry]) -> [CastEntry] {
+            var shown = kept + some
+            // Linked only to someone who does not show: in the list, with the rest.
+            while true {
+                let here = Set(shown.map(\.id)), left = shown.filter { e in own(e) || e.linked.contains { here.contains($0.id) } }
+                if left.count == shown.count { return shown }
+                shown = left
+            }
         }
+        var shown = linked(everyone ? found : Array(found.prefix(max(Self.people, Self.few - kept.count))))
+        // The ones heard most linked only to those heard little: everyone, rather than nobody.
+        if shown.isEmpty { shown = linked(found) }
         shown.sort { ($0.count, $1.id) > ($1.count, $0.id) }
         lines = mapLines(among: shown)
         let joined = Set(lines.flatMap { [$0.a, $0.b] })
@@ -91,15 +106,20 @@ public struct WholeMap: Sendable {
         allLinked = shown.allSatisfy { joined.contains($0.id) }
         let most = Double(max(1, shown.filter { $0.person.kind != .idea }.map(\.count).max() ?? 1)), mostIdea = Double(max(1, shown.filter { $0.person.kind == .idea }.map(\.count).max() ?? 1))
         // Many are drawn small, the least heard as dots.
-        let (least, range) = shown.count > 24 ? (6.0, 15.0) : (15.0, 12.0)
+        let small = shown.count > max(Self.few, min(24, Int(size.width * size.height / Self.room)))
+        crowded = small
+        let (least, range) = small ? (6.0, 15.0) : (15.0, 12.0)
         nodes = shown.map { e in
             let idea = e.person.kind == .idea, share = (Double(e.count) / (idea ? mostIdea : most)).squareRoot()
             let r = least + range * min(1, share)
-            return MapNode(id: e.id, name: e.person.name, kind: e.person.kind, radius: e.person.kind == .person ? r : max(shown.count > 24 ? 12 : idea ? 15 : 13, r * (idea ? 0.85 : 1)), keys: CastEdits.ordered(e.person))
+            return MapNode(id: e.id, name: e.person.name, kind: e.person.kind, radius: e.person.kind == .person ? r : max(small ? 12 : idea ? 15 : 13, r * (idea ? 0.85 : 1)), keys: CastEdits.ordered(e.person))
         }
     }
 
     // MARK: Where everything goes
+
+    /// How many points less on each other are worth moving for.
+    fileprivate static let better = 6.0
 
     /// Where each was, to be kept: by spelling, as shares of the width and height.
     public func saved(_ spots: [Int: CGPoint]) -> [String: CGPoint] {
@@ -110,16 +130,22 @@ public struct WholeMap: Sendable {
     /// With `before`, everything stays about where it was and only what is new finds a place.
     public func spots(in size: CGSize, before: [String: CGPoint] = [:]) -> [Int: CGPoint] {
         guard !nodes.isEmpty, size.width > 80, size.height > 80 else { return [:] }
+        // One alone is in the middle.
+        if nodes.count == 1 { return [nodes[0].id: CGPoint(x: 0.5, y: 0.5)] }
         let old = nodes.map { n in n.keys.lazy.compactMap { before[$0] }.first }
         var layout = MapLayout(self, in: size)
         let known = old.compactMap(\.self).count
         if known == nodes.count {
             // Nobody new: nothing moves, unless they have grown onto each other or the map is another size.
             layout.start(from: old)
-            if layout.part() < 4 { return Dictionary(uniqueKeysWithValues: zip(nodes, old).map { ($0.id, $1!) }) }
+            let was = layout.over(), moved = layout.part()
+            // Not everything asked for always fits: what was settled for stays, unless it gets better.
+            if moved < 4 || layout.over() > was - Self.better { return Dictionary(zip(nodes, old).map { ($0.id, $1!) }, uniquingKeysWith: { a, _ in a }) }
+            layout.finish()
         } else if known * 2 >= nodes.count {
             layout.start(from: old)
             layout.settle(gently: true)
+            layout.finish()
         } else {
             var random = MapRandom(seed: 41), best: (score: Double, layout: MapLayout)?
             for _ in 0..<(nodes.count <= 20 ? 48 : nodes.count <= 45 ? 16 : 5) {
@@ -132,8 +158,10 @@ public struct WholeMap: Sendable {
             }
             guard let best else { return [:] }
             layout = best.layout
+            layout.finish()
         }
-        return Dictionary(uniqueKeysWithValues: nodes.indices.map { (nodes[$0].id, CGPoint(x: layout.x[$0] / size.width, y: layout.y[$0] / size.height)) })
+        if Task.isCancelled { return [:] }
+        return Dictionary(nodes.indices.map { (nodes[$0].id, CGPoint(x: layout.x[$0] / size.width, y: layout.y[$0] / size.height)) }, uniquingKeysWith: { a, _ in a })
     }
 
     // MARK: Names
@@ -229,11 +257,12 @@ private struct MapLayout {
         // In a crowd only the ones heard most keep room for a name.
         half = map.nodes.enumerated().map { i, node in many && i >= 12 ? node.radius + 2 : min(w / 2 - 6, max(node.radius, WholeMap.width(node.name) / 2) + 2) }
         down = map.nodes.enumerated().map { i, node in many && i >= 12 ? node.radius + 2 : node.radius + 20 }
-        let at = Dictionary(uniqueKeysWithValues: map.nodes.enumerated().map { ($1.id, $0) })
+        let at = Dictionary(map.nodes.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         let r = radius
         links = map.lines.filter(\.strong).map { l in
             let a = at[l.a]!, b = at[l.b]!
-            let word = l.label.map { WholeMap.width($0) + 16 } ?? 0
+            // Either way it may be read.
+            let word = l.label.map { label in (l.labels.values.map(WholeMap.width).max() ?? WholeMap.width(label)) + 16 } ?? 0
             return (a, b, word == 0 ? 0 : r[a] + r[b] + word + 6, word)
         }
         apart = Array(repeating: Self.far, count: n * n)
@@ -287,6 +316,7 @@ private struct MapLayout {
             fit()
         }
         for round in 0..<(gently ? 12 : 30) {
+            if Task.isCancelled { return }
             pull(gently ? 0.06 : 0.5)
             if !gently, round < 24 { stretch() }
             for _ in 0..<3 { push(); inside() }
@@ -303,6 +333,41 @@ private struct MapLayout {
             if !moved { break }
         }
         return (0..<n).map { hypot(x[$0] - wasX[$0], y[$0] - wasY[$0]) }.max() ?? 0
+    }
+
+    /// Goes on pushing while it helps, so opened again there is nothing left to do.
+    mutating func finish() {
+        for _ in 0..<6 {
+            if Task.isCancelled { return }
+            var next = self
+            guard next.part() >= 0.5, next.over() <= over() - WholeMap.better else { return }
+            self = next
+        }
+    }
+
+    /// How far they are on each other, and named links too short for their word, in points.
+    func over() -> Double {
+        var out = links.reduce(0) { $0 + max(0, short($1) - 0.5) }
+        for i in 0..<n {
+            for j in 0..<i {
+                let (ox, oy) = over(i, j)
+                if ox > 0.5, oy > 0.5 { out += min(ox, oy) }
+            }
+        }
+        return out
+    }
+
+    /// How far two are on each other, across and down.
+    private func over(_ i: Int, _ j: Int) -> (Double, Double) {
+        let dy = y[i] - y[j]
+        return (half[i] + half[j] - abs(x[i] - x[j]), (dy > 0 ? radius[i] + 3 + down[j] : down[i] + radius[j] + 3) - abs(dy))
+    }
+
+    /// How much longer a named link must be for its word: across by its width, up and down by its height and a name's.
+    private func short(_ l: (a: Int, b: Int, room: Double, word: Double)) -> Double {
+        guard l.word > 0 else { return 0 }
+        let dx = x[l.b] - x[l.a], dy = y[l.b] - y[l.a], now = max(0.01, hypot(dx, dy))
+        return radius[l.a] + radius[l.b] + 10 + abs(dx) / now * l.word + abs(dy) / now * 44 - now
     }
 
     /// Each towards being as far from the others as it should be.
@@ -347,7 +412,7 @@ private struct MapLayout {
         for i in 1..<n {
             for j in 0..<i {
                 let dx = x[i] - x[j], dy = y[i] - y[j]
-                let ox = half[i] + half[j] - abs(dx), oy = (dy > 0 ? radius[i] + 3 + down[j] : down[i] + radius[j] + 3) - abs(dy)
+                let (ox, oy) = over(i, j)
                 guard ox > 0.01, oy > 0.01 else { continue }
                 any = true
                 if ox < oy {
@@ -361,10 +426,10 @@ private struct MapLayout {
                 }
             }
         }
-        // The ends of a named link, until its word fits between them: across by its width, up and down by its height and a name's.
+        // The ends of a named link, until its word fits between them.
         for l in links where l.word > 0 {
             let dx = x[l.b] - x[l.a], dy = y[l.b] - y[l.a], now = max(0.01, hypot(dx, dy)), ux = dx / now, uy = dy / now
-            let short = radius[l.a] + radius[l.b] + 10 + abs(ux) * l.word + abs(uy) * 44 - now
+            let short = short(l)
             guard short > 0.5 else { continue }
             any = true
             x[l.a] -= ux * short / 2
@@ -432,7 +497,7 @@ public func mapRing(_ ids: [Int], links: [(a: Int, b: Int)]) -> [Int] {
     guard ids.count > 3, !links.isEmpty else { return ids }
     let n = ids.count
     func cost(_ ring: [Int]) -> Int {
-        let at = Dictionary(uniqueKeysWithValues: ring.enumerated().map { ($1, $0) })
+        let at = Dictionary(ring.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         let spans = links.compactMap { l in at[l.a].flatMap { a in at[l.b].map { (min(a, $0), max(a, $0)) } } }
         var out = 0
         for (i, s) in spans.enumerated() {

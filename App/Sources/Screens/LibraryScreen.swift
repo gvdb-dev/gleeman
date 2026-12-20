@@ -44,7 +44,7 @@ struct LibraryScreen: View {
         .confirmationDialog("Remove \u{201C}\(removing?.title ?? "")\u{201D} from \(removing?.link == nil ? "this iPhone" : "the library")?", isPresented: .init(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let book = removing { Task { await model.remove(book) } } }
         } message: {
-            Text(removing?.link == nil ? "Your marks and your place are kept." : "The file stays in its folder. Your marks and your place are kept.")
+            Text(removing?.link == nil ? "Your marks, your place and your book map are kept." : "The file stays in its folder. Your marks, your place and your book map are kept.")
         }
     }
 

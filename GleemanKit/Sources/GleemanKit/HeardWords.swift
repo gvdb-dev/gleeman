@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The words of a book as they were heard in its audio, kept in the book's folder while they are made and after.
 /// They are a text of their own: not the book's, and names and rare words can be wrong.
@@ -55,10 +56,68 @@ public struct HeardWords: Codable, Equatable, Sendable {
         }
     }
 
+    /// The words of books made into one, in order, each with its own chapters and length. `chapters` and `duration` are the whole's.
+    /// Nil when none of them has any.
+    public static func joined(_ parts: [(words: HeardWords?, chapters: [Chapter], duration: Double)], chapters: [Chapter], duration: Double) -> HeardWords? {
+        let have = parts.compactMap(\.words)
+        guard !have.isEmpty else { return nil }
+        var out = HeardWords(), start = 0.0, all: [TimedWord] = [], made: [ClosedRange<Double>] = []
+        for part in parts {
+            if let w = part.words {
+                all += w.words.map { var t = $0; t.start += start; t.end += start; return t }
+                made += w.made(chapters: part.chapters, duration: part.duration).map { ($0.lowerBound + start)...($0.upperBound + start) }
+            }
+            start += part.duration
+        }
+        out.words = all.sorted { $0.start < $1.start }
+        out.heard = WordsOrder.merged(made)
+        out.paused = have.allSatisfy(\.paused)
+        out.asked = have.contains { $0.asked == true } ? true : nil
+        // Words made on two machines are from neither.
+        out.from = have.count == parts.count && Set(have.map(\.from)).count == 1 ? have[0].from : nil
+        out.close(chapters: chapters, duration: duration)
+        return out
+    }
+
+    /// The words of one part of a book taken apart, from the part's own start. `whole` and `duration` are the book's, `chapters` the part's.
+    /// Nil when nothing of it was made.
+    public func part(_ range: Range<Double>, of whole: [Chapter], duration: Double, chapters: [Chapter]) -> HeardWords? {
+        let made = made(chapters: whole, duration: duration).compactMap { r -> ClosedRange<Double>? in
+            let low = max(r.lowerBound, range.lowerBound), high = min(r.upperBound, range.upperBound)
+            return low < high ? (low - range.lowerBound)...(high - range.lowerBound) : nil
+        }
+        guard !made.isEmpty else { return nil }
+        var out = HeardWords()
+        out.words = words.filter { range.contains($0.start) }.map { var t = $0; t.start -= range.lowerBound; t.end -= range.lowerBound; return t }
+        out.heard = made
+        out.paused = paused
+        out.asked = asked
+        out.from = from
+        out.close(chapters: chapters, duration: range.upperBound - range.lowerBound)
+        return out
+    }
+
     public static func read(_ url: URL) -> HeardWords? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(HeardWords.self, from: data)
     }
+
+    private struct Recent { var path: String, size: Int, changed: Date, words: HeardWords }
+    private static let last = OSAllocatedUnfairLock<Recent?>(initialState: nil)
+
+    /// As `read`, but the book read last is held until `forget`: a long book's file takes most of a second to read, and the map, the
+    /// card and the sheets all ask for it.
+    public static func recent(_ url: URL) -> HeardWords? {
+        guard let about = try? FileManager.default.attributesOfItem(atPath: url.path), let size = (about[.size] as? NSNumber)?.intValue,
+              let changed = about[.modificationDate] as? Date else { return nil }
+        if let there = last.withLock({ $0 }), there.path == url.path, there.size == size, there.changed == changed { return there.words }
+        guard let words = read(url) else { return nil }
+        last.withLock { $0 = Recent(path: url.path, size: size, changed: changed, words: words) }
+        return words
+    }
+
+    /// Lets go of the words held: the phone wants the memory, or the app is put away.
+    public static func forget() { last.withLock { $0 = nil } }
 
     public func write(to url: URL) throws {
         try JSONEncoder().encode(self).write(to: url, options: .atomic)

@@ -144,6 +144,23 @@ public struct Story: Codable, Equatable, Sendable {
         people.filter { p in p.mentions.contains { $0 >= start - 0.001 && $0 <= end + 0.001 } }.map(\.id).sorted()
     }
 
+    /// Who is named in each scene, as `named` finds them, looking each person's mentions through only once.
+    static func peopled(_ scenes: [Scene], by people: [Person]) -> [Scene] {
+        let all = people.map { (id: $0.id, times: $0.mentions.sorted()) }.sorted { $0.id < $1.id }
+        return scenes.map { scene in
+            var s = scene
+            s.people = all.compactMap { p in first(p.times, from: scene.start, to: scene.end) == nil ? nil : p.id }
+            return s
+        }
+    }
+
+    /// The first of these times, in order, from `start` to `end`, by halving.
+    static func first(_ times: [Double], from start: Double, to end: Double) -> Double? {
+        var lo = 0, hi = times.count
+        while lo < hi { let mid = (lo + hi) / 2; if times[mid] < start - 0.001 { lo = mid + 1 } else { hi = mid } }
+        return lo < times.count && times[lo] <= end + 0.001 ? times[lo] : nil
+    }
+
     /// Each pair of people named together in two or more scenes.
     static func links(_ scenes: [Scene]) -> [Link] {
         var shared: [Int: [Int: [Double]]] = [:]
@@ -326,4 +343,17 @@ public func correctSpellings(_ hits: [NameHit], text: BookText, map: TextMap) ->
         }.joined(separator: " ")
         return fixed
     }
+}
+
+/// The spellings `correctSpellings` changed, old to new, as the story has them, and word by word, so what the listener kept can follow.
+public func respellings(_ before: [NameHit], _ after: [NameHit]) -> [String: String] {
+    var votes: [String: Tally] = [:]
+    for (a, b) in zip(before, after) where a.name != b.name {
+        let x = Spelling.clean(a.name), y = Spelling.clean(b.name)
+        guard !x.isEmpty, !y.isEmpty, x != y else { continue }
+        votes[x, default: Tally()].add(y)
+        let xs = Spelling.words(x), ys = Spelling.words(y)
+        if xs.count > 1, xs.count == ys.count { for (p, q) in zip(xs, ys) where p != q { votes[p, default: Tally()].add(q) } }
+    }
+    return votes.mapValues(\.lead)
 }

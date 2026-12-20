@@ -39,6 +39,8 @@ struct WholeMapView: View {
     @GestureState private var pull: CGSize = .zero
     /// Since these fingers went down there was a pinch: it moves the map, and the drag that comes with it does not.
     @State private var pinched = false
+    /// A new layout is taking long enough to say so.
+    @State private var working = false
     @Environment(\.accessibilityReduceMotion) private var still
 
     private static let most: CGFloat = 4
@@ -74,8 +76,15 @@ struct WholeMapView: View {
     }
 
     private func lay(_ kind: MapKind?, in size: CGSize) async {
-        let everyone = look.everyone, every = WholeMap(load.members, kind: kind, everyone: true, place: load.place)
-        let map = everyone ? every : WholeMap(load.members, kind: kind, everyone: false, place: load.place)
+        let slow = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled { working = true }
+        }
+        // One asked for since then says so for itself.
+        defer { slow.cancel(); if !Task.isCancelled { working = false } }
+        let everyone = look.everyone, known = Set(load.edits.known)
+        let every = WholeMap(load.members, kind: kind, everyone: true, place: load.place, known: known, size: size)
+        let map = everyone ? every : WholeMap(load.members, kind: kind, everyone: false, place: load.place, known: known, size: size)
         let members = Dictionary(load.members.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         guard let spots = await MapPlaces.shared.lay(map, in: size, folder: folder, key: "\(kind?.rawValue ?? "all")\(everyone ? " everyone" : "")"), !Task.isCancelled else { return }
         let made = Laid(map: map, spots: spots, members: members, spoken: spoken(map, members), all: every.nodes.count, kind: kind, everyone: everyone)
@@ -103,7 +112,7 @@ struct WholeMapView: View {
         let lit = picked.map { p in Set([p.id] + map.lines.filter { $0.joins(p.id) }.map { $0.other(p.id) }) }
         let lines = map.lines.filter { l in l.strong || picked.map { l.joins($0.id) } == true }
         let said = lines.filter { l in l.label != nil && (picked.map { l.joins($0.id) } ?? true) && points[l.a] != nil && points[l.b] != nil }
-        let ends = said.map { (from: points[$0.a]!, to: points[$0.b]!, width: WholeMap.width($0.label!) + 16) }
+        let ends = said.map { (from: points[$0.a]!, to: points[$0.b]!, width: WholeMap.width($0.word(from: picked?.id) ?? "") + 16) }
         let all = CGRect(x: 0, y: 0, width: size.width * zoom, height: size.height * zoom), signs = map.signs(at: points)
         // In a crowd the words make way for the names of the ones heard most, and the other names for the words; else the words for all.
         let before = map.crowded && lit == nil && !ends.isEmpty
@@ -136,7 +145,7 @@ struct WholeMapView: View {
                 }
             }
             ForEach(Array(zip(said, words).enumerated()), id: \.offset) { _, word in
-                Text(word.0.label ?? "").font(.system(size: 12, weight: .semibold)).lineLimit(1).padding(.horizontal, 8).frame(maxWidth: 130).frame(height: 22).fixedSize()
+                Text(word.0.word(from: picked?.id) ?? "").font(.system(size: 12, weight: .semibold)).lineLimit(1).padding(.horizontal, 8).frame(maxWidth: 130).frame(height: 22).fixedSize()
                     .background(Theme.ground, in: .capsule).overlay(Capsule().stroke(.primary)).position(word.1).offset(pan)
             }
             .accessibilityHidden(true)
@@ -156,7 +165,9 @@ struct WholeMapView: View {
 
     private func pick(_ entry: CastEntry?) {
         let key = entry.flatMap { p in p.person.spellings.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key }
-        withAnimation(still ? nil : .easeOut(duration: 0.2)) { look.picked = key == look.picked ? nil : key }
+        // Lit already, by whichever spelling.
+        let lit = look.picked.map { entry?.person.spellings[$0] != nil } ?? false
+        withAnimation(still ? nil : .easeOut(duration: 0.2)) { look.picked = lit ? nil : key }
     }
 
     private func sign(_ node: MapNode, picked: Bool, faded: Bool) -> some View {
@@ -205,7 +216,12 @@ struct WholeMapView: View {
 
     private func pinching(in size: CGSize) -> some Gesture {
         MagnifyGesture().updating($pinch) { value, state, _ in state = (value.magnification, value.startLocation) }
-            .onChanged { _ in if !pinched { pinched = true } }
+            .onChanged { _ in
+                guard !pinched else { return }
+                // What was dragged before the second finger came down stays.
+                look.pan = CGSize(width: look.pan.width + pull.width, height: look.pan.height + pull.height)
+                pinched = true
+            }
             .onEnded { value in
                 let (zoom, pan) = zoomed(value.magnification, at: value.startLocation)
                 (look.zoom, look.pan) = (zoom, pan)
@@ -254,6 +270,7 @@ struct WholeMapView: View {
                     Text(under).font(.system(size: 12.5)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 }
                 Spacer(minLength: 0)
+                if working, laid != nil { ProgressView().accessibilityLabel("Drawing the map") }
             }
             .padding(.vertical, 8)
             Divider()

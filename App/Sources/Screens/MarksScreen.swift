@@ -230,7 +230,7 @@ struct MarksScreen: View {
             .sheet(item: $mapping) { mark in
                 KeepSheet(model: model, book: book, place: mark.pressed, playing: false, mark: mark) { kept in
                     Task {
-                        await CastLoad.change(model, book) { kept.make(in: &$0, at: mark.pressed, mark: mark.id) }
+                        if await !CastLoad.change(model, book, { kept.make(in: &$0, at: mark.pressed, mark: mark.id) }) { model.sendNotice = CastLoad.notKept }
                         await readIdeas(book)
                     }
                 }
@@ -286,7 +286,7 @@ struct MarksScreen: View {
     }
 
     private func readIdeas(_ book: Book) async {
-        let url = model.library.folder(for: book.id).appending(path: CastEdits.fileName)
+        let url = model.library.map(for: book.id)
         ideas = await Task.detached {
             var under: [UUID: [String]] = [:]
             for idea in CastEdits.read(url).ideas { for m in idea.moments { if let mark = m.mark { under[mark, default: []].append(idea.name) } } }

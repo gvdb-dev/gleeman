@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                     WordsOnCharger.shared.runWhileOpen(model)
                 }
                 if phase == .background {
+                    HeardWords.forget()
                     model.stats.flush()
                     await model.player.save()
                     // The heard words held in memory are written before the app is suspended, with time asked for to finish.
