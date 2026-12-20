@@ -60,9 +60,13 @@ public actor Library {
         }
         var next = kept
         next.books.removeAll { $0.id == book.id }
-        next.books.append(book)
+        // One that was here before gets back what was heard of it, its words and its map.
+        let brought = RemovedKeep.bringBack(book, from: maps(for: book.id), to: folder(for: book.id))
+        next.books.append(brought ?? book)
         for file in book.files { next.removed[file.fingerprint] = nil }
         try save(next)
+        // Only now that it is in the library for good.
+        if brought != nil { RemovedKeep.clear(maps(for: book.id)) }
     }
 
     public func update(_ id: UUID, _ change: @Sendable (inout Book) -> Void) throws {
@@ -86,9 +90,40 @@ public actor Library {
         if next.books != kept.books { try save(next) }
     }
 
+    /// Keeps what a book going away leaves behind. Without the room for it the book still goes, with its marks, place and edits kept.
+    private func keep(_ book: Book) {
+        let place = (try? Data(contentsOf: root.appending(path: "Places").appending(path: "\(book.id.uuidString).json"))).flatMap { try? JSONDecoder().decode(Place.self, from: $0) }
+        try? RemovedKeep.keep(book, from: folder(for: book.id), to: maps(for: book.id), place: place?.seconds ?? 0, marks: MarkStore.count(book.id, in: root))
+    }
+
+    /// The books no longer here that had marks or a map, the last removed first.
+    public func removedBooks() -> [RemovedBook] {
+        let here = Set(kept.books.map(\.id))
+        let ids = ((try? FileManager.default.contentsOfDirectory(atPath: root.appending(path: "Maps").path)) ?? []).compactMap(UUID.init).filter { !here.contains($0) }
+        return ids.compactMap { id -> RemovedBook? in
+            guard var found = RemovedKeep.read(maps(for: id)) else { return nil }
+            found.marks = MarkStore.count(id, in: root)
+            return found.hasMap || found.marks > 0 ? found : nil
+        }.sorted { $0.removed > $1.removed }
+    }
+
+    /// Forgets a removed book for good: its map, its place and its log. Its marks are the mark store's to forget. A book in the
+    /// library is left as it is.
+    public func forget(_ id: UUID) throws {
+        guard book(id) == nil else { return }
+        var next = kept
+        next.removed = kept.removed.filter { $0.value != id }
+        try save(next)
+        let name = "\(id.uuidString).json"
+        for url in [maps(for: id), root.appending(path: "Places").appending(path: name), root.appending(path: "PlayLogs").appending(path: name)] {
+            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        }
+    }
+
     /// Deletes the book's audio and cover. Its marks, its place and its map are kept.
     public func remove(_ id: UUID) throws {
         guard let book = book(id) else { return }
+        keep(book)
         var next = kept
         next.books.removeAll { $0.id == id }
         for file in book.files { next.removed[file.fingerprint] = id }
@@ -113,6 +148,7 @@ public actor Library {
     public func unlink(_ id: UUID) throws {
         var next = kept
         let gone = kept.books.filter { $0.link?.folder == id }
+        for book in gone { keep(book) }
         next.books.removeAll { $0.link?.folder == id }
         for book in gone { for file in book.files { next.removed[file.fingerprint] = book.id } }
         next.folders = (kept.folders ?? []).filter { $0.id != id }
@@ -143,7 +179,15 @@ public actor Library {
 
     /// What the listener kept for a book's map. Beside the places and marks, not in the book's folder: it stays when the book goes,
     /// and it is in the phone's backup.
-    public nonisolated func map(for id: UUID) -> URL { root.appending(path: "Maps").appending(path: id.uuidString).appending(path: CastEdits.fileName) }
+    public nonisolated func map(for id: UUID) -> URL { maps(for: id).appending(path: CastEdits.fileName) }
+
+    private nonisolated func maps(for id: UUID) -> URL { root.appending(path: "Maps").appending(path: id.uuidString) }
+
+    /// Where a book's story and words are: its folder, or for a removed book where its map is kept.
+    public nonisolated func home(for id: UUID) -> URL {
+        let folder = folder(for: id), maps = maps(for: id)
+        return !FileManager.default.fileExists(atPath: folder.path) && FileManager.default.fileExists(atPath: maps.appending(path: RemovedBook.fileName).path) ? maps : folder
+    }
 
     /// Where a book's audio and cover are kept.
     public nonisolated func folder(for id: UUID) -> URL { root.appending(path: "Books").appending(path: id.uuidString) }

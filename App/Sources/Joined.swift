@@ -62,7 +62,7 @@ extension Model {
         let id = parts[0].id, joined = Joining.join(parts, id: id), offsets = Joining.offsets(parts), files = FileManager.default, home = library.folder(for: id)
         // Names, places and ideas kept by hand come first: nothing else is changed until they are safe in the whole.
         let kept = CastEdits.joined(zip(parts, edits).map { ($1, offsets[$0.id] ?? 0) })
-        if kept != CastEdits() {
+        if !kept.isEmpty {
             do {
                 try kept.write(to: library.map(for: id))
             } catch {
@@ -163,7 +163,7 @@ extension Model {
             try? files.moveItem(at: home.appending(path: file.name), to: to.appending(path: file.name))
             try? files.copyItem(at: home.appending(path: "cover.jpg"), to: to.appending(path: "cover.jpg"))
         }
-        if kept != CastEdits() {
+        if !kept.isEmpty {
             // Each part gets what was kept in it. The first last: until the others have theirs, it keeps the whole.
             do {
                 for index in parts.indices.reversed() {

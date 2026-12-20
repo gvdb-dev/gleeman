@@ -118,6 +118,7 @@ struct LibraryScreen: View {
                         if model.books.count == 1, model.sampleBook != nil { addYours }
                     }
                     if listeningCard { ListeningCard(model: model).padding(.top, 34) }
+                    if !model.removed.isEmpty { RemovedRow(model: model).padding(.top, 26) }
                 } else {
                     results
                 }

@@ -71,6 +71,9 @@ public struct Story: Codable, Equatable, Sendable {
     public var musicMeasured: Bool
     /// The stretches of the book whose words it was made from, so the words made since can be told apart. Nil in a file from before it was kept.
     public var madeOver: [ClosedRange<Double>]?
+    /// It is a map made elsewhere, as far as it was heard (`MapDoor`), with the links that map has told. Not kept in the file.
+    public internal(set) var isMade = false
+    var madeTies: [MadeTie] = []
 
     public init(people: [Person], scenes: [Scene], links: [Link], kind: CastShown, madeFrom: Int, music: Bool, musicMeasured: Bool = false,
                 version: Int = Story.currentVersion) {
@@ -227,7 +230,8 @@ public struct Story: Codable, Equatable, Sendable {
     static func norm(_ s: String) -> String { Spelling.norm(s) }
 
     public static func read(_ url: URL) -> Story? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        // Of a removed book it is kept small.
+        guard let data = (try? Data(contentsOf: url)) ?? RemovedKeep.unpacked(url) else { return nil }
         return try? JSONDecoder().decode(Story.self, from: data)
     }
 

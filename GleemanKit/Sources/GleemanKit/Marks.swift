@@ -132,6 +132,14 @@ public actor MarkStore {
         return found.sorted { $0.made < $1.made }
     }
 
+    /// How many marks a book has, read without the store: for the library, which keeps a removed book only when it has some.
+    static func count(_ book: UUID, in root: URL) -> Int {
+        let url = root.appending(path: "Marks").appending(path: "\(book.uuidString).json")
+        // One that cannot be read now may have some.
+        guard let data = try? Data(contentsOf: url) else { return FileManager.default.fileExists(atPath: url.path) ? 1 : 0 }
+        return (try? JSONDecoder().decode(Kept.self, from: data))?.marks.count { $0.binned == nil } ?? 0
+    }
+
     func allBooks() -> [UUID] { books() }
 
     private func books() -> [UUID] {

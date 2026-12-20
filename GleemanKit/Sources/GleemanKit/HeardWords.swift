@@ -98,7 +98,8 @@ public struct HeardWords: Codable, Equatable, Sendable {
     }
 
     public static func read(_ url: URL) -> HeardWords? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        // Of a removed book they are kept small.
+        guard let data = (try? Data(contentsOf: url)) ?? RemovedKeep.unpacked(url) else { return nil }
         return try? JSONDecoder().decode(HeardWords.self, from: data)
     }
 
@@ -108,7 +109,8 @@ public struct HeardWords: Codable, Equatable, Sendable {
     /// As `read`, but the book read last is held until `forget`: a long book's file takes most of a second to read, and the map, the
     /// card and the sheets all ask for it.
     public static func recent(_ url: URL) -> HeardWords? {
-        guard let about = try? FileManager.default.attributesOfItem(atPath: url.path), let size = (about[.size] as? NSNumber)?.intValue,
+        let files = FileManager.default
+        guard let about = (try? files.attributesOfItem(atPath: url.path)) ?? (try? files.attributesOfItem(atPath: url.path + RemovedKeep.packed)), let size = (about[.size] as? NSNumber)?.intValue,
               let changed = about[.modificationDate] as? Date else { return nil }
         if let there = last.withLock({ $0 }), there.path == url.path, there.size == size, there.changed == changed { return there.words }
         guard let words = read(url) else { return nil }
@@ -117,7 +119,10 @@ public struct HeardWords: Codable, Equatable, Sendable {
     }
 
     /// Lets go of the words held: the phone wants the memory, or the app is put away.
-    public static func forget() { last.withLock { $0 = nil } }
+    public static func forget() {
+        last.withLock { $0 = nil }
+        MapDoor.forget()
+    }
 
     public func write(to url: URL) throws {
         try JSONEncoder().encode(self).write(to: url, options: .atomic)

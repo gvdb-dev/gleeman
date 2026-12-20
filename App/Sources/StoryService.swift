@@ -181,7 +181,9 @@ import GleemanKit
         case .success(let (story, spellings, changed)):
             doneSeen[book.id] = heard.done
             lastMade[book.id] = .now
-            model.storyMade(book.id, kind: story.kind)
+            // With a map from the Mac the people show whatever the phone's own rule says.
+            let door = MapDoor(book, in: model.library)
+            model.storyMade(book.id, kind: await Task.detached { door.kind }.value ?? story.kind)
             // What the listener kept goes with a name to its spelling in the book.
             if !changed.isEmpty {
                 let url = model.library.map(for: book.id)

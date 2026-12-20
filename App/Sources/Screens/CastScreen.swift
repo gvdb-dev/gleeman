@@ -18,6 +18,10 @@ struct CastLoad: Sendable {
     var uses = CastUses()
     /// Which reading of the book this is: the numbers of its members hold for this one only.
     var reading = 0
+    /// It has a map from the Mac, which opens as far as the book was heard.
+    var isMade = false
+    /// That map has shown nothing yet.
+    var waits: Bool { isMade && state == .shown && members.isEmpty && takenOut.isEmpty }
     var people: [Person] { story.people }
     /// The listener kept something besides people.
     var hasKept: Bool { members.contains { $0.person.kind != .person } }
@@ -25,17 +29,15 @@ struct CastLoad: Sendable {
     var words: String? { mapWords(members.map(\.person.kind)) }
 
     /// Reads the book's story, edits and heard words off the main actor, and makes everything the map shows. `passages` only for
-    /// the map's own screen: the rows that open it need the count alone.
-    @concurrent nonisolated static func load(folder: URL, map: URL, listened: Listened, place: Double, marks: [Mark], showCast: Bool?, passages: Bool) async -> CastLoad {
-        let found = Story.read(folder.appending(path: Story.fileName))
-        let edits = CastEdits.read(map)
-        let state = castState(showCast: showCast, kind: found?.kind)
-        var story = found ?? Story(people: [], scenes: [], links: [], kind: .undecided, madeFrom: 0, music: false)
-        var out = CastLoad(state: state, members: [], story: story, edits: edits, listened: listened, place: place)
-        guard state == .shown || edits != CastEdits() else { return out }
-        let words = HeardWords.recent(folder.appending(path: HeardWords.fileName))?.words
-        // Two names only a line still to come makes one person are two until then.
-        story = story.asHeard(listened, place: place, words: words)
+    /// the map's own screen: the rows that open it need the count alone. `reached` is how far the listener is, where `place` is further on:
+    /// a map from the Mac tells nothing past it.
+    @concurrent nonisolated static func load(_ door: MapDoor, listened: Listened, place: Double, reached: Double? = nil, marks: [Mark], showCast: Bool?, passages: Bool) async -> CastLoad {
+        let isMade = door.isMade, edits = CastEdits.read(door.map), kind = door.kind, state = castState(showCast: showCast, kind: kind)
+        var out = CastLoad(state: state, members: [], story: Story(people: [], scenes: [], links: [], kind: kind ?? .undecided, madeFrom: 0, music: false),
+                           edits: edits, listened: listened, place: place, isMade: isMade)
+        guard state == .shown || !edits.isEmpty else { return out }
+        let words = HeardWords.recent(door.folder.appending(path: HeardWords.fileName))?.words
+        let story = door.story(listened: listened, place: isMade ? min(place, reached ?? place) : place, words: words) ?? out.story
         out.story = story
         // What was kept by hand shows at once; the people wait for the book rule.
         out.members = bookMap(story, listened: listened, place: place, edits: edits, words: words, marks: marks, showPeople: state == .shown, passages: passages, memo: out.uses)
@@ -83,7 +85,7 @@ struct CastLoad: Sendable {
                 edits.dropped = 0
             }
             edit(&edits)
-            edits.stamp()
+            edits.stamp(at: model.player.book?.id == book.id ? model.player.place : await model.places.place(for: book.id).seconds)
             let made = edits
             let why = await Task.detached { () -> String? in
                 do { try made.write(to: url); return nil } catch { return "\(error)" }
@@ -238,7 +240,7 @@ struct CastScreen: View {
             switch which {
             case .who: EmptyView()
             case .fix:
-                FixSheet(member: member, load: load, folder: model.library.folder(for: book.id), alone: others.isEmpty,
+                FixSheet(member: member, load: load, folder: model.library.home(for: book.id), alone: others.isEmpty,
                          same: others.contains { $0.person.kind == who.kind }) { act in
                     switch act {
                     case .rename: then { newName = who.name; renaming = true }
@@ -285,7 +287,7 @@ struct CastScreen: View {
                     // Read with a person first and an idea last: Clark fears loneliness.
                     let turned = who.kind.rank > other.person.kind.rank, a = turned ? other : member, b = turned ? member : other
                     LinkSheet(model: model, book: book, a: a, b: b) { kind, word in
-                        change { if kind == nil && word.isEmpty { $0.untie(a.person, b.person) } else { $0.tie(a.person, to: b.person, kind, word: word) } }
+                        change { if kind == nil && word.isEmpty { $0.untie(a.person, b.person, made: a.linked.first { $0.id == b.id }?.made) } else { $0.tie(a.person, to: b.person, kind, word: word) } }
                         sheet = nil
                     }
                 }
@@ -319,7 +321,7 @@ struct CastScreen: View {
         reading += 1
         let mine = reading
         let records = await Comeback.records(model, book), open = model.player.book, marks = (try? await model.marks.marks(for: book.id)) ?? []
-        let made = await CastLoad.load(folder: model.library.folder(for: book.id), map: model.library.map(for: book.id), listened: records.listened, place: records.place, marks: marks,
+        let made = await CastLoad.load(MapDoor(model.books.first { $0.id == book.id } ?? book, in: model.library), listened: records.listened, place: records.place, marks: marks,
                                        showCast: open?.id == book.id ? open?.showCast : (model.books.first { $0.id == book.id } ?? book).showCast, passages: true)
         guard mine == reading else { return }
         load = made
@@ -371,7 +373,10 @@ struct CastScreen: View {
             + (only == nil || only == .thing ? things : [])).first { !$0.linked.isEmpty }
         let leads: MapKind = only ?? (ideas.isEmpty ? people.isEmpty && !(places + things).isEmpty ? .place : .person : .idea)
         return VStack(alignment: .leading, spacing: 0) {
-            header("Book map", "\(book.title) · up to \(placeWords(load.place))") { plus }
+            header("Book map", "\(book.title) · \(load.waits && load.place < 1 ? "not started" : "up to \(placeWords(load.place))")") { if !load.waits || load.place >= 1 { plus } }
+            if load.waits {
+                nobody
+            } else {
             if kinds.count > 1 { KindFilter(kinds: kinds, chosen: $filter).padding(.top, 4).padding(.bottom, 10) }
             else { Color.clear.frame(height: 14) }
             ScrollView {
@@ -421,7 +426,19 @@ struct CastScreen: View {
                 }
                 .padding(.horizontal, 22).padding(.bottom, 30)
             }
+            }
         }
+    }
+
+    /// A map from the Mac before anyone in it was reached. It says nothing of what is to come, not even how much.
+    private var nobody: some View {
+        VStack(spacing: 0) {
+            Image(systemName: "point.3.filled.connected.trianglepath.dotted").font(.system(size: 32, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+            Text("Nobody yet").font(.system(size: 19, weight: .bold)).tracking(-0.2).padding(.top, 20)
+            Text("People, places and links appear here as you reach them. Nothing from further on is shown.").font(.system(size: 15.5)).foregroundStyle(.secondary)
+                .lineSpacing(3).multilineTextAlignment(.center).frame(maxWidth: 310).padding(.top, 8)
+        }
+        .padding(.horizontal, 22).padding(.top, 130).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     /// The button is beside Mark only where Mark is large.
@@ -490,7 +507,7 @@ struct CastScreen: View {
     private func page(_ member: CastEntry, _ load: CastLoad) -> some View {
         let person = member.person, passages = member.passages, kind = person.kind, idea = kind == .idea
         let sub = idea ? (member.count == 0 ? "Idea · no moments yet" : "Idea · \(countWords(member)) · first kept \(chAt(member.first))")
-            : "\(kind == .person ? "" : kind.title + " · ")\(countWords(member)) · first heard \(chAt(member.first))"
+            : "\(kind == .person ? "" : kind.title + " · ")\(earlierWords(member, in: book) ?? "\(countWords(member)) · first heard \(chAt(member.first))")"
         return VStack(alignment: .leading, spacing: 0) {
             header(person.name, sub, lines: 2) {
                 if !person.spellings.isEmpty { capsule("Fix\u{2026}") { sheet = .fix } }
@@ -596,7 +613,7 @@ struct CastScreen: View {
     private func whole(_ load: CastLoad) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             header("Whole map", "\(book.title) · up to \(placeWords(load.place))") {}
-            WholeMapView(load: load, folder: model.library.folder(for: book.id), look: $look, centre: { entry in
+            WholeMapView(book: book, load: load, folder: model.library.home(for: book.id), look: $look, centre: { entry in
                 if let key = lead(entry.person), member(key, in: load) != nil { trail.append(.map(key)) }
             }, open: { entry in
                 if let key = lead(entry.person), member(key, in: load) != nil { trail.append(.person(key)) }
@@ -692,9 +709,7 @@ struct Avatar: View {
     let name: String
 
     var body: some View {
-        let words = name.split(separator: " ")
-        let letters = [words.first, words.count > 1 ? words.last : nil].compactMap { $0?.first.map { String($0).uppercased() } }.joined()
-        Text(letters).font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
+        Text(initials(name)).font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
             .frame(width: 38, height: 38).background(Theme.field, in: .circle)
             .accessibilityHidden(true)
     }

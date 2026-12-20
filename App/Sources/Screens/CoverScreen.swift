@@ -548,7 +548,7 @@ struct ChapterList: View {
                                 .frame(width: 30, height: 30).background(Theme.field, in: .rect(cornerRadius: 9))
                             VStack(alignment: .leading, spacing: 1) {
                                 Text("Book map").font(.system(size: 15.5, weight: .semibold))
-                                Text(castLoad.words.map { "\($0) so far" } ?? "Keep names and ideas as you listen")
+                                Text(castLoad.words.map { "\($0) so far" } ?? (castLoad.waits ? "From your Mac, opens as you listen" : "Keep names and ideas as you listen"))
                                     .font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer(minLength: 6)
@@ -599,7 +599,7 @@ struct ChapterList: View {
             .presentationDragIndicator(.visible)
             .task(id: "\(book.id) \(book.showCast.map(String.init) ?? "rule")") {
                 await WordsFromAudio.shared.flush(model, book.id)
-                castLoad = await CastLoad.load(folder: model.library.folder(for: book.id), map: model.library.map(for: book.id), listened: player.listened, place: player.place,
+                castLoad = await CastLoad.load(MapDoor(book, in: model.library), listened: player.listened, place: player.place,
                                                marks: model.openMarks, showCast: book.showCast, passages: false)
             }
         }

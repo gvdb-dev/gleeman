@@ -36,6 +36,10 @@ public struct CastEdits: Codable, Equatable, Sendable {
     public var when: [String: Date] = [:]
     /// What each join or split took the place of, by its key, so undoing it brings that back.
     var replaced: [String: CastReplaced] = [:]
+    /// The record of each thing kept, by its id: what goes between two apps that both have this map.
+    var ledger: [String: YoursLine] = [:]
+    /// What a newer app kept on this map that this one does not know, carried along as it came.
+    var foreign: [JSONValue] = []
     /// How many entries of the file it was read from made no sense and were left out. Not kept.
     public var dropped = 0
 
@@ -46,7 +50,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
         self.namedFrom = namedFrom
     }
 
-    private enum CodingKeys: String, CodingKey { case names, merged, split, namedFrom, hidden, kept, known, lines, notes, ties, kinds, ideas, when, replaced }
+    private enum CodingKeys: String, CodingKey { case names, merged, split, namedFrom, hidden, kept, known, lines, notes, ties, kinds, ideas, when, replaced, ledger, foreign }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -78,6 +82,8 @@ public struct CastEdits: Codable, Equatable, Sendable {
         ideas = list(.ideas)
         when = named(.when)
         replaced = named(.replaced)
+        ledger = named(.ledger)
+        foreign = list(.foreign)
         self.dropped = dropped
     }
 
@@ -89,7 +95,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
     /// The people with the edits made: names kept by hand join first, then merges, splits, single lines, those taken out, and names.
     /// In rank order, as the story has them. `uses` is where each name the story does not have is said (`uses(in:people:)`).
     public func apply(to people: [Person], uses: [String: [Double]] = [:]) -> [Person] {
-        let people = adding(to: people, uses: uses)
+        let people = adding(to: adopted(people), uses: uses)
         var out = people
         var nextID = (people.map(\.id).max() ?? 0) + 1
         for group in merged {
@@ -175,6 +181,29 @@ public struct CastEdits: Codable, Equatable, Sendable {
         p.spellings.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
     }
 
+    /// The spelling what is written about them is kept by: the one said most, or for a map made elsewhere the one they were first known
+    /// by, so it stays with them when the listener goes back in the book.
+    static func lead(_ p: Person) -> String? {
+        p.madeNames.filter { p.spellings[$0.spelling] != nil }.min { ($0.from, $0.spelling) < ($1.from, $1.spelling) }?.spelling ?? ordered(p).first
+    }
+
+    /// With a place or a thing of a map made elsewhere found by the spelling the listener already keeps it by: "harbour" for "The harbour".
+    func adopted(_ people: [Person]) -> [Person] {
+        guard !kinds.isEmpty, people.contains(where: { $0.madeKind != nil }) else { return people }
+        var out = people
+        let have = Set(people.flatMap(\.spellings.keys))
+        func bare(_ s: String) -> String { Self.withoutArticle(s).lowercased() }
+        let mine = Dictionary(kinds.keys.filter { loosely($0) && !have.contains($0) }.sorted().map { (bare($0), $0) }, uniquingKeysWith: { a, _ in a })
+        guard !mine.isEmpty else { return people }
+        for i in out.indices where out[i].madeKind == .place || out[i].madeKind == .thing {
+            guard let (old, new) = Self.ordered(out[i]).lazy.compactMap({ s in mine[bare(s)].map { (s, $0) } }).first else { continue }
+            out[i].spellings[new] = out[i].spellings.removeValue(forKey: old)
+            out[i].mentionSpellings = out[i].mentionSpellings.map { $0 == old ? new : $0 }
+            for j in out[i].madeNames.indices where out[i].madeNames[j].spelling == old { out[i].madeNames[j].spelling = new }
+        }
+        return out
+    }
+
     /// As the story ranks people: mentions, with a narrator's lines at a quarter.
     static func rank(_ p: Person) -> Double { Double(p.mentions.count) + Double(p.narrated.count) / 4 }
 
@@ -193,6 +222,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
         out.narrator = a.narrator || b.narrator
         out.narrated = (a.narrated + b.narrated).sorted()
         out.sure = a.sure.union(b.sure)
+        out.madeNames = a.madeNames + b.madeNames
         return out
     }
 
@@ -202,6 +232,9 @@ public struct CastEdits: Codable, Equatable, Sendable {
         let said = Self.said(p)
         var part = Person(id: p.id, name: p.name, spellings: p.spellings.filter { spellings.contains($0.key) }, mentions: [], narrator: false, narrated: [])
         part.sure = p.sure
+        part.kind = p.kind
+        part.madeKind = p.madeKind
+        part.madeNames = p.madeNames
         var rest = p
         rest.spellings = p.spellings.filter { !spellings.contains($0.key) }
         rest.mentions = []
@@ -244,7 +277,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
             if let r = replaced.removeValue(forKey: CastFix.name(s).key) { typed.merge(r.gone.names) { a, _ in a } }
             names[s] = nil
         }
-        guard !name.isEmpty, let lead = Self.ordered(who).first else { return names.merge(typed) { a, _ in a } }
+        guard !name.isEmpty, let lead = Self.lead(who) else { return names.merge(typed) { a, _ in a } }
         names[lead] = name
         when[CastFix.name(lead).key] = nil
         if !typed.isEmpty { replaced[CastFix.name(lead).key] = CastReplaced(gone: .init(names: typed), added: .init(names: [lead: name])) }
@@ -333,7 +366,7 @@ extension Story {
     /// from the edited people's mentions.
     /// With `words`, a name kept by hand has every use of it there.
     public func applying(_ edits: CastEdits, words: [TimedWord]? = nil, memo: CastUses? = nil) -> Story {
-        guard edits != CastEdits() else { return self }
+        guard !edits.isEmpty else { return self }
         var out = self
         out.people = edits.apply(to: people, uses: words.map { edits.uses(in: $0, people: people, memo: memo) } ?? [:])
         out.scenes = Story.peopled(scenes, by: out.people)
@@ -397,6 +430,8 @@ public struct CastEntry: Sendable {
     public var count: Int
     public var first: Double
     public var last: Double
+    /// What a map from the Mac called them until the book gave them a name.
+    public var earlier: CastEarlier?
     /// People sharing 2 or more heard scenes, most first: their id, name and how many scenes.
     public var often: [(id: Int, name: String, scenes: Int)]
     /// Those with a link the listener named, then those sharing 2 or more heard scenes, most first.
@@ -560,6 +595,7 @@ func heardName(_ p: Person, _ said: [(t: Double, spelling: String)], book: CastB
         let own = counts.filter { from.contains($0.key) }
         if !own.isEmpty { counts = own }
     }
+    if !p.madeNames.isEmpty, let made = p.madeName(counts) { return made }
     // A place or a thing has no surname to be called by.
     if p.kind != .person, let most = counts.max(by: { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key })?.key ?? CastEdits.ordered(p).first {
         return most.prefix(1).uppercased() + most.dropFirst()
@@ -600,6 +636,7 @@ func castEntries(_ edited: Story, in book: CastBook, edits: CastEdits, passages:
             }
         }
     }
+    let told = edited.madeTies(among: people)
     return people.indices.compactMap { i -> (Int, CastEntry)? in
         guard let first = times[i].min(), let last = times[i].max() else { return nil }
         let often = shared[i].filter { $0.value >= 2 }.map { (id: people[$0.key].id, name: people[$0.key].name, scenes: $0.value) }
@@ -624,17 +661,23 @@ func castEntries(_ edited: Story, in book: CastBook, edits: CastEdits, passages:
         var entry = CastEntry(person: people[i], count: times[i].count, first: first, last: last, often: often, passages: lines, spellings: spellings)
         entry.note = edits.note(people[i])
         entry.times = times[i].sorted()
+        entry.earlier = people[i].earlier(Dictionary(spellings.map { ($0.spelling, $0.count) }, uniquingKeysWith: +))
         entry.linked = people.indices.compactMap { j -> CastLinked? in
             guard j != i, !times[j].isEmpty else { return nil }
             let tie = edits.ties.isEmpty ? nil : edits.tie(from: people[i], to: people[j]), scenes = shared[i][j, default: 0]
-            guard tie != nil || scenes >= 2 else { return nil }
+            var made: (label: String, kind: CastTieKind?, turned: Bool)?, key: String?
+            if tie == nil, let found = told[[min(i, j), max(i, j)]], edits.took(people[i], people[j]) != found.tie.key {
+                made = found.tie.read(fromA: found.fromFirst == (i < j))
+                key = made == nil ? nil : found.tie.key
+            }
+            guard tie != nil || made != nil || scenes >= 2 else { return nil }
             var together: CastPassage?
             if passages, let t = met[i][j] {
                 let spelling = (said[i] + said[j]).first { $0.t == t }?.spelling ?? ""
                 together = book.passage(t, spelling) ?? CastPassage(at: t, text: "", range: t...(t + 10))
             }
-            return CastLinked(id: people[j].id, name: people[j].name, scenes: scenes, label: tie?.label, kind: tie?.kind, together: together,
-                              from: people[i].kind, what: people[j].kind, mine: tie?.mine ?? false)
+            return CastLinked(id: people[j].id, name: people[j].name, scenes: scenes, label: tie?.label ?? made?.label, kind: tie?.kind ?? made?.kind, together: together,
+                              from: people[i].kind, what: people[j].kind, mine: tie?.mine ?? false, made: key, of: made?.turned == true ? people[i].name : nil)
         }
         .sorted(by: CastLinked.before)
         return (i, entry)
@@ -680,7 +723,7 @@ extension Story {
 
     /// Only the book rule of the story kept at `url`, nil when there is none.
     public static func kind(at url: URL) -> CastShown? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let data = (try? Data(contentsOf: url)) ?? RemovedKeep.unpacked(url) else { return nil }
         return (try? JSONDecoder().decode(KindOnly.self, from: data))?.kind
     }
 }

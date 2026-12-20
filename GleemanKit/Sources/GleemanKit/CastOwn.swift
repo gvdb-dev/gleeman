@@ -137,6 +137,8 @@ public struct CastTie: Codable, Hashable, Sendable {
     public var b: String
     public var kind: CastTieKind?
     public var word: String
+    /// With neither kind nor word: the link of the Mac's map that the listener took away. One told later still comes.
+    var taken: String?
 }
 
 extension CastTie {
@@ -144,7 +146,8 @@ extension CastTie {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let said = try c.decodeIfPresent(String.self, forKey: .kind), word = try c.decodeIfPresent(String.self, forKey: .word) ?? ""
-        self.init(a: try c.decode(String.self, forKey: .a), b: try c.decode(String.self, forKey: .b), kind: said.flatMap(CastTieKind.init), word: word)
+        self.init(a: try c.decode(String.self, forKey: .a), b: try c.decode(String.self, forKey: .b), kind: said.flatMap(CastTieKind.init), word: word,
+                  taken: try c.decodeIfPresent(String.self, forKey: .taken))
         if kind == nil, word.isEmpty, let said { self.word = said }
     }
 }
@@ -168,18 +171,23 @@ public struct CastLinked: Equatable, Sendable, Identifiable {
     public var mine = false
     /// For a link from an idea's moments: how many the idea has. `scenes` is then how many of them the two share.
     public var moments: Int?
+    /// The link is the Mac's map's, not the listener's: what it is known by.
+    public var made: String?
+    /// For a link only known from its other side, whose name its words go before.
+    var of: String?
+    public var isTurned: Bool { of != nil }
 
     /// "Niece or nephew of Brandt", "Lodger", "Often together", or "There in 4 of your 5 moments".
     public var phrase: String {
         guard let label, let first = label.first else { return shared }
         let said = first.uppercased() + label.dropFirst()
-        return kind.map { !$0.alone } ?? false ? "\(said) \(name)" : said
+        return made != nil && kind?.alone != true || kind.map { !$0.alone } ?? false ? "\(said) \(of ?? name)" : said
     }
 
     /// Under the name in a list: "Niece or nephew of Brandt, you said", and between ideas only "Against, you said".
     public var row: String {
         guard let label, let first = label.first else { return shared }
-        return (from == .idea || what == .idea ? first.uppercased() + label.dropFirst() : phrase) + ", you said"
+        return (from == .idea || what == .idea ? first.uppercased() + label.dropFirst() : phrase) + (made == nil ? ", you said" : "")
     }
 
     /// What they share, where no link was named.
@@ -232,12 +240,12 @@ extension CastEdits {
 
     /// Keeps the place for this name. Someone not in Cast joins it; someone taken out as not a person comes back.
     /// `kind` says what it is; without it, it stays what it was. `common`: the book says the word in lower case too.
-    public mutating func keep(_ spelling: String, at place: Double, as kind: MapKind? = nil, common: Bool = false) {
+    public mutating func keep(_ spelling: String, at place: Double, as kind: MapKind? = nil, common: Bool = false, made: MapKind? = nil) {
         if kind == .idea { return keepIdea(spelling, at: place) }
         var spelling = Self.typed(spelling)
         guard !spelling.isEmpty else { return }
         if let kind {
-            if kind == .person { kinds[spelling] = nil } else { spelling = named(spelling, kind, common: common) }
+            if kind == .person { kinds[spelling] = (made ?? .person) == .person ? nil : .person } else { spelling = named(spelling, kind, common: common) }
         }
         for i in lines.indices { lines[i].kept.removeAll { $0 == CastKept(at: place, spelling: spelling) } }
         hidden.removeAll { $0.contains(spelling) }
@@ -257,14 +265,16 @@ extension CastEdits {
     /// The names the edits bring that none of these people has.
     func missing(from people: [Person]) -> [String] {
         var seen = Set(people.flatMap(\.spellings.keys)), out: [String] = []
-        for name in kept.map(\.spelling) + lines.compactMap(\.to) + known where seen.insert(name).inserted { out.append(name) }
+        // What was written about someone a new map from the Mac does not have is not lost with them.
+        let told = people.contains { $0.madeKind != nil } ? (Array(names.keys) + Array(notes.keys) + ties.flatMap { [$0.a, $0.b] }).filter { !$0.hasPrefix("idea:") }.sorted() : []
+        for name in kept.map(\.spelling) + lines.compactMap(\.to) + known + told where seen.insert(name).inserted { out.append(name) }
         return out
     }
 
     /// Every use of the names the story does not have, in the words: where each starts.
     /// With `memo`, names looked for before in the same book are not looked for again.
     func uses(in words: [TimedWord], people: [Person], memo: CastUses? = nil) -> [String: [Double]] {
-        let names = missing(from: people)
+        let people = adopted(people), names = missing(from: people)
         guard let memo else { return uses(of: names, in: words, people: people) }
         return memo.found(CastUses.Key(names: names, loose: names.filter(loosely))) { uses(of: names, in: words, people: people) }
     }
@@ -400,7 +410,7 @@ extension CastEdits {
     public mutating func setNote(_ text: String, for who: Person) {
         for s in who.spellings.keys { notes[s] = nil }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let lead = Self.ordered(who).first, !text.isEmpty { notes[lead] = text }
+        if let lead = Self.lead(who), !text.isEmpty { notes[lead] = text }
     }
 
     // MARK: Links
@@ -412,16 +422,26 @@ extension CastEdits {
     /// Says what `a` is to `b`, in place of anything said of the two before.
     public mutating func tie(_ a: Person, to b: Person, _ kind: CastTieKind? = nil, word: String = "") {
         let word = word.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let x = Self.ordered(a).first, let y = Self.ordered(b).first, x != y, kind != nil || !word.isEmpty else { return }
-        untie(a, b)
-        ties.append(CastTie(a: x, b: y, kind: kind, word: kind == nil ? word : ""))
+        guard let x = Self.lead(a), let y = Self.lead(b), x != y, kind != nil || !word.isEmpty else { return }
+        // The Mac's link they took away before stays away.
+        let taken = took(a, b)
+        ties.removeAll(where: Self.between(a, b))
+        ties.append(CastTie(a: x, b: y, kind: kind, word: kind == nil ? word : "", taken: taken))
     }
 
-    public mutating func untie(_ a: Person, _ b: Person) { ties.removeAll(where: Self.between(a, b)) }
+    /// Takes a link away. One of the Mac's map (`CastLinked.made`) is kept as taken away, since the map still has it.
+    public mutating func untie(_ a: Person, _ b: Person, made: String? = nil) {
+        let made = made ?? took(a, b)
+        ties.removeAll(where: Self.between(a, b))
+        if let made, let x = Self.lead(a), let y = Self.lead(b) { ties.append(CastTie(a: x, b: y, kind: nil, word: "", taken: made)) }
+    }
+
+    /// The link of the Mac's map that the listener took away from between these two.
+    func took(_ a: Person, _ b: Person) -> String? { ties.last(where: Self.between(a, b))?.taken }
 
     /// What `a` is to `b`, as the listener said.
     func tie(from a: Person, to b: Person) -> (label: String, kind: CastTieKind?, mine: Bool)? {
-        guard let t = ties.last(where: Self.between(a, b)) else { return nil }
+        guard let t = ties.last(where: Self.between(a, b)), t.kind != nil || !t.word.isEmpty else { return nil }
         let mine = a.spellings[t.a] != nil
         guard let kind = t.kind else { return (t.word, nil, mine) }
         let k = mine ? kind : kind.other
@@ -450,9 +470,10 @@ extension CastEdits {
         return out
     }
 
-    /// Dates the fixes made since the last time.
-    public mutating func stamp(_ now: Date = .now) {
+    /// Dates the fixes made since the last time, and gives everything that changed its next revision. `at` is the listener's place.
+    public mutating func stamp(_ now: Date = .now, at: Double? = nil) {
         for k in fixes.map(\.key) where when[k] == nil { when[k] = now }
+        record(now, at: at)
     }
 
     /// Keeps what a join or split of these spellings changed besides itself.

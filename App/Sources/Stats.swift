@@ -9,6 +9,8 @@ enum StatsPage: Hashable {
     /// Every book's marks.
     case marks
     case badges
+    /// What was kept from books no longer here.
+    case removed
     /// A book's own page.
     case book(UUID)
 }

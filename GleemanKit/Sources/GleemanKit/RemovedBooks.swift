@@ -1,0 +1,126 @@
+import Foundation
+
+/// A book no longer here whose marks or map were kept, with all that is needed to open them without the audio.
+public struct RemovedBook: Codable, Equatable, Identifiable, Sendable {
+    static let fileName = "removed.json"
+
+    /// The book as it was.
+    public var book: Book
+    public var removed: Date
+    /// How far the listener was.
+    public var place: Double
+    /// It had something on its map.
+    public var hasMap: Bool
+    /// How many marks it has now. Counted when it is read.
+    public var marks = 0
+    public var id: UUID { book.id }
+
+    private enum CodingKeys: String, CodingKey { case book, removed, place, hasMap }
+
+    init(book: Book, removed: Date, place: Double, hasMap: Bool) {
+        self.book = book
+        self.removed = removed
+        self.place = place
+        self.hasMap = hasMap
+    }
+
+    /// "Book map · 14 marks · finished 2 Nov", or "3 marks · up to Chapter 6".
+    public func words(now: Date = .now, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        var out = hasMap ? ["Book map"] : []
+        if marks > 0 { out.append(marks == 1 ? "1 mark" : "\(marks) marks") }
+        if book.finished {
+            let year = book.finishedAt.map { calendar.component(.year, from: $0) == calendar.component(.year, from: now) } ?? true
+            let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).day().month(.abbreviated)
+            out.append(book.finishedAt.map { "finished " + $0.formatted(year ? style : style.year()) } ?? "finished")
+        } else if place > 0 {
+            out.append("up to " + (book.chapters.count > 1 ? book.chapters[chapterIndex(at: place, in: book.chapters)].title : clockWords(place)))
+        }
+        return out.joined(separator: " \u{00B7} ")
+    }
+}
+
+/// Keeping what a removed book leaves behind, in `Maps/<book id>/`, beside the listener's edits. In the iPhone's backup.
+enum RemovedKeep {
+    /// As they are in the book's folder. The words of a long book are most of it, so they are kept small.
+    static let small = [HeardWords.fileName, Story.fileName], plain = [Listened.fileName, MapPlaces.fileName, "cover.jpg"]
+
+    /// Keeps a book that has marks or a map. Nothing is kept of one with neither, or of the sample.
+    /// `from` is its folder and `to` where its map is. The record is written last, so a half kept one is never listed.
+    static func keep(_ book: Book, from: URL, to: URL, place: Double, marks: Int, now: Date = .now) throws {
+        let files = FileManager.default
+        guard book.sample != true else { return }
+        var listened = Listened.read(from.appending(path: Listened.fileName)) ?? Listened()
+        listened.firstOpen(at: place)
+        let door = MapDoor(book, folder: from, map: to.appending(path: CastEdits.fileName)), heard = Heard(stretches: listened.upTo(place), place: place)
+        let people = castState(showCast: book.showCast, kind: door.kind) == .shown
+            && door.story(listened: listened, place: place, words: nil)?.people.contains { $0.mentions.contains(where: heard.has) } == true
+        let map = people || !CastEdits.read(door.map).isEmpty
+        guard map || marks > 0 else { return }
+        try files.createDirectory(at: to, withIntermediateDirectories: true)
+        // What was kept of it an earlier time may be of other files: nothing of that stays.
+        clear(to)
+        for name in plain where files.fileExists(atPath: from.appending(path: name).path) {
+            try files.copyItem(at: from.appending(path: name), to: to.appending(path: name))
+        }
+        for name in small {
+            guard let data = try? Data(contentsOf: from.appending(path: name)) else { continue }
+            try (data as NSData).compressed(using: .lzfse).write(to: to.appending(path: name + packed), options: .atomic)
+        }
+        try listened.write(to: to.appending(path: Listened.fileName))
+        try JSONEncoder().encode(RemovedBook(book: book, removed: now, place: place, hasMap: map)).write(to: to.appending(path: RemovedBook.fileName), options: .atomic)
+    }
+
+    static let packed = ".lz"
+
+    /// Takes away what was kept for a removed book, once it is back. Its marks and the listener's edits are not among it.
+    static func clear(_ folder: URL) {
+        for name in [RemovedBook.fileName] + plain + small.map({ $0 + packed }) { try? FileManager.default.removeItem(at: folder.appending(path: name)) }
+    }
+
+    static func read(_ folder: URL) -> RemovedBook? {
+        (try? Data(contentsOf: folder.appending(path: RemovedBook.fileName))).flatMap { try? JSONDecoder().decode(RemovedBook.self, from: $0) }
+    }
+
+    /// Puts it all back in the folder of the same book, added again: what was heard, the words and the story. Anything the folder has
+    /// already stays. The very same files only; for others it is left as it is. `clear` takes away what was kept, once the book is safely in the library.
+    static func bringBack(_ book: Book, from: URL, to: URL) -> Book? {
+        let files = FileManager.default
+        guard let old = read(from) else { return nil }
+        let prints = book.files.map(\.fingerprint), before = old.book.files.map(\.fingerprint)
+        // A server's book of many files is listed with the first only, until it is fetched.
+        let listed = prints.count == 1 && before.count > 1 && prints[0].hasPrefix("shelf:") && before[0] == prints[0] && before.dropFirst().allSatisfy { $0.hasPrefix(prints[0] + "/") }
+        guard listed || prints == before else { return nil }
+        var words = false
+        do {
+            try files.createDirectory(at: to, withIntermediateDirectories: true)
+            for name in plain where files.fileExists(atPath: from.appending(path: name).path) && !files.fileExists(atPath: to.appending(path: name).path) {
+                try files.copyItem(at: from.appending(path: name), to: to.appending(path: name))
+            }
+            for name in small where !files.fileExists(atPath: to.appending(path: name).path) {
+                if let data = unpacked(from.appending(path: name)) {
+                    try data.write(to: to.appending(path: name), options: .atomic)
+                    words = words || name == HeardWords.fileName
+                }
+            }
+        } catch { return nil }
+        var new = book
+        if listed { new.files = old.book.files }
+        // Its own text is not kept, so it is read along by the words heard.
+        if words, new.text == nil { (new.text, new.readsAlong) = (BookTextFile(name: HeardWords.fileName, made: true), old.book.readsAlong) }
+        (new.finished, new.finishedAt, new.lastPlayed) = (old.book.finished, old.book.finishedAt, old.book.lastPlayed)
+        (new.speed, new.sound, new.evenVolume, new.markButton, new.showCast) = (old.book.speed, old.book.sound, old.book.evenVolume, old.book.markButton, old.book.showCast)
+        new.numbers = new.numbers ?? old.book.numbers
+        new.hasCover = files.fileExists(atPath: to.appending(path: "cover.jpg").path)
+        // One only listed so far: its length and chapters are known from before, since it is the same file.
+        if listed || new.duration == 0, old.book.duration > 0 {
+            for i in new.files.indices { new.files[i].duration = old.book.files[i].duration }
+            (new.title, new.author, new.narrator, new.series, new.seriesNumber, new.chapters) = (old.book.title, old.book.author, old.book.narrator, old.book.series, old.book.seriesNumber, old.book.chapters)
+        }
+        return new
+    }
+
+    /// A file kept small, as it was.
+    static func unpacked(_ url: URL) -> Data? {
+        (try? Data(contentsOf: url.deletingLastPathComponent().appending(path: url.lastPathComponent + packed))).flatMap { try? ($0 as NSData).decompressed(using: .lzfse) as Data }
+    }
+}

@@ -104,6 +104,8 @@ extension Model {
     /// Stops listing a folder's books. The folder is not touched; marks and places are kept.
     func unlink(_ folder: LinkedFolder) async {
         if let open = player.book, open.link?.folder == folder.id { await player.close() }
+        // Their newest words are kept with their maps.
+        for book in books where book.link?.folder == folder.id { await WordsFromAudio.shared.letGo(self, book.id) }
         try? await library.unlink(folder.id)
         await log.write("folder unlinked")
         await refresh()

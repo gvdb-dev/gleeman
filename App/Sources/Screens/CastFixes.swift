@@ -171,6 +171,8 @@ struct LinkSheet: View {
         let fits = CastTieKind.offered(a.person.kind, b.person.kind), offered = fits + (link?.kind.map { fits.contains($0) ? [] : [$0] } ?? [])
         let question = a.person.kind == .person && b.person.kind == .person ? "What is \(x) to \(y)?" : "How are they linked?"
         let own = word.trimmingCharacters(in: .whitespacesAndNewlines), n = link?.scenes ?? 0
+        // Saved as it was, a link of the Mac's would become the listener's, in words cut from the Mac's.
+        let changed = link?.label == nil || link?.isTurned == true || kind != link?.kind || kind == nil && own != link?.label
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text("\(x) and \(y)").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
@@ -191,7 +193,7 @@ struct LinkSheet: View {
                 if let together = link?.together {
                     PassageRow(model: model, book: book, meta: "First together · \(castPlace(together.at, in: book, joiner: " · "))", passage: together, done: {}).padding(.top, 8)
                 }
-                pill("Save link", enabled: kind != nil || !own.isEmpty) { save(kind, own) }.padding(.top, 12)
+                pill("Save link", enabled: (kind != nil || !own.isEmpty) && changed) { save(kind, own) }.padding(.top, 12)
                 if link?.label != nil {
                     Button { save(nil, "") } label: {
                         Text("Remove link").font(.system(size: 15, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 44).contentShape(.rect)
@@ -205,6 +207,8 @@ struct LinkSheet: View {
         .background(Theme.ground)
         .presentationDetents([.fraction(0.62), .large])
         .onAppear {
+            // Words only known from the other side would say the wrong thing here.
+            guard link?.isTurned != true else { return }
             kind = link?.kind
             if link?.kind == nil { word = link?.label ?? "" }
         }

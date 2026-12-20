@@ -32,13 +32,13 @@ extension CastEdits {
     // MARK: Kinds
 
     /// What this is: what the listener said of any of its spellings, the most said first.
-    func kind(of p: Person) -> MapKind { Self.ordered(p).lazy.compactMap { kinds[$0] }.first ?? .person }
+    func kind(of p: Person) -> MapKind { Self.ordered(p).lazy.compactMap { kinds[$0] }.first ?? p.madeKind ?? .person }
 
     /// Says what someone or something in the map really is.
     public mutating func setKind(_ who: Person, to kind: MapKind) {
         guard who.kind != .idea, kind != .idea else { return }
         // Of every spelling, so one taken apart later is still what it was.
-        for s in who.spellings.keys { kinds[s] = kind == .person ? nil : kind }
+        for s in who.spellings.keys { kinds[s] = kind == (who.madeKind ?? .person) ? nil : kind }
     }
 
     /// The spelling a place or thing is found by, kept with its name as typed: "The harbour" is found as "harbour". With an article,
@@ -157,7 +157,7 @@ extension CastEdits {
     }
 
     /// The same edits with some spellings, or ideas' keys, written another way.
-    private func respelled(_ new: [String: String]) -> CastEdits {
+    func respelled(_ new: [String: String]) -> CastEdits {
         guard !new.isEmpty else { return self }
         func s(_ old: String) -> String { new[old] ?? old }
         func all(_ groups: [[String]]) -> [[String]] { groups.map { $0.map(s) } }
@@ -174,7 +174,7 @@ extension CastEdits {
         out.kept = kept.map(k)
         out.known = known.map(s)
         out.lines = lines.map(fix)
-        out.ties = ties.map { CastTie(a: s($0.a), b: s($0.b), kind: $0.kind, word: $0.word) }
+        out.ties = ties.map { CastTie(a: s($0.a), b: s($0.b), kind: $0.kind, word: $0.word, taken: $0.taken) }
         for old in fixes {
             let now: CastFix = switch old {
             case .name(let x): .name(s(x))
@@ -239,6 +239,8 @@ extension CastEdits {
             out.replaced.merge(more.replaced) { a, _ in a }
         }
         out.hidden.removeAll { !stay.isDisjoint(with: $0) }
+        // One that was in every part is kept once.
+        for f in parts.flatMap(\.edits.foreign) where !out.foreign.contains(where: { $0 == f || f["id"] != nil && $0["id"] == f["id"] }) { out.foreign.append(f) }
         let kept = Set(out.kept.map(\.spelling))
         out.known.removeAll(where: kept.contains)
         return out
@@ -261,6 +263,8 @@ extension CastEdits {
         let gone = Set(ideas.map(\.key)).subtracting(out.ideas.map(\.key))
         for key in gone { out.notes[key] = nil }
         out.ties.removeAll { gone.contains($0.a) || gone.contains($0.b) }
+        // Another book from now on, with a record of its own.
+        out.ledger = [:]
         return out.moved(by: -range.lowerBound)
     }
 }
@@ -287,7 +291,8 @@ let thereBefore = 120.0, thereAfter = 60.0
 let sameMoment = 60.0
 
 /// Everything on the book map so far: people, places and things as `castEntries` has them, then ideas, most moments first, all
-/// linked to each other. Without `showPeople` the people the app found are left out; those the listener kept stay.
+/// linked to each other. Without `showPeople` the people the app found are left out, and the places and things of
+/// a map made elsewhere; those the listener kept stay.
 /// Only what was heard, before the place.
 public func bookMap(_ story: Story, listened: Listened, place: Double, edits: CastEdits, words: [TimedWord]?, marks: [Mark] = [], showPeople: Bool = true,
                     passages: Bool = true, memo: CastUses? = nil) -> [CastEntry] {
@@ -295,7 +300,11 @@ public func bookMap(_ story: Story, listened: Listened, place: Double, edits: Ca
     var all = castEntries(edited, in: book, edits: edits, passages: passages)
     if !showPeople {
         let known = Set(edits.known)
-        all.removeAll { $0.person.kind == .person && $0.person.kept.isEmpty && known.isDisjoint(with: $0.person.spellings.keys) }
+        all.removeAll { e in
+            let p = e.person
+            guard p.kept.isEmpty, known.isDisjoint(with: p.spellings.keys) else { return false }
+            return p.kind == .person || p.madeKind != nil && e.note == nil && !p.spellings.keys.contains { edits.kinds[$0] != nil }
+        }
         let left = Set(all.map(\.id))
         for i in all.indices {
             all[i].linked.removeAll { !left.contains($0.id) }

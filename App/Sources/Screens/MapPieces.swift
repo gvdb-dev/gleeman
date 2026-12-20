@@ -122,6 +122,13 @@ extension Person {
 }
 
 /// "5 moments", "31 times".
+/// "“The stranger” until Chapter 7 · 41 times", for someone the book has since named.
+func earlierWords(_ entry: CastEntry, in book: Book) -> String? {
+    guard let earlier = entry.earlier else { return nil }
+    let until = book.chapters.count > 1 ? book.chapters[chapterIndex(at: earlier.until, in: book.chapters)].title : Words.clock(earlier.until)
+    return "\u{201C}\(earlier.name)\u{201D} until \(until) · \(countWords(entry))"
+}
+
 func countWords(_ entry: CastEntry) -> String {
     let n = entry.count
     return entry.person.kind == .idea ? (n == 1 ? "1 moment" : "\(n) moments") : (n == 1 ? "1 time" : "\(n) times")

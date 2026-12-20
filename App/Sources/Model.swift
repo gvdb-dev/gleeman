@@ -114,6 +114,8 @@ import UIKit
     /// The book the app opens for itself at launch, until that opening has been told of: it is not the listener's doing.
     @ObservationIgnored var launchOpen: UUID?
     /// Each book's book rule for Cast, from its story; a book with no story yet has nil. Read once, and again when a story is made.
+    /// Books no longer here whose marks or map were kept.
+    private(set) var removed: [RemovedBook] = []
     private(set) var castKinds: [UUID: CastShown?] = [:]
     /// Seconds into each book, for the library's rings and shelf.
     private(set) var progress: [UUID: Double] = [:]
@@ -258,11 +260,12 @@ import UIKit
         books = all
         progress = seconds
         comeback.keep(only: Set(all.map(\.id)))
-        let unread = all.filter { castKinds[$0.id] == nil }.map { ($0.id, library.folder(for: $0.id).appending(path: Story.fileName)) }
+        let unread = all.filter { castKinds[$0.id] == nil }.map { MapDoor($0, in: library) }
         if !unread.isEmpty {
-            let read = await Task.detached { unread.map { ($0.0, Story.kind(at: $0.1)) } }.value
+            let read = await Task.detached { unread.map { ($0.id, $0.kind) } }.value
             for (id, kind) in read { castKinds[id] = .some(kind) }
         }
+        removed = await library.removedBooks()
         folders = await library.folders()
         away = Set(all.filter { $0.link != nil && !library.hasAudio($0) }.map(\.id))
         loaded = true
@@ -367,6 +370,8 @@ import UIKit
 
     func remove(_ book: Book) async {
         if player.book?.id == book.id { await player.close() }
+        // Its newest words are kept with its map.
+        await WordsFromAudio.shared.letGo(self, book.id)
         try? await library.remove(book.id)
         covers[book.id] = nil
         edges[book.id] = nil
@@ -522,7 +527,7 @@ import UIKit
     func cover(for book: Book) -> UIImage? {
         guard book.hasCover else { return nil }
         if let cover = covers[book.id] { return cover }
-        let cover = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path)?.trimmed()
+        let cover = UIImage(contentsOfFile: library.home(for: book.id).appending(path: "cover.jpg").path)?.trimmed()
         covers[book.id] = cover
         return cover
     }

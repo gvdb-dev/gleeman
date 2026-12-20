@@ -14,6 +14,7 @@ struct MapLook: Equatable {
 /// The whole book so far: the ones heard most and all the listener kept, bigger the more they were heard, with the strongest links of
 /// each. A tap lights someone's links and fades the rest; a tap on nothing brings everything back. Pinch to zoom, drag to move.
 struct WholeMapView: View {
+    let book: Book
     let load: CastLoad
     let folder: URL
     @Binding var look: MapLook
@@ -171,8 +172,7 @@ struct WholeMapView: View {
     }
 
     private func sign(_ node: MapNode, picked: Bool, faded: Bool) -> some View {
-        let size = node.radius * 2, idea = node.kind == .idea, words = node.name.split(separator: " ")
-        let letters = [words.first, words.count > 1 ? words.last : nil].compactMap { $0?.first.map { String($0).uppercased() } }.joined()
+        let size = node.radius * 2, idea = node.kind == .idea, letters = initials(node.name)
         return ZStack {
             // Too small for letters: a dot.
             Color.clear
@@ -235,11 +235,11 @@ struct WholeMapView: View {
         if let picked, let laid {
             // Those it is linked to that are in the list only have no line here.
             let n = picked.linked.count, here = laid.map.lines.count { $0.joins(picked.id) }
-            row(picked.person.name, "\(countWords(picked)) · \(n == 0 ? "no links so far" : here < n ? "\(here) of \(n) links shown" : n == 1 ? "1 link so far" : "\(n) links so far")") {
+            row(picked.person.name, earlierWords(picked, in: book) ?? "\(countWords(picked)) · \(n == 0 ? "no links so far" : here < n ? "\(here) of \(n) links shown" : n == 1 ? "1 link so far" : "\(n) links so far")") {
                 KindMark(name: picked.person.name, kind: picked.person.kind)
             } buttons: {
                 if n > 0 { capsule("Put in the middle") { centre(picked) } }
-                capsule("Open \(picked.person.kind == .person ? picked.person.name.split(separator: " ").first.map(String.init) ?? picked.person.name : picked.person.inline)") { open(picked) }
+                capsule("Open \(picked.person.kind == .person ? shortName(picked.person.name) : picked.person.inline)") { open(picked) }
             }
         } else if let laid {
             let shown = laid.map.nodes.count, total = laid.map.total, everyone = laid.kind == nil || laid.kind == .person ? "Everyone" : "All", left = total - shown

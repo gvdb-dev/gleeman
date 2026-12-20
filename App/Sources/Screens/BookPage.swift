@@ -129,7 +129,7 @@ struct BookPage: View {
         let records = await Comeback.records(model, book)
         async let glance = Comeback.glance(model, book, records)
         let marks = model.allMarks.filter { $0.book == book.id }
-        async let cast = CastLoad.load(folder: folder, map: model.library.map(for: book.id), listened: records.listened, place: records.place, marks: marks, showCast: book.showCast, passages: false)
+        async let cast = CastLoad.load(MapDoor(book, in: model.library), listened: records.listened, place: records.place, marks: marks, showCast: book.showCast, passages: false)
         async let rest = Self.beside(book, folder, known: known, here: !model.away.contains(book.id) && !book.isWaiting)
         let made = await (glance: glance, cast: cast, rest: rest)
         guard !Task.isCancelled else { return }
@@ -246,6 +246,8 @@ struct BookPage: View {
         VStack(spacing: 0) {
             if let cast = facts?.cast, let words = cast.words {
                 row("Book map", cast.hasKept ? words : castWords(cast.members.map(\.person.name), finished: done) ?? words) { sheet = .cast }
+            } else if facts?.cast?.waits == true {
+                row("Book map", "From your Mac, opens as you listen") { sheet = .cast }
             }
             if let newest = marks.first, !done { row("Marks", "\(marks.count), newest \(dayWords(newest.made, now: .now))") { sheet = .marks } }
             if book.chapters.count > 1 { row("Chapters", begun ? "\(chapter + 1) of \(book.chapters.count)" : "\(book.chapters.count)") { sheet = .chapters } }

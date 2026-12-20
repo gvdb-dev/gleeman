@@ -113,22 +113,21 @@ struct CastMap: View {
     private func under(_ other: CastLinked) -> String {
         if other.moments != nil {
             let first = other.together.map { "irst at \(castPlace($0.at, in: book, joiner: " · "))" }
-            return [other.label == nil ? nil : "You said", first.map { (other.label == nil ? "F" : "f") + $0 }].compactMap(\.self).joined(separator: " · ")
+            return [other.label == nil || other.made != nil ? nil : "You said", first.map { (other.label == nil || other.made != nil ? "F" : "f") + $0 }].compactMap(\.self).joined(separator: " · ")
         }
-        return [other.label == nil ? nil : "You said", other.scenes > 0 ? "\(other.label == nil ? "Together" : "together") in \(scenes(other.scenes))" : nil].compactMap(\.self).joined(separator: " · ")
+        return [other.label == nil || other.made != nil ? nil : "You said", other.scenes > 0 ? "\(other.label == nil || other.made != nil ? "Together" : "together") in \(scenes(other.scenes))" : nil].compactMap(\.self).joined(separator: " · ")
     }
 
     /// A person's first name, "the harbour", or the name.
     private func short(_ other: CastLinked) -> String {
-        if other.what == .person { return other.name.split(separator: " ").first.map(String.init) ?? other.name }
+        if other.what == .person { return shortName(other.name) }
         return other.name.hasPrefix("The ") ? "the " + other.name.dropFirst(4) : other.name
     }
 
     // MARK: Pieces
 
     private func node(_ name: String, _ kind: MapKind, size: CGFloat, fill: Color, ink: Color, above: Bool?) -> some View {
-        let words = name.split(separator: " ")
-        let letters = [words.first, words.count > 1 ? words.last : nil].compactMap { $0?.first.map { String($0).uppercased() } }.joined()
+        let letters = initials(name)
         let sign = kind == .person ? Text(letters).font(.system(size: size * 0.28, weight: .semibold))
             : Text(Image(systemName: kind == .place ? "mappin" : kind.icon)).font(.system(size: size * 0.34, weight: .semibold))
         return sign.foregroundStyle(ink).frame(width: size, height: size)

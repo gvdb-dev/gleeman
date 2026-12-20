@@ -3,8 +3,8 @@ import SwiftUI
 
 /// What the listener keeps for the book map.
 enum MapKeep {
-    /// A name, by its spelling; what it is, where they said.
-    case name(String, MapKind?, common: Bool = false)
+    /// A name, by its spelling; what it is, where they said, and what the Mac's map says it is.
+    case name(String, MapKind?, common: Bool = false, made: MapKind? = nil)
     /// The name of an idea, new or not.
     case idea(String)
     /// A mark is no longer under this idea.
@@ -14,7 +14,7 @@ enum MapKeep {
     func make(in edits: inout CastEdits, at place: Double, mark: UUID?) {
         switch self {
         // A moment before the press, so it counts as heard even when the book is paused there.
-        case .name(let s, let kind, let common): edits.keep(s, at: max(0, place - 0.5), as: kind, common: common)
+        case .name(let s, let kind, let common, let made): edits.keep(s, at: max(0, place - 0.5), as: kind, common: common, made: made)
         case .idea(let name): edits.keepIdea(name, at: mark == nil ? max(0, place - 0.5) : place, mark: mark)
         case .out(let idea): if let mark { edits.drop(mark: mark, from: idea) }
         }
@@ -248,7 +248,7 @@ struct KeepSheet: View {
     }
 
     private func new(_ said: String, _ kind: MapKind, common: Bool = false) {
-        guard mark != nil, kind == .idea else { return done(kind == .idea ? .idea(said) : .name(said, kind, common: common)) }
+        guard mark != nil, kind == .idea else { return done(kind == .idea ? .idea(said) : .name(said, kind, common: common, made: members.first { $0.person.spellings[said] != nil }?.person.madeKind)) }
         // Back to the mark's ideas, with this one among them.
         keep(.idea(said))
         Task {
@@ -278,10 +278,10 @@ struct KeepSheet: View {
 
     /// Reads the story and the words, and finds the names, off the main actor.
     private func look() async {
-        let records = await Comeback.records(model, book), folder = model.library.folder(for: book.id), place = place, mark = mark
+        let records = await Comeback.records(model, book), folder = model.library.home(for: book.id), place = place, mark = mark
         let marks = (try? await model.marks.marks(for: book.id)) ?? []
         // A mark may be from further on than the place, when listening again: its ideas are still its own.
-        let load = await CastLoad.load(folder: folder, map: model.library.map(for: book.id), listened: records.listened, place: max(place + 0.01, records.place), marks: marks, showCast: true, passages: false)
+        let load = await CastLoad.load(MapDoor(book, in: model.library), listened: records.listened, place: max(place + 0.01, records.place), reached: records.place, marks: marks, showCast: true, passages: false)
         let memory = WordsFromAudio.shared.held(book.id), reach = mark.map { $0.end - $0.start + 0.5 } ?? 30, at = mark.map { $0.end + 0.01 } ?? place
         let found = await Task.detached { () -> (heard: [JustHeard], words: [TimedWord]) in
             guard let words = memory?.words ?? HeardWords.recent(folder.appending(path: HeardWords.fileName))?.words else { return ([], []) }

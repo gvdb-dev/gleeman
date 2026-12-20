@@ -1,6 +1,23 @@
 import CoreGraphics
 import Foundation
 
+/// A person's initials: "C" for Clark, "MQ" for Mara Quint, "S" for The stranger.
+public func initials(_ name: String) -> String {
+    let words = withoutThe(name).split(separator: " ")
+    return [words.first, words.count > 1 ? words.last : nil].compactMap { $0?.first.map { String($0).uppercased() } }.joined()
+}
+
+/// "A" and "An" are left out only before a word that is no name: An Nguyen is called An.
+private func withoutThe(_ name: String) -> String {
+    let bare = CastEdits.withoutArticle(name)
+    return name.lowercased().hasPrefix("the ") || bare.first?.isLowercase == true ? bare : name
+}
+
+/// "Mara" for Mara Quint, and "The stranger" whole.
+public func shortName(_ name: String) -> String {
+    withoutThe(name) == name ? name.split(separator: " ").first.map(String.init) ?? name : name
+}
+
 /// One on the whole map.
 public struct MapNode: Sendable, Identifiable, Equatable {
     public var id: Int
