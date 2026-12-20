@@ -19,7 +19,7 @@ struct FixSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Fix \(name)").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
-                Text("Kept with this book. Every fix can be undone.").font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2).padding(.bottom, 6)
+                Text(kind == .idea ? "Kept with this book." : "Kept with this book. Every fix can be undone.").font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2).padding(.bottom, 6)
                 if kind == .idea {
                     row("Change the name", "Its moments and links stay") { act(.rename) }
                     row("Link it", "Leads to, against, part of, or your own words", enabled: !alone) { act(.link) }
@@ -170,12 +170,12 @@ struct LinkSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text("\(x) and \(y)").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
-                Text(n > 0 ? "\(link?.moments == nil ? "Together in \(scenes(n))" : "Together in \(n) of your moments"). \(question)" : question).font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2).padding(.bottom, 12)
+                Text(n > 0 ? "\(link?.moments == nil ? "Together in \(scenes(n))" : "Together in \(n == 1 ? "one" : "\(n)") of your moments"). \(question)" : question).font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2).padding(.bottom, 12)
                 Flow(line: 8, gap: 8) {
                     ForEach(offered, id: \.self) { k in
                         Button { kind = kind == k ? nil : k; word = "" } label: {
                             Text(k.title).font(.system(size: 15, weight: .semibold)).padding(.horizontal, 15).frame(height: 38)
-                                .background(kind == k ? Color.primary : Theme.field, in: .capsule).foregroundStyle(kind == k ? Theme.ground : Color.primary)
+                                .background(kind == k ? Theme.ink : Theme.field, in: .capsule).foregroundStyle(kind == k ? Theme.ground : Color.primary)
                         }
                         .buttonStyle(.plain).accessibilityAddTraits(kind == k ? .isSelected : [])
                     }

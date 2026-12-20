@@ -338,6 +338,17 @@ struct BookMapTests {
         #expect(mapWords([.place]) == "1 place")
     }
 
+    /// One of one is said in words.
+    @Test func oneMomentReadsAsOne() {
+        func link(_ from: MapKind, _ what: MapKind, _ scenes: Int, _ moments: Int) -> String {
+            CastLinked(id: 1, name: "Mara", scenes: scenes, label: nil, kind: nil, together: nil, from: from, what: what, moments: moments).phrase
+        }
+        #expect(link(.idea, .person, 1, 1) == "There at your one moment")
+        #expect(link(.idea, .person, 1, 3) == "There in 1 of your 3 moments")
+        #expect(link(.idea, .idea, 1, 3) == "Together in one of your moments")
+        #expect(link(.person, .idea, 1, 1) == "In one of your moments")
+    }
+
     /// After a jump nothing there counts as listened to, and what the listener keeps there still shows. Nothing from further on does.
     @Test func whatIsKeptAfterAJumpShows() {
         var edits = CastEdits()

@@ -186,8 +186,9 @@ public struct CastLinked: Equatable, Sendable, Identifiable {
     private var shared: String {
         guard scenes > 0 else { return "" }
         if let moments {
-            if from == .idea, what == .idea { return "Together in \(scenes) of your moments" }
-            return from == .idea ? "There in \(scenes) of your \(moments) \(moments == 1 ? "moment" : "moments")" : "In \(scenes) of your moments"
+            let some = "\(scenes == 1 ? "one" : "\(scenes)") of your moments"
+            if from == .idea, what == .idea { return "Together in \(some)" }
+            return from != .idea ? "In \(some)" : moments == 1 ? "There at your one moment" : "There in \(scenes) of your \(moments) moments"
         }
         return (from == .place) != (what == .place) ? "Often there" : "Often together"
     }

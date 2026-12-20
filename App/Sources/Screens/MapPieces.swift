@@ -61,15 +61,10 @@ struct KindMark: View {
         } else {
             Image(systemName: kind == .place ? "mappin" : kind.icon).font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(kind == .idea ? Theme.ground : .secondary).frame(width: 38, height: 38)
-                .background(kind == .idea ? Color.primary : Theme.field, in: KindShape(kind: kind))
+                .background(kind == .idea ? Theme.ink : Theme.field, in: KindShape(kind: kind))
                 .accessibilityLabel(kind.title)
         }
     }
-}
-
-/// No fade while pressed: a chip that changes colour as it is tapped was left faded.
-struct StillButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
 /// An idea's name, dark, as it is under a mark and where ideas are picked.
@@ -81,7 +76,7 @@ struct IdeaChip: View {
     var body: some View {
         Text(name).font(.system(size: small ? 13.5 : 15, weight: .semibold)).lineLimit(1).frame(maxWidth: 260).fixedSize()
             .padding(.horizontal, small ? 11 : 14).frame(height: small ? 30 : 38)
-            .foregroundStyle(on ? Theme.ground : Color.primary).background(on ? Color.primary : Theme.field, in: IdeaShape(radius: 12))
+            .foregroundStyle(on ? Theme.ground : Color.primary).background(on ? Theme.ink : Theme.field, in: IdeaShape(radius: 12))
             .contentShape(.rect)
     }
 }
@@ -106,7 +101,7 @@ struct KindFilter: View {
         let on = chosen == kind
         return Button { chosen = kind } label: {
             Text(title).font(.system(size: 14.5, weight: .semibold)).padding(.horizontal, 14).frame(height: 34)
-                .background(on ? Color.primary : Theme.field, in: .capsule).foregroundStyle(on ? Theme.ground : Color.primary).contentShape(.capsule)
+                .background(on ? Theme.ink : Theme.field, in: .capsule).foregroundStyle(on ? Theme.ground : Color.primary).contentShape(.capsule)
         }
         .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }

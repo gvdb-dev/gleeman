@@ -109,7 +109,7 @@ struct KeepSheet: View {
                     ForEach(ideas.filter { under.contains($0.person.name) } + ideas.filter { !under.contains($0.person.name) }.prefix(14), id: \.person.id) { idea in
                         let name = idea.person.name, on = mark == nil || under.contains(name)
                         Button { toggle(name) } label: { IdeaChip(name: name, on: on) }
-                            .buttonStyle(StillButton()).accessibilityAddTraits(mark != nil && on ? .isSelected : [])
+                            .buttonStyle(.plain).accessibilityAddTraits(mark != nil && on ? .isSelected : [])
                     }
                 }
                 .padding(.top, 4)
@@ -190,13 +190,13 @@ struct KeepSheet: View {
             HStack(spacing: 10) {
                 Image(systemName: kind == .place ? "mappin" : kind.icon).font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(kind == .idea ? Theme.ground : Color.primary.opacity(0.75)).frame(width: 30, height: 30)
-                    .background(kind == .idea ? Color.primary : Theme.field, in: KindShape(kind: kind))
+                    .background(kind == .idea ? Theme.ink : Theme.field, in: KindShape(kind: kind))
                 Text(kind.title).font(.system(size: 15.5, weight: .semibold))
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12).frame(height: 50).frame(maxWidth: .infinity)
             .background(on ? Theme.card : Theme.field, in: .rect(cornerRadius: 14))
-            .overlay { if on { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary, lineWidth: 2) } }
+            .overlay { if on { RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.ink, lineWidth: 2) } }
             .contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])

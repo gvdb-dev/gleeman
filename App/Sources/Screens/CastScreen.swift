@@ -335,6 +335,7 @@ struct CastScreen: View {
         return VStack(alignment: .leading, spacing: 0) {
             header("Book map", "\(book.title) · up to \(placeWords(load.place))") { plus }
             if kinds.count > 1 { KindFilter(kinds: kinds, chosen: $filter).padding(.top, 4).padding(.bottom, 10) }
+            else { Color.clear.frame(height: 14) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if !ideas.isEmpty, only == nil || only == .idea {
@@ -364,7 +365,7 @@ struct CastScreen: View {
                     if only == nil || only == .idea, ideas.isEmpty || load.state == .hidden {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Keep as you listen").font(.system(size: 15.5, weight: .semibold))
-                            Text("Press the button beside Mark when an idea comes up, or add a mark to one later.").font(.system(size: 15)).lineSpacing(2)
+                            Text("\(keepHint) when an idea comes up, or add a mark to one later.").font(.system(size: 15)).lineSpacing(2)
                         }
                         .padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Theme.field, in: .rect(cornerRadius: 16)).padding(.top, 20)
                     }
@@ -384,6 +385,9 @@ struct CastScreen: View {
             }
         }
     }
+
+    /// The button is beside Mark only where Mark is large.
+    private var keepHint: String { model.player.book?.id == book.id && model.player.markButton == .large ? "Press the button beside Mark" : "Press + here" }
 
     private func section(_ title: String, _ middle: CastEntry?) -> some View {
         HStack(alignment: .firstTextBaseline) {
@@ -516,7 +520,7 @@ struct CastScreen: View {
                             }
                         if index < passages.count - 1 { Divider() }
                     }
-                    if idea, member.count == 0 { quiet("Press the button beside Mark, or add a mark to it from the marks page.").padding(.top, 14) }
+                    if idea, member.count == 0 { quiet("\(keepHint), or add a mark to it from the marks page.").padding(.top, 14) }
                     if let said = member.said {
                         HStack(spacing: 12) {
                             Text("\u{201C}\(said.word)\u{201D} is said in \(said.lines.count) \(member.count == 0 ? "" : "more ")\(said.lines.count == 1 ? "line" : "lines") you have heard.").font(.system(size: 14.5)).lineSpacing(2)
@@ -785,8 +789,8 @@ private struct SplitSheet: View {
                             HStack(spacing: 12) {
                                 Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(on ? Theme.ground : .clear)
                                     .frame(width: 26, height: 26)
-                                    .background(on ? Color.primary : .clear, in: .circle)
-                                    .overlay(Circle().stroke(on ? Color.primary : Color.secondary.opacity(0.5), lineWidth: 2))
+                                    .background(on ? Theme.ink : .clear, in: .circle)
+                                    .overlay(Circle().stroke(on ? Theme.ink : Color.secondary.opacity(0.5), lineWidth: 2))
                                     .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(s.spelling).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
@@ -855,7 +859,7 @@ private struct MergeSheet: View {
                     let on = picked == other.person.id
                     Button { picked = other.person.id } label: {
                         HStack(spacing: 12) {
-                            Circle().strokeBorder(on ? Color.primary : Color.secondary.opacity(0.5), lineWidth: on ? 7 : 2).frame(width: 24, height: 24)
+                            Circle().strokeBorder(on ? Theme.ink : Color.secondary.opacity(0.5), lineWidth: on ? 7 : 2).frame(width: 24, height: 24)
                             KindMark(name: other.person.name, kind: other.person.kind)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(other.person.name).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)

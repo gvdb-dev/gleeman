@@ -16,6 +16,8 @@ enum Theme {
     /// A person on Cast's map, over its lines, so not see-through.
     static let node = dynamic(light: (0.890, 0.906, 0.898), dark: (0.180, 0.200, 0.200))
     static let hair = Color.primary.opacity(0.1)
+    /// A solid black, or white in the dark. `Color.primary` as a fill is drawn see-through on a half-height sheet.
+    static let ink = dynamic(light: (0, 0, 0), dark: (1, 1, 1))
 
     private static func dynamic(light: (Double, Double, Double), dark: (Double, Double, Double)) -> Color {
         Color(uiColor: UIColor { traits in
