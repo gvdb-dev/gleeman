@@ -28,14 +28,33 @@ public struct RemovedBook: Codable, Equatable, Identifiable, Sendable {
     public func words(now: Date = .now, calendar: Calendar = .current, locale: Locale = .current) -> String {
         var out = hasMap ? ["Book map"] : []
         if marks > 0 { out.append(marks == 1 ? "1 mark" : "\(marks) marks") }
-        if book.finished {
-            let year = book.finishedAt.map { calendar.component(.year, from: $0) == calendar.component(.year, from: now) } ?? true
-            let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).day().month(.abbreviated)
-            out.append(book.finishedAt.map { "finished " + $0.formatted(year ? style : style.year()) } ?? "finished")
-        } else if place > 0 {
-            out.append("up to " + (book.chapters.count > 1 ? book.chapters[chapterIndex(at: place, in: book.chapters)].title : clockWords(place)))
-        }
+        if let reached = reached(now, calendar, locale) { out.append(reached) }
         return out.joined(separator: " \u{00B7} ")
+    }
+
+    /// "finished 2 Nov", or "up to Chapter 6". Nil for one never begun.
+    private func reached(_ now: Date, _ calendar: Calendar, _ locale: Locale) -> String? {
+        if book.finished { return book.finishedAt.map { "finished " + Self.day($0, now, calendar, locale) } ?? "finished" }
+        guard place > 0 else { return nil }
+        return "up to " + (book.chapters.count > 1 ? book.chapters[chapterIndex(at: place, in: book.chapters)].title : clockWords(place))
+    }
+
+    private static func day(_ day: Date, _ now: Date, _ calendar: Calendar, _ locale: Locale) -> String {
+        let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).day().month(.abbreviated)
+        return day.formatted(calendar.component(.year, from: day) == calendar.component(.year, from: now) ? style : style.year())
+    }
+
+    /// On its own page: "Finished 2 Nov · removed 4 Dec".
+    public func when(now: Date = .now, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        let all = [reached(now, calendar, locale), "removed " + Self.day(removed, now, calendar, locale)].compactMap(\.self).joined(separator: " \u{00B7} ")
+        return all.prefix(1).uppercased() + all.dropFirst()
+    }
+
+    /// What goes when it is forgotten. It names only what there is.
+    public func lost(notes: Bool) -> String {
+        let all = [hasMap ? "its book map" : nil, notes ? "your notes" : nil, marks == 0 ? nil : marks == 1 ? "1 mark" : "\(marks) marks", "your place", "its listening log"]
+        let words = MapGoing.list(all) ?? ""
+        return words.prefix(1).uppercased() + words.dropFirst() + " are deleted from this iPhone. This cannot be undone."
     }
 }
 
@@ -54,7 +73,7 @@ enum RemovedKeep {
         let door = MapDoor(book, folder: from, map: to.appending(path: CastEdits.fileName)), heard = Heard(stretches: listened.upTo(place), place: place)
         let people = castState(showCast: book.showCast, kind: door.kind) == .shown
             && door.story(listened: listened, place: place, words: nil)?.people.contains { $0.mentions.contains(where: heard.has) } == true
-        let map = people || !CastEdits.read(door.map).isEmpty
+        let map = people || !door.edits(listened: listened, place: place).isEmpty
         guard map || marks > 0 else { return }
         try files.createDirectory(at: to, withIntermediateDirectories: true)
         // What was kept of it an earlier time may be of other files: nothing of that stays.

@@ -185,7 +185,7 @@ struct MarksScreen: View {
                 .sheet(isPresented: $sendingAll) {
                     SendAllSheet(model: model, all: model.allMarks.filter { $0.book == book.id }, shown: nil).presentationDetents([.medium, .large])
                 }
-                size(book, folds: !(marks.isEmpty && binned.isEmpty)).padding(.horizontal, 24).padding(.bottom, 10)
+                if !model.isGone(book.id) { size(book, folds: !(marks.isEmpty && binned.isEmpty)).padding(.horizontal, 24).padding(.bottom, 10) }
                 if marks.isEmpty && binned.isEmpty {
                     ScrollView {
                         VStack(spacing: 8) {
@@ -381,7 +381,7 @@ private struct MarkRow: View {
     @State private var noted = false
 
     var body: some View {
-        let playing = replay.playing == mark.id
+        let playing = replay.playing == mark.id, gone = model.isGone(book.id)
         let chapter = book.chapters[chapterIndex(at: mark.pressed, in: book.chapters)].title
         VStack(alignment: .leading, spacing: 9) {
             VStack(alignment: .leading, spacing: 9) {
@@ -393,7 +393,7 @@ private struct MarkRow: View {
                 HStack(spacing: 7) {
                     // Not looked at yet.
                     if !mark.reviewed { Circle().fill(Theme.mark).frame(width: 7, height: 7).accessibilityLabel("New") }
-                    Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 11))
+                    if !gone { Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 11)) }
                     Text(Words.clock(mark.trimmed == true ? mark.start : mark.pressed)).foregroundStyle(Color.primary)
                     Text("·")
                     Text(chapter).lineLimit(1).frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: true, vertical: false)
@@ -420,8 +420,8 @@ private struct MarkRow: View {
                 seen()
             }
             .onLongPressGesture(minimumDuration: 0.4) { trim() }
-            .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
-            .accessibilityHint(playing ? "Stops this mark" : "Plays this mark")
+            .accessibilityElement(children: .combine).accessibilityAddTraits(gone ? [] : .isButton)
+            .accessibilityHint(gone ? "" : playing ? "Stops this mark" : "Plays this mark")
             .accessibilityAction(named: "Trim") { trim() }
             HStack(alignment: .top, spacing: 0) {
                 if !note.isEmpty || writing { Rectangle().fill(writing ? Color.primary : Theme.hair).frame(width: 2).padding(.trailing, 9) }

@@ -32,7 +32,7 @@ extension CastEdits {
     // MARK: Kinds
 
     /// What this is: what the listener said of any of its spellings, the most said first.
-    func kind(of p: Person) -> MapKind { Self.ordered(p).lazy.compactMap { kinds[$0] }.first ?? p.madeKind ?? .person }
+    func kind(of p: Person) -> MapKind { first(p, "kind") { kinds[$0] != nil }.flatMap { kinds[$0] } ?? p.madeKind ?? .person }
 
     /// Says what someone or something in the map really is.
     public mutating func setKind(_ who: Person, to kind: MapKind) {
@@ -336,7 +336,7 @@ public func bookMap(_ story: Story, listened: Listened, place: Double, edits: Ca
                 // The listener was there when they kept it, whether or not they had listened up to it.
                 guard m.at < place else { later = true; continue }
                 let near = book.spoken(at: m.at)
-                out.append(CastPassage(at: m.at, text: near?.text ?? "", range: near?.range ?? max(0, m.at - 10)...max(0, m.at + 2), keeps: [CastKept(at: m.at, spelling: idea.key)], moment: m))
+                out.append(CastPassage(at: m.at, text: near?.text ?? "", range: near?.range ?? max(0, m.at - 10)...max(0, m.at + 2), keeps: [CastKept(at: m.at, spelling: idea.key)], moment: m, theirs: edits.isTheirs(m, idea.id)))
             }
         }
         return out.isEmpty && later ? nil : out.sorted { $0.at < $1.at }
@@ -376,10 +376,10 @@ public func bookMap(_ story: Story, listened: Listened, place: Double, edits: Ca
                 guard tie != nil || (!there.isEmpty && there.count >= min(2, mine.count)) else { continue }
                 let first = there.first.map { mine[$0] }
                 ideas[i].entry.linked.append(CastLinked(id: who.id, name: who.person.name, scenes: there.count, label: tie?.label, kind: tie?.kind, together: first,
-                                                        from: .idea, what: who.person.kind, mine: tie?.mine ?? false, moments: mine.count))
+                                                        from: .idea, what: who.person.kind, mine: tie?.mine ?? false, theirs: tie?.theirs ?? false, moments: mine.count))
                 let back = edits.tie(from: who.person, to: p)
                 all[j].linked.append(CastLinked(id: p.id, name: p.name, scenes: there.count, label: back?.label, kind: back?.kind, together: first,
-                                                from: who.person.kind, what: .idea, mine: back?.mine ?? false, moments: mine.count))
+                                                from: who.person.kind, what: .idea, mine: back?.mine ?? false, theirs: back?.theirs ?? false, moments: mine.count))
             }
             for k in ideas.indices where k != i {
                 let other = ideas[k], tie = edits.tie(from: p, to: other.entry.person)
@@ -387,7 +387,7 @@ public func bookMap(_ story: Story, listened: Listened, place: Double, edits: Ca
                 let here = mine.filter { a in other.lines.contains { shares(a, $0) } }, there = other.lines.filter { b in mine.contains { shares($0, b) } }
                 guard tie != nil || !here.isEmpty else { continue }
                 ideas[i].entry.linked.append(CastLinked(id: other.entry.id, name: other.idea.name, scenes: min(here.count, there.count), label: tie?.label, kind: tie?.kind,
-                                                        together: here.first, from: .idea, what: .idea, mine: tie?.mine ?? false, moments: mine.count))
+                                                        together: here.first, from: .idea, what: .idea, mine: tie?.mine ?? false, theirs: tie?.theirs ?? false, moments: mine.count))
             }
         }
         for i in ideas.indices { ideas[i].entry.linked.sort(by: CastLinked.before) }
@@ -411,7 +411,7 @@ extension CastEntry {
     /// Under an idea's name in the list: the link said of it ("Against loneliness, you said"), or the two it is most linked to.
     public var about: String? {
         if let said = linked.first(where: { $0.mine && $0.what == .idea && $0.label != nil }), let label = said.label {
-            return label.prefix(1).uppercased() + label.dropFirst() + (said.kind == nil ? "" : " " + inSentence(said.name, .idea)) + ", you said"
+            return label.prefix(1).uppercased() + label.dropFirst() + (said.kind == nil ? "" : " " + inSentence(said.name, .idea)) + (said.isYours ? ", you said" : "")
         }
         let shared = linked.filter { $0.scenes > 0 }.sorted { $0.scenes != $1.scenes ? $0.scenes > $1.scenes : $0.name < $1.name }
         let two = (shared.isEmpty ? linked : shared).prefix(2)

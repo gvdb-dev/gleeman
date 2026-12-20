@@ -99,6 +99,10 @@ import UIKit
     var marked: Bool { justMarked != nil }
     /// A message for the listener about a file that could not be added.
     var importProblem: (title: String, message: String)?
+    /// A map someone sent, opened and not yet answered.
+    var openedMap: OpenedMap?
+    /// How many sent maps were taken into use, so a page showing the book reads it again.
+    var mapsUsed = 0
     /// Something to tell the listener about marks that were sent, or could not be.
     var sendNotice: (title: String, message: String)?
     /// The book that has just played to its end, while the cover screen says so.
@@ -337,6 +341,7 @@ import UIKit
 
     /// Plays a stretch already heard, on Previously's playhead. A book that is not in the player is opened there first, at its place.
     func hear(_ book: Book, _ range: ClosedRange<Double>) {
+        guard !isGone(book.id) else { return }
         if player.book?.id == book.id { return previously.play(self, book, range) }
         asked = book.id
         Task {
@@ -378,6 +383,31 @@ import UIKit
         looks[book.id] = nil
         await log.write("book removed")
         await refresh()
+        await refreshMarks()
+    }
+
+    /// A book no longer here, with only its marks or map kept. It cannot be played.
+    func isGone(_ id: UUID) -> Bool { removed.contains { $0.id == id } }
+
+    /// Deletes what was kept of a removed book, for good. The marks first: while anything is left it stays listed, to try again.
+    func forget(_ gone: RemovedBook) async {
+        await CastLoad.settled(gone.id)
+        // Added again while the question was up: it is a book here, and nothing of it goes.
+        guard await library.book(gone.id) == nil else { return await refresh() }
+        do {
+            try await marks.forget(gone.id)
+            try await library.forget(gone.id)
+            await log.write("removed book forgotten")
+        } catch {
+            importProblem = ("Not all of it could be deleted", "Try again in a moment.")
+            await log.write("forget failed", ["why": "\(error)"])
+        }
+        HeardWords.forget()
+        forgetCover(gone.id)
+        castKinds[gone.id] = nil
+        await refresh()
+        // With none left there is no list to go back to.
+        if removed.isEmpty { stats.path.removeAll { $0 == .removed || $0 == .gone(gone.id) } }
         await refreshMarks()
     }
 

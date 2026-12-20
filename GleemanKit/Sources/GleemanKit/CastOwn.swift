@@ -169,6 +169,10 @@ public struct CastLinked: Equatable, Sendable, Identifiable {
     public var what: MapKind = .person
     /// The listener named the link from this side.
     public var mine = false
+    /// The sender of a map said it, not the listener.
+    public var theirs = false
+    /// The listener said it.
+    public var isYours: Bool { label != nil && made == nil && !theirs }
     /// For a link from an idea's moments: how many the idea has. `scenes` is then how many of them the two share.
     public var moments: Int?
     /// The link is the Mac's map's, not the listener's: what it is known by.
@@ -187,7 +191,7 @@ public struct CastLinked: Equatable, Sendable, Identifiable {
     /// Under the name in a list: "Niece or nephew of Brandt, you said", and between ideas only "Against, you said".
     public var row: String {
         guard let label, let first = label.first else { return shared }
-        return (from == .idea || what == .idea ? first.uppercased() + label.dropFirst() : phrase) + (made == nil ? ", you said" : "")
+        return (from == .idea || what == .idea ? first.uppercased() + label.dropFirst() : phrase) + (isYours ? ", you said" : "")
     }
 
     /// What they share, where no link was named.
@@ -403,7 +407,8 @@ extension CastEdits {
     // MARK: Notes
 
     public func note(_ who: Person) -> String? {
-        let all = Self.ordered(who).compactMap { notes[$0] }
+        let there = Self.ordered(who).filter { notes[$0] != nil }, mine = there.filter { !isTheirs("note", $0) }
+        let all = (mine.isEmpty ? there : mine).compactMap { notes[$0] }
         return all.isEmpty ? nil : all.joined(separator: "\n")
     }
 
@@ -440,12 +445,12 @@ extension CastEdits {
     func took(_ a: Person, _ b: Person) -> String? { ties.last(where: Self.between(a, b))?.taken }
 
     /// What `a` is to `b`, as the listener said.
-    func tie(from a: Person, to b: Person) -> (label: String, kind: CastTieKind?, mine: Bool)? {
+    func tie(from a: Person, to b: Person) -> (label: String, kind: CastTieKind?, mine: Bool, theirs: Bool)? {
         guard let t = ties.last(where: Self.between(a, b)), t.kind != nil || !t.word.isEmpty else { return nil }
-        let mine = a.spellings[t.a] != nil
-        guard let kind = t.kind else { return (t.word, nil, mine) }
+        let mine = a.spellings[t.a] != nil, theirs = isTheirs(t)
+        guard let kind = t.kind else { return (t.word, nil, mine, theirs) }
         let k = mine ? kind : kind.other
-        return (k.label, k, mine)
+        return (k.label, k, mine, theirs)
     }
 
     // MARK: Undoing

@@ -44,7 +44,7 @@ struct FixSheet: View {
                 row(person ? "Not a person" : "Take it out", "Takes \(name) out of the book map", red: true) { act(.hide) }
                 }
                 if !fixes.isEmpty {
-                    castHeading("Your fixes").padding(.top, 20)
+                    castHeading(load.edits.hasTheirs ? "Fixes" : "Your fixes").padding(.top, 20)
                     ForEach(fixes) { line in
                         HStack {
                             VStack(alignment: .leading, spacing: 1) {

@@ -39,6 +39,13 @@ public struct Listened: Codable, Equatable, Sendable {
         }
     }
 
+    /// The furthest on in the book that is known: what was heard, or the place when that is further.
+    /// A look ahead shorter than a minute is not counted, nor is going back less than one.
+    public func furthest(_ place: Double) -> Double {
+        let end = stretches.last { $0.upperBound - $0.lowerBound >= MapDoor.skip }?.upperBound ?? place
+        return end - place > MapDoor.skip ? end : place
+    }
+
     /// Counts everything before `place` as listened, the first time a book is opened with no record. Later calls do nothing.
     public mutating func firstOpen(at place: Double) {
         guard !opened else { return }

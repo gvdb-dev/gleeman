@@ -69,7 +69,7 @@ struct BookPage: View {
                     foot(book)
                 }
                 .padding(.horizontal, 22).padding(.bottom, 28)
-                .background(alignment: .top) { wash(look, above: screen.safeAreaInsets.top) }
+                .background(alignment: .top) { CoverWash(look: look, above: screen.safeAreaInsets.top) }
             }
             // The cover stands beside the round buttons, not under them.
             .contentMargins(.top, -40, for: .scrollContent)
@@ -106,7 +106,7 @@ struct BookPage: View {
             Text(book.link == nil ? "Your marks, your place and your book map are kept." : "The file stays in its folder. Your marks, your place and your book map are kept.")
         }
         .task(id: Reading(book: book, marks: marks.count, playing: model.player.book?.id == id && model.player.isPlaying, covered: model.showingCover, kind: model.castKinds[id] ?? nil, sheet: sheet?.rawValue,
-                          away: model.away.contains(id))) {
+                          away: model.away.contains(id), maps: model.mapsUsed)) {
             await read(book)
         }
     }
@@ -120,6 +120,7 @@ struct BookPage: View {
         var kind: CastShown?
         var sheet: String?
         var away: Bool
+        var maps: Int
     }
 
     private func read(_ book: Book) async {
@@ -154,17 +155,6 @@ struct BookPage: View {
     }
 
     // MARK: The top
-
-    private func wash(_ look: Look, above: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            // Carries the colour up behind the clock, and past it when the page is pulled down.
-            look.edge.frame(height: 600)
-            LinearGradient(stops: [.init(color: look.edge, location: 0), .init(color: look.edge.mix(with: Theme.ground, by: 0.45), location: 0.45), .init(color: Theme.ground, location: 1)],
-                           startPoint: .top, endPoint: .bottom).frame(height: 330)
-        }
-        .offset(y: -600 - above + 40)
-        .accessibilityHidden(true)
-    }
 
     private func top(_ book: Book, _ all: Series?) -> some View {
         VStack(spacing: 0) {
@@ -247,7 +237,7 @@ struct BookPage: View {
             if let cast = facts?.cast, let words = cast.words {
                 row("Book map", cast.hasKept ? words : castWords(cast.members.map(\.person.name), finished: done) ?? words) { sheet = .cast }
             } else if facts?.cast?.waits == true {
-                row("Book map", "From your Mac, opens as you listen") { sheet = .cast }
+                row("Book map", facts?.cast?.waitsWords ?? "") { sheet = .cast }
             }
             if let newest = marks.first, !done { row("Marks", "\(marks.count), newest \(dayWords(newest.made, now: .now))") { sheet = .marks } }
             if book.chapters.count > 1 { row("Chapters", begun ? "\(chapter + 1) of \(book.chapters.count)" : "\(book.chapters.count)") { sheet = .chapters } }
@@ -262,21 +252,7 @@ struct BookPage: View {
         }
     }
 
-    private func row(_ name: String, _ said: String, _ action: @escaping () -> Void) -> some View {
-        VStack(spacing: 0) {
-            Divider()
-            Button(action: action) {
-                HStack(spacing: 12) {
-                    Text(name).font(.system(size: 16.5, weight: .semibold)).fixedSize()
-                    Spacer(minLength: 0)
-                    Text(said).font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-                    chevron
-                }
-                .frame(minHeight: 54).contentShape(.rect)
-            }
-            .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
-        }
-    }
+    private func row(_ name: String, _ said: String, _ action: @escaping () -> Void) -> some View { BookPageRow(name: name, said: said, action: action) }
 
     @ViewBuilder private func about(_ book: Book) -> some View {
         if let about = facts?.about {
@@ -339,6 +315,46 @@ struct BookPage: View {
     }
 
     private var chevron: some View { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary) }
+}
+
+/// The cover's colour behind the top of a book's page.
+struct CoverWash: View {
+    let look: Look
+    let above: CGFloat
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Carries the colour up behind the clock, and past it when the page is pulled down.
+            look.edge.frame(height: 600)
+            LinearGradient(stops: [.init(color: look.edge, location: 0), .init(color: look.edge.mix(with: Theme.ground, by: 0.45), location: 0.45), .init(color: Theme.ground, location: 1)],
+                           startPoint: .top, endPoint: .bottom).frame(height: 330)
+        }
+        .offset(y: -600 - above + 40)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One thing a book has, with a word on it, and the way to it.
+struct BookPageRow: View {
+    let name: String
+    let said: String
+    let action: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider()
+            Button(action: action) {
+                HStack(spacing: 12) {
+                    Text(name).font(.system(size: 16.5, weight: .semibold)).fixedSize()
+                    Spacer(minLength: 0)
+                    Text(said).font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
+                }
+                .frame(minHeight: 54).contentShape(.rect)
+            }
+            .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+        }
+    }
 }
 
 /// The main button, and the line under it. Views of their own, so only they are drawn again as the book plays.

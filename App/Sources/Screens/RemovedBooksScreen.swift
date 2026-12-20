@@ -35,6 +35,7 @@ struct RemovedBooksScreen: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(model.removed) { one in
+                        Button { model.stats.path.append(.gone(one.id)) } label: {
                         HStack(spacing: 12) {
                             CoverView(book: one.book, model: model).frame(width: 54, height: 54).clipShape(.rect(cornerRadius: 8)).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
@@ -42,8 +43,11 @@ struct RemovedBooksScreen: View {
                                 Text(one.words()).font(.system(size: 13.5)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                             }
                             Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
                         }
-                        .padding(.vertical, 9).accessibilityElement(children: .combine)
+                        .padding(.vertical, 9).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
                         Divider()
                     }
                     Text("Add the book again and they join it.").font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 12)

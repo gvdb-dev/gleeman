@@ -18,8 +18,13 @@ struct CastLoad: Sendable {
     var uses = CastUses()
     /// Which reading of the book this is: the numbers of its members hold for this one only.
     var reading = 0
-    /// It has a map from the Mac, which opens as far as the book was heard.
+    /// It has a map from the Mac, or one someone sent, which opens as far as the book was heard.
     var isMade = false
+    var isSent = false
+    /// The recording is known well enough for the map to be sent.
+    var canSend = false
+    /// For the row that opens a map that waits.
+    var waitsWords: String { "\(isSent ? "Sent to you" : "From your Mac"), opens as you listen" }
     /// That map has shown nothing yet.
     var waits: Bool { isMade && state == .shown && members.isEmpty && takenOut.isEmpty }
     var people: [Person] { story.people }
@@ -32,9 +37,9 @@ struct CastLoad: Sendable {
     /// the map's own screen: the rows that open it need the count alone. `reached` is how far the listener is, where `place` is further on:
     /// a map from the Mac tells nothing past it.
     @concurrent nonisolated static func load(_ door: MapDoor, listened: Listened, place: Double, reached: Double? = nil, marks: [Mark], showCast: Bool?, passages: Bool) async -> CastLoad {
-        let isMade = door.isMade, edits = CastEdits.read(door.map), kind = door.kind, state = castState(showCast: showCast, kind: kind)
+        let isMade = door.isMade, edits = door.edits(listened: listened, place: min(place, reached ?? place)), kind = door.kind, state = castState(showCast: showCast, kind: kind)
         var out = CastLoad(state: state, members: [], story: Story(people: [], scenes: [], links: [], kind: kind ?? .undecided, madeFrom: 0, music: false),
-                           edits: edits, listened: listened, place: place, isMade: isMade)
+                           edits: edits, listened: listened, place: place, isMade: isMade, isSent: door.isSent, canSend: passages && door.canSend)
         guard state == .shown || !edits.isEmpty else { return out }
         let words = HeardWords.recent(door.folder.appending(path: HeardWords.fileName))?.words
         let story = door.story(listened: listened, place: isMade ? min(place, reached ?? place) : place, words: words) ?? out.story
@@ -60,7 +65,9 @@ struct CastLoad: Sendable {
 
     /// Makes a change to the edits kept with a book, one after another and always on what the file holds, so no two lose each other.
     /// The catch-up is made again after, so the card and Where Was I? use it. False when it could not be kept.
-    @discardableResult @MainActor static func change(_ model: Model, _ book: Book, _ edit: @escaping @MainActor (inout CastEdits) -> Void) async -> Bool {
+    /// With a map someone sent, the change is made to what shows, the sender's too, and what it touched is the listener's from then on;
+    /// `ownOnly` leaves the sender's out of it.
+    @discardableResult @MainActor static func change(_ model: Model, _ book: Book, ownOnly: Bool = false, _ edit: @escaping @MainActor (inout CastEdits) -> Void) async -> Bool {
         let url = model.library.map(for: book.id), before = saving[book.id]
         let task = Task { () -> Bool in
             _ = await before?.value
@@ -84,11 +91,17 @@ struct CastLoad: Sendable {
                 }
                 edits.dropped = 0
             }
+            let here = model.books.first { $0.id == book.id } ?? book, door = MapDoor(here, in: model.library), records = await Comeback.records(model, here)
+            if !ownOnly {
+                let own = edits
+                edits = await Task.detached { door.laid(over: own, listened: records.listened, place: records.place) }.value
+            }
             edit(&edits)
-            edits.stamp(at: model.player.book?.id == book.id ? model.player.place : await model.places.place(for: book.id).seconds)
+            let gone = edits.settle()
+            edits.stamp(at: records.listened.furthest(records.place))
             let made = edits
             let why = await Task.detached { () -> String? in
-                do { try made.write(to: url); return nil } catch { return "\(error)" }
+                do { try made.write(to: url); try door.dropSent(gone); return nil } catch { return "\(error)" }
             }.value
             if let why {
                 await model.log.write("cast edit failed", ["why": why])
@@ -166,7 +179,7 @@ struct CastScreen: View {
     @State private var allLinks: String?
 
     private enum Sheet: Identifiable {
-        case fix, split, merge, note, who(Double), pick, link(String), move(CastPassage), said
+        case fix, split, merge, note, who(Double), send, pick, link(String), move(CastPassage), said
         var id: String {
             switch self {
             case .fix: "fix"
@@ -174,6 +187,7 @@ struct CastScreen: View {
             case .merge: "merge"
             case .note: "note"
             case .who: "who"
+            case .send: "send"
             case .pick: "pick"
             case .link(let key): "link \(key)"
             case .move(let line): "move \(line.at)"
@@ -235,10 +249,12 @@ struct CastScreen: View {
             KeepSheet(model: model, book: book, place: place, playing: model.player.book?.id == book.id && model.player.isPlaying) { kept in
                 change { kept.make(in: &$0, at: place, mark: nil) }
             }
+        } else if case .send = which {
+            SendMapSheet(model: model, book: book, load: load)
         } else if let key = trail.last?.key, let member = member(key, in: load) {
             let who = member.person, others = load.members.filter { $0.person.id != who.id }
             switch which {
-            case .who: EmptyView()
+            case .who, .send: EmptyView()
             case .fix:
                 FixSheet(member: member, load: load, folder: model.library.home(for: book.id), alone: others.isEmpty,
                          same: others.contains { $0.person.kind == who.kind }) { act in
@@ -357,6 +373,13 @@ struct CastScreen: View {
 
     // MARK: The list
 
+    private var share: some View {
+        Button { sheet = .send } label: {
+            Image(systemName: "square.and.arrow.up").font(.system(size: 14, weight: .semibold)).offset(y: -1).frame(width: 34, height: 34).background(Theme.field, in: .circle)
+        }
+        .buttonStyle(.plain).accessibilityLabel("Send this map")
+    }
+
     private var plus: some View {
         Button { Task { sheet = .who(await Comeback.records(model, book).place) } } label: {
             Image(systemName: "plus").font(.system(size: 15, weight: .semibold)).frame(width: 34, height: 34).background(Theme.field, in: .circle)
@@ -373,7 +396,12 @@ struct CastScreen: View {
             + (only == nil || only == .thing ? things : [])).first { !$0.linked.isEmpty }
         let leads: MapKind = only ?? (ideas.isEmpty ? people.isEmpty && !(places + things).isEmpty ? .place : .person : .idea)
         return VStack(alignment: .leading, spacing: 0) {
-            header("Book map", "\(book.title) · \(load.waits && load.place < 1 ? "not started" : "up to \(placeWords(load.place))")") { if !load.waits || load.place >= 1 { plus } }
+            header("Book map", "\(book.title) · \(load.waits && load.place < 1 ? "not started" : "up to \(placeWords(load.place))")") {
+                HStack(spacing: 8) {
+                    if load.canSend, !load.members.isEmpty { share }
+                    if !load.waits || load.place >= 1 { plus }
+                }
+            }
             if load.waits {
                 nobody
             } else {
@@ -485,6 +513,8 @@ struct CastScreen: View {
             if none { quiet("Nobody named yet.") }
         case .reading:
             quiet(none ? "Gleeman finds the people after about an hour of the book." : "The ones you kept. Gleeman finds the rest after about an hour of the book.")
+        // Of a book no longer here the choice cannot be changed.
+        case .hidden where model.isGone(book.id): EmptyView()
         case .hidden:
             let off = load.story.kind == .on
             Button {
@@ -568,7 +598,7 @@ struct CastScreen: View {
                     ForEach(Array(passages.enumerated()), id: \.offset) { index, passage in
                         PassageRow(model: model, book: book, meta: chAt(passage.at, joiner: " · "), passage: passage, done: done)
                             .contextMenu {
-                                Button("Play from here", systemImage: "play") { jump(passage.range.lowerBound) }
+                                if !model.isGone(book.id) { Button("Play from here", systemImage: "play") { jump(passage.range.lowerBound) } }
                                 if let id = member.ideaID {
                                     if let moment = passage.moment {
                                         Button("Take out of \(person.inline)", systemImage: "minus.circle", role: .destructive) { change { $0.drop(moment, from: id) } }
@@ -732,7 +762,7 @@ struct PassageRow: View {
                     if passage.mark != nil {
                         Text("\(Text("Mark").fontWeight(.semibold).foregroundStyle(Theme.keptInk)) · \(meta)")
                     } else if passage.kept {
-                        Text("\(Text("You kept this").fontWeight(.semibold).foregroundStyle(Theme.keptInk)) · \(meta)")
+                        Text("\(Text(passage.theirs ? "Sent to you" : "You kept this").fontWeight(.semibold).foregroundStyle(Theme.keptInk)) · \(meta)")
                     } else {
                         Text(meta)
                     }
@@ -759,7 +789,7 @@ struct PassageRow: View {
                     model.hear(book, range)
                 }
             }
-            PlayButton(on: on) { on ? previously.stop() : model.hear(book, range) }.padding(.top, 6)
+            if !model.isGone(book.id) { PlayButton(on: on) { on ? previously.stop() : model.hear(book, range) }.padding(.top, 6) }
         }
         .padding(.vertical, 9)
     }
@@ -877,7 +907,7 @@ private struct SplitSheet: View {
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(on ? .isSelected : [])
                         if let range {
-                            PlayButton(on: playing, size: 30) { playing ? previously.stop() : model.hear(book, range) }
+                            if !model.isGone(book.id) { PlayButton(on: playing, size: 30) { playing ? previously.stop() : model.hear(book, range) } }
                         }
                     }
                     .padding(.vertical, 8)

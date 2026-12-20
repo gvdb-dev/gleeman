@@ -64,6 +64,9 @@ public func wayBackWords(_ way: WayBack, chapters: [Chapter], bookTitle: String)
 
 /// 12:40, or 1:02:05.
 public func clockWords(_ seconds: Double) -> String {
-    let s = Int(max(0, seconds))
+    let s = Int(told(seconds))
     return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
 }
+
+/// Seconds that can be said: a file made elsewhere can hold any number.
+func told(_ seconds: Double) -> Double { seconds.isNaN ? 0 : min(max(0, seconds), 1e9) }

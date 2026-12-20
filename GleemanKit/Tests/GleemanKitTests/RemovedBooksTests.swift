@@ -132,6 +132,18 @@ struct RemovedBooksTests {
         #expect(await library.id(forFingerprint: "a") != book.id)
     }
 
+    @Test func withItsLastMarkBinnedItIsStillThereToForget() async throws {
+        let library = try Library(folder: root), book = book(), marks = MarkStore(folder: root)
+        try await add(library, book, kind: .off)
+        let mark = try await marks.press(book: book.id, place: 100, at: .now).mark
+        try await library.remove(book.id)
+        try await marks.bin(mark.id, in: book.id, at: .now)
+        #expect(await library.removedBooks().map(\.marks) == [0])
+        // A map begun since is its map.
+        var e = CastEdits(); e.keepIdea("Loss", at: 100); try e.write(to: library.map(for: book.id))
+        #expect(await library.removedBooks().first?.hasMap == true)
+    }
+
     @Test func aBookInTheLibraryIsNeverForgotten() async throws {
         let library = try Library(folder: root), book = book()
         try await add(library, book)
@@ -202,5 +214,44 @@ struct RemovedBooksTests {
         for _ in 0..<2 { try await library.add(one); try await library.remove(one.id) }
         try await library.add(one)
         #expect(HeardWords.read(library.folder(for: one.id).appending(path: HeardWords.fileName)) == nil)
+    }
+
+    // MARK: Its own page
+
+    @Test func itsPageSaysWhenAndWhatForgettingTakes() {
+        var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+        let en = Locale(identifier: "en_AU")
+        func day(_ m: Int, _ d: Int, _ y: Int = 2026) -> Date { utc.date(from: DateComponents(year: y, month: m, day: d, hour: 9))! }
+        var b = book()
+        func when(_ place: Double = 2500, removed: Date = day(12, 4)) -> String {
+            RemovedBook(book: b, removed: removed, place: place, hasMap: true).when(now: day(12, 20), calendar: utc, locale: en)
+        }
+        #expect(when() == "Up to Chapter 2 \u{00B7} removed 4 Dec")
+        #expect(when(0) == "Removed 4 Dec")
+        b.finished = true
+        #expect(when() == "Finished \u{00B7} removed 4 Dec")
+        b.finishedAt = day(11, 2)
+        #expect(when() == "Finished 2 Nov \u{00B7} removed 4 Dec")
+        #expect(when(removed: day(12, 4, 2025)).hasSuffix("removed 4 Dec 2025"))
+
+        func lost(_ map: Bool, _ marks: Int, _ notes: Bool) -> String {
+            var r = RemovedBook(book: b, removed: day(12, 4), place: 1, hasMap: map); r.marks = marks
+            return r.lost(notes: notes)
+        }
+        #expect(lost(true, 14, true) == "Its book map, your notes, 14 marks, your place and its listening log are deleted from this iPhone. This cannot be undone.")
+        #expect(lost(false, 1, false) == "1 mark, your place and its listening log are deleted from this iPhone. This cannot be undone.")
+        #expect(lost(true, 0, false) == "Its book map, your place and its listening log are deleted from this iPhone. This cannot be undone.")
+    }
+
+    @Test func forgettingTakesAMapSomeoneSentToo() async throws {
+        let library = try Library(folder: root), book = book()
+        try await add(library, book)
+        let sent = library.map(for: book.id).deletingLastPathComponent().appending(path: MapDoor.sentName)
+        try FileManager.default.createDirectory(at: sent.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: sent)
+        try await library.remove(book.id)
+        try await library.forget(book.id)
+        #expect(!FileManager.default.fileExists(atPath: sent.path))
+        #expect(await library.removedBooks().isEmpty)
     }
 }

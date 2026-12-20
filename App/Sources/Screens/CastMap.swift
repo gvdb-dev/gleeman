@@ -97,7 +97,7 @@ struct CastMap: View {
             .padding(.vertical, 8)
             Divider()
             Flow(line: 8, gap: 8) {
-                if let range = other.together?.range {
+                if !model.isGone(book.id), let range = other.together?.range {
                     let previously = model.previously
                     let on = previously.book == book.id && previously.range == range && (previously.playing || previously.preparing)
                     capsule(on ? "Stop" : other.moments == nil ? "First scene" : "First moment", icon: on ? "stop.fill" : "play.fill") { on ? previously.stop() : model.hear(book, range) }
@@ -113,9 +113,9 @@ struct CastMap: View {
     private func under(_ other: CastLinked) -> String {
         if other.moments != nil {
             let first = other.together.map { "irst at \(castPlace($0.at, in: book, joiner: " · "))" }
-            return [other.label == nil || other.made != nil ? nil : "You said", first.map { (other.label == nil || other.made != nil ? "F" : "f") + $0 }].compactMap(\.self).joined(separator: " · ")
+            return [!other.isYours ? nil : "You said", first.map { (!other.isYours ? "F" : "f") + $0 }].compactMap(\.self).joined(separator: " · ")
         }
-        return [other.label == nil || other.made != nil ? nil : "You said", other.scenes > 0 ? "\(other.label == nil || other.made != nil ? "Together" : "together") in \(scenes(other.scenes))" : nil].compactMap(\.self).joined(separator: " · ")
+        return [!other.isYours ? nil : "You said", other.scenes > 0 ? "\(!other.isYours ? "Together" : "together") in \(scenes(other.scenes))" : nil].compactMap(\.self).joined(separator: " · ")
     }
 
     /// A person's first name, "the harbour", or the name.

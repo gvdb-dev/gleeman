@@ -103,7 +103,9 @@ public actor Library {
         return ids.compactMap { id -> RemovedBook? in
             guard var found = RemovedKeep.read(maps(for: id)) else { return nil }
             found.marks = MarkStore.count(id, in: root)
-            return found.hasMap || found.marks > 0 ? found : nil
+            // One with nothing left is still there to forget: its place, its log and its binned marks are.
+            found.hasMap = found.hasMap || !CastEdits.read(map(for: id)).isEmpty
+            return found
         }.sorted { $0.removed > $1.removed }
     }
 

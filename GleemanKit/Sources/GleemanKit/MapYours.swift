@@ -32,22 +32,22 @@ extension CastEdits {
 
     // MARK: As entries
 
-    private static func group(_ what: String, _ g: [String]) -> Part { (what + ":" + g.sorted().joined(separator: "|"), what, ["names": .array(g.map(JSONValue.string))]) }
-    private static func part(_ k: CastKept) -> Part { ("kept:\(k.spelling)@\(String(format: "%.2f", k.at))", "kept", ["name": .string(k.spelling), "at": .number(k.at)]) }
-    private static func part(_ f: CastLineFix) -> Part {
+    static func group(_ what: String, _ g: [String]) -> Part { (what + ":" + g.sorted().joined(separator: "|"), what, ["names": .array(g.map(JSONValue.string))]) }
+    static func part(_ k: CastKept) -> Part { ("kept:\(k.spelling)@\(String(format: "%.2f", k.at))", "kept", ["name": .string(k.spelling), "at": .number(k.at)]) }
+    static func part(_ f: CastLineFix) -> Part {
         var v: [String: JSONValue] = ["times": .array(f.times.map(JSONValue.number)), "said": .array(f.said.map(JSONValue.string)),
                                       "kept": .array(f.kept.map { .object(["name": .string($0.spelling), "at": .number($0.at)]) })]
         if let to = f.to { v["to"] = .string(to) }
         return (CastFix.line(f).key + (f.times.isEmpty ? f.kept.map { String(format: "%.2f", $0.at) }.joined(separator: "|") : ""), "line", v)
     }
-    private static func part(_ t: CastTie) -> Part {
+    static func part(_ t: CastTie) -> Part {
         var v: [String: JSONValue] = ["a": .string(t.a), "b": .string(t.b)]
         if let k = t.kind { v["kind"] = .string(k.rawValue) }
         if !t.word.isEmpty { v["word"] = .string(t.word) }
         if let gone = t.taken { v["taken"] = .string(gone) }
         return ("link:" + [t.a, t.b].sorted().joined(separator: "|"), "link", v)
     }
-    private static func part(_ m: MapMoment, _ idea: UUID) -> Part {
+    static func part(_ m: MapMoment, _ idea: UUID) -> Part {
         var v: [String: JSONValue] = ["idea": .string(idea.uuidString), "at": .number(m.at)]
         if let mark = m.mark { v["mark"] = .string(mark.uuidString) }
         return ("moment:\(idea.uuidString):" + (m.mark?.uuidString ?? String(format: "%.2f", m.at)), "moment", v)
@@ -75,7 +75,7 @@ extension CastEdits {
     }
 
     /// Takes one entry out.
-    private mutating func drop(_ id: String) {
+    mutating func drop(_ id: String) {
         guard let colon = id.firstIndex(of: ":") else { return }
         let key = String(id[id.index(after: colon)...])
         switch id[..<colon] {
@@ -97,7 +97,7 @@ extension CastEdits {
     }
 
     /// Puts one entry in, in place of what it was. False when it makes no sense to this app.
-    private mutating func put(_ id: String, _ what: String, _ v: JSONValue) -> Bool {
+    mutating func put(_ id: String, _ what: String, _ v: JSONValue) -> Bool {
         func text(_ k: String) -> String? { v[k]?.text.flatMap { $0.isEmpty ? nil : $0 } }
         var new = self
         new.drop(id)
@@ -143,7 +143,7 @@ extension CastEdits {
         ((try? Date(s, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? (try? Date(s, strategy: .iso8601))).map(thousandths)
     }
     /// A hair later, so it is never written a thousandth less than it is.
-    private static func text(_ t: Int) -> String { Date(timeIntervalSince1970: Double(t) / 1000 + 0.0002).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
+    static func text(_ t: Int) -> String { Date(timeIntervalSince1970: Double(t) / 1000 + 0.0002).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
 
     private static func hash(_ value: [String: JSONValue]) -> String {
         let encoder = JSONEncoder()

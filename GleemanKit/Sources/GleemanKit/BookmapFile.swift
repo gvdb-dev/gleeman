@@ -82,6 +82,8 @@ struct MadeMap: Decodable, Sendable {
         var told: Told
         var said: [Double]
 
+        init(name: String, proper: Bool, told: Told, said: [Double]) { (self.name, self.proper, self.told, self.said) = (name, proper, told, said) }
+
         enum Key: String, CodingKey { case name, type, from, evidence, said }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Key.self)
@@ -96,6 +98,8 @@ struct MadeMap: Decodable, Sendable {
     struct Thing: Decodable, Sendable {
         var kind: String
         var names: [Name]
+
+        init(kind: String, names: [Name]) { (self.kind, self.names) = (kind, names) }
 
         enum Key: String, CodingKey { case kind, names }
         init(from decoder: Decoder) throws {
@@ -144,10 +148,15 @@ struct MadeMap: Decodable, Sendable {
     var scenes: [Span] = []
     /// The fingerprints of the recording its times belong to, in order.
     var files: [String] = []
+    /// How far into the book it was made from. Nil for all of it.
+    var read: Double?
 
+    init() {}
+
+    private struct By: Decodable { var read: Double? }
     private enum Key: String, CodingKey { case format, version, book, made }
     private enum BookKey: String, CodingKey { case files }
-    private enum MadeKey: String, CodingKey { case things, links, same, scenes }
+    private enum MadeKey: String, CodingKey { case things, links, same, scenes, by }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
@@ -156,6 +165,7 @@ struct MadeMap: Decodable, Sendable {
         func list<T: Decodable & Sendable>(_ key: MadeKey) -> [T] { ((try? made.decode([Lossy<T>].self, forKey: key)) ?? []).compactMap(\.value) }
         things = list(.things)
         links = list(.links)
+        read = (try? made.decode(By.self, forKey: .by))?.read
         same = list(.same)
         scenes = list(.scenes).filter { $0.from >= 0 && $0.to >= $0.from }
         let all = (try? c.nestedContainer(keyedBy: BookKey.self, forKey: .book).decode([Lossy<File>].self, forKey: .files)) ?? []

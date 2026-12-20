@@ -63,6 +63,17 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [public.audio, com.apple.m4a-audio, public.mp3, com.apple.protected-mpeg-4-audio-b]
+          - CFBundleTypeName: Book map
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [app.gvdb.bookmap]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: app.gvdb.bookmap
+            UTTypeDescription: Book map
+            UTTypeConformsTo: [public.data, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [bookmap]
+              public.mime-type: [application/vnd.gvdb.bookmap+json]
   GleemanWidgets:
     type: app-extension
     platform: iOS

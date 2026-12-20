@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 Root(model: model)
                     .onOpenURL { url in
                         if model.extensions.onLink.contains(where: { $0(model, url) }) { return }
+                        if url.pathExtension.lowercased() == "bookmap" { Task { await model.openMap(url) }; return }
                         Task { await model.add([url], move: false) }
                     }
                     .background { model.extensions.behind?(model) }
@@ -85,6 +86,7 @@ struct Root: View {
                     case .goals: GoalsScreen(model: model)
                     case .badges: BadgesScreen(model: model)
                     case .removed: RemovedBooksScreen(model: model)
+                    case .gone(let id): RemovedBookPage(model: model, id: id)
                     case .marks: AllMarksScreen(model: model)
                     case .book(let id): BookPage(model: model, id: id)
                     }
@@ -96,6 +98,7 @@ struct Root: View {
         } message: {
             Text(model.importProblem?.message ?? "")
         }
+        .sheet(item: $model.openedMap) { OpenedMapSheet(model: model, opened: $0) }
         // The badge screen never covers a playing book; the cover screen waits until it is closed.
         .fullScreenCover(isPresented: Binding(get: { model.stats.celebrating != nil && !model.player.isPlaying },
                                               set: { if !$0, let badge = model.stats.celebrating { model.stats.seen(badge) } })) {

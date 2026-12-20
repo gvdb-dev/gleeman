@@ -188,7 +188,7 @@ import GleemanKit
             if !changed.isEmpty {
                 let url = model.library.map(for: book.id)
                 let moves = await Task.detached { let edits = CastEdits.read(url); return edits.following(changed, people: story.people) != edits }.value
-                if moves { await CastLoad.change(model, book) { $0 = $0.following(changed, people: story.people) } }
+                if moves { await CastLoad.change(model, book, ownOnly: true) { $0 = $0.following(changed, people: story.people) } }
             }
             if epub != nil, !spellings { await model.log.write("spellings skipped", ["why": "the EPUB could not be read"]) }
             await model.log.write("story made", ["why": why == .ended ? "making ended" : "words made", "words": String(story.madeFrom), "people": String(story.people.count), "scenes": String(story.scenes.count),

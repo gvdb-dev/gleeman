@@ -40,6 +40,11 @@ public struct CastEdits: Codable, Equatable, Sendable {
     var ledger: [String: YoursLine] = [:]
     /// What a newer app kept on this map that this one does not know, carried along as it came.
     var foreign: [JSONValue] = []
+    /// With what the sender of a map wrote laid under it (`lay`): the ids of theirs here and in their file, which of them show, and what each
+    /// said. None of it is kept.
+    var sent: [String: String] = [:]
+    var fromSender: Set<String> = []
+    var laid: [String: [String: JSONValue]] = [:]
     /// How many entries of the file it was read from made no sense and were left out. Not kept.
     public var dropped = 0
 
@@ -163,7 +168,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
         out = finish(out)
         for i in out.indices {
             out[i].kind = kind(of: out[i])
-            if let name = Self.ordered(out[i]).lazy.compactMap({ names[$0] }).first {
+            if let name = first(out[i], "name", { names[$0] != nil }).flatMap({ names[$0] }) {
                 out[i].name = name
                 out[i].typedName = true
             } else if let from = out[i].nameFrom {
@@ -413,6 +418,8 @@ public struct CastPassage: Equatable, Sendable {
     public var mark: UUID?
     /// The moment of an idea this line is for.
     public var moment: MapMoment?
+    /// The sender of a map kept it, not the listener.
+    public var theirs = false
 }
 
 /// A spelling a person was named by in what was heard: how often, first and last.
@@ -657,7 +664,10 @@ func castEntries(_ edited: Story, in book: CastBook, edits: CastEdits, passages:
                 lines.append(p)
             }
         }
-        if passages { lines = book.marking(people[i].kept, in: lines) }
+        if passages {
+            lines = book.marking(people[i].kept, in: lines)
+            for k in lines.indices where lines[k].kept { lines[k].theirs = lines[k].keeps.allSatisfy(edits.isTheirs) }
+        }
         var entry = CastEntry(person: people[i], count: times[i].count, first: first, last: last, often: often, passages: lines, spellings: spellings)
         entry.note = edits.note(people[i])
         entry.times = times[i].sorted()
@@ -677,7 +687,7 @@ func castEntries(_ edited: Story, in book: CastBook, edits: CastEdits, passages:
                 together = book.passage(t, spelling) ?? CastPassage(at: t, text: "", range: t...(t + 10))
             }
             return CastLinked(id: people[j].id, name: people[j].name, scenes: scenes, label: tie?.label ?? made?.label, kind: tie?.kind ?? made?.kind, together: together,
-                              from: people[i].kind, what: people[j].kind, mine: tie?.mine ?? false, made: key, of: made?.turned == true ? people[i].name : nil)
+                              from: people[i].kind, what: people[j].kind, mine: tie?.mine ?? false, theirs: tie?.theirs ?? false, made: key, of: made?.turned == true ? people[i].name : nil)
         }
         .sorted(by: CastLinked.before)
         return (i, entry)

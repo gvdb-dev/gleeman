@@ -35,8 +35,8 @@ struct MadeTie: Equatable, Sendable {
 }
 
 /// The only way to a book's story for anything that shows it: what may be known at a place, from what was heard.
-/// With a map from the Mac for this very recording, that map as far as it was heard; else the phone's own story.
-/// Nothing else reads the Mac's map, which knows the whole book.
+/// With a map from the Mac or one someone sent for this very recording, that map as far as it was heard; else the phone's own story.
+/// Nothing else reads such a map, which can know the whole book.
 public struct MapDoor: Sendable {
     /// The Mac's map, beside the listener's edits.
     static let fileName = "made.bookmap"
@@ -58,8 +58,10 @@ public struct MapDoor: Sendable {
 
     public init(_ book: Book, in library: Library) { self.init(book, folder: library.home(for: book.id), map: library.map(for: book.id)) }
 
-    /// There is a map from the Mac for this recording.
+    /// There is a map made elsewhere for this recording.
     public var isMade: Bool { made != nil }
+    /// And it is one someone sent, not the Mac's.
+    public var isSent: Bool { made?.sent == true }
 
     /// Whether people show by themselves: always in a map made for the book, else the phone's own rule. Nil with neither.
     public var kind: CastShown? { isMade ? .on : Story.kind(at: folder.appending(path: Story.fileName)) }
@@ -67,35 +69,63 @@ public struct MapDoor: Sendable {
     /// The story as far as it was heard. Nil when there is none.
     public func story(listened: Listened, place: Double, words: [TimedWord]?) -> Story? {
         let own = Story.read(folder.appending(path: Story.fileName))
-        guard let made else { return own?.asHeard(listened, place: place, words: words) }
-        let end = book.finished && BookPageButton(away: false, queued: false, arrived: nil, finished: true, seconds: place, duration: book.duration, playing: false) == .again
-        return made.story(listened: listened, place: place, end: end, own: own)
+        guard isMade, let made = whole(own, heard: Heard(stretches: listened.upTo(place), place: place), listened: listened, words: words, finding: book.showCast ?? (own?.kind == .on)) else {
+            return own?.asHeard(listened, place: place, words: words)
+        }
+        return made.story(listened: listened, place: place, end: isDone(at: place), own: own)
+    }
+
+    /// The book is finished and the listener at its end: there is nothing left to give away.
+    func isDone(at place: Double) -> Bool {
+        book.finished && BookPageButton(away: false, queued: false, arrived: nil, finished: true, seconds: place, duration: book.duration, playing: false) == .again
+    }
+
+    /// The map made elsewhere, gone on with by the phone's own story where it was made from less of the book than was heard.
+    /// With none, the phone's own as such a map. Nil with neither.
+    func whole(_ own: Story?, heard: Heard, listened: Listened, words: [TimedWord]?, finding: Bool, sure: Bool = false) -> MadeMap? {
+        let made = made?.map
+        guard let own, let read = made == nil ? -1 : made?.read, read + 1 < heard.place else { return made }
+        return (made ?? MadeMap()).extended(by: own.asHeard(listened, place: heard.place, words: words), after: read, heard: heard, finding: finding, sure: sure)
     }
 
     // MARK: The file
 
     private struct Recent { var path: String, size: Int, changed: Date, made: MadeMap? }
-    private static let last = OSAllocatedUnfairLock<Recent?>(initialState: nil)
+    /// The last few read, the newest last.
+    private static let last = OSAllocatedUnfairLock<[Recent]>(initialState: [])
 
-    /// The Mac's map, when it is one this app understands and its times belong to this recording.
-    private var made: MadeMap? {
-        let url = map.deletingLastPathComponent().appending(path: Self.fileName)
+    /// The map made elsewhere that was made from more of the book: the Mac's, or of as much, or one someone sent.
+    private var made: (map: MadeMap, sent: Bool)? {
+        let mac = read(Self.fileName)
+        var theirs = read(Self.sentName).flatMap { $0.things.isEmpty ? nil : $0 }
+        // One sent that does not say how much of the book it was made from never stands for all of it.
+        if theirs?.read == nil { theirs?.read = 0 }
+        guard let theirs, (theirs.read ?? .infinity) > mac.map({ $0.read ?? .infinity }) ?? -1 else { return mac.map { ($0, false) } }
+        return (theirs, true)
+    }
+
+    /// One of the two, when it is one this app understands and its times belong to this recording.
+    private func read(_ name: String) -> MadeMap? {
+        let url = map.deletingLastPathComponent().appending(path: name)
         guard let about = try? FileManager.default.attributesOfItem(atPath: url.path), let size = (about[.size] as? NSNumber)?.intValue,
               let changed = about[.modificationDate] as? Date else { return nil }
         let found: MadeMap?
-        if let there = Self.last.withLock({ $0 }), there.path == url.path, there.size == size, there.changed == changed {
+        if let there = Self.last.withLock({ $0.last { $0.path == url.path } }), there.size == size, there.changed == changed {
             found = there.made
         } else {
             guard let data = try? Data(contentsOf: url) else { return nil }
             found = try? JSONDecoder().decode(MadeMap.self, from: data)
-            Self.last.withLock { $0 = Recent(path: url.path, size: size, changed: changed, made: found) }
+            let recent = Recent(path: url.path, size: size, changed: changed, made: found)
+            Self.last.withLock { $0 = ($0.filter { $0.path != recent.path } + [recent]).suffix(2) }
         }
         guard let found, !found.files.isEmpty, found.files == prints else { return nil }
         return found
     }
 
     /// Lets go of the map held.
-    public static func forget() { last.withLock { $0 = nil } }
+    public static func forget() { last.withLock { $0 = [] } }
+
+    static func standsIn(_ print: String) -> Bool { print.hasPrefix("link:") || print.hasPrefix("shelf:") }
 
     private struct Read: Codable { var names: [String], prints: [String], stamps: [String]? }
 
@@ -112,9 +142,9 @@ public struct MapDoor: Sendable {
 
     /// The fingerprints of the recording's files. A book from a folder or a server only has stand-ins for them, so its files are read
     /// the first time they are here, and what they said is kept until other files take their place.
-    private var prints: [String] {
+    var prints: [String] {
         let known = book.files.map(\.fingerprint)
-        guard known.contains(where: { $0.hasPrefix("link:") || $0.hasPrefix("shelf:") }) else { return known }
+        guard known.contains(where: Self.standsIn) else { return known }
         let kept = map.deletingLastPathComponent().appending(path: "recording.json"), names = book.files.map { "\($0.name) \(Int($0.duration))" }, stamps = stamps
         if let data = try? Data(contentsOf: kept), let read = try? JSONDecoder().decode(Read.self, from: data), read.names == names,
            stamps == nil || stamps == read.stamps { return read.prints }
@@ -129,17 +159,7 @@ extension MadeMap {
     /// `own` is the phone's story, for its scenes and its music.
     func story(listened: Listened, place: Double, end: Bool, own: Story?) -> Story {
         let heard = Heard(stretches: listened.upTo(place), place: place)
-        // With the short parts passed over counted in.
-        var reached: [ClosedRange<Double>] = [], passed = 0.0
-        for s in heard.stretches {
-            let last = reached.last
-            passed += max(0, s.lowerBound - (last?.upperBound ?? 0))
-            if passed > MapDoor.skip { reached.append(s) }
-            else if let last { reached[reached.count - 1] = last.lowerBound...max(last.upperBound, s.upperBound) }
-            else { reached.append(0...s.upperBound) }
-            if s.upperBound - s.lowerBound >= MapDoor.skip { passed = 0 }
-        }
-        let near = Heard(stretches: reached, place: place)
+        let near = heard.near
         func told(_ t: Told) -> Bool { end || (t.places?.allSatisfy(near.has) ?? false) }
 
         // Each thing with the names told of it. One spelling is one thing's: the first that had it.
@@ -197,18 +217,8 @@ extension MadeMap {
         people = people.sorted { (-$0.mentions.count, $0.mentions.first ?? .infinity, $0.name) < (-$1.mentions.count, $1.mentions.first ?? .infinity, $1.name) }
         for i in people.indices { people[i].id = i + 1 }
 
-        // The phone's scenes know their last lines; the map's fill in where the phone has no words yet.
-        var scenes = (own?.scenes ?? []).filter { $0.start < place }
-        let there = scenes
-        scenes += self.scenes.filter { s in s.from < place && !there.contains { $0.start < s.to && $0.end > s.from } }
-            .map { Scene(start: $0.from, end: $0.to, people: [], lastLine: "", lastLineStart: -1) }
-        for i in scenes.indices where scenes[i].end > place {
-            // Its last line is still to come: what was heard of it is looked up by whoever needs it.
-            scenes[i].end = place
-            scenes[i].lastLine = ""
-            scenes[i].lastLineStart = -1
-        }
-        scenes = Story.peopled(scenes.sorted { $0.start < $1.start }, by: people)
+        var scenes = scenes(with: own, before: place)
+        scenes = Story.peopled(scenes, by: people)
         var out = Story(people: people, scenes: scenes, links: Story.links(scenes), kind: .on, madeFrom: own?.madeFrom ?? 0, music: own?.music ?? false, musicMeasured: own?.musicMeasured ?? false)
         out.isMade = true
         // Of two links told of the same two, the newer.

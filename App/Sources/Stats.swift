@@ -11,6 +11,8 @@ enum StatsPage: Hashable {
     case badges
     /// What was kept from books no longer here.
     case removed
+    /// One of them, on a page of its own.
+    case gone(UUID)
     /// A book's own page.
     case book(UUID)
 }
