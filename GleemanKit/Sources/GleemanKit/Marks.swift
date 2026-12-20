@@ -29,6 +29,9 @@ public struct Mark: Codable, Equatable, Identifiable, Sendable {
     public var binned: Date?
     /// True once the listener has set its ends by hand, so finding its words later does not move them.
     public var trimmed: Bool? = nil
+
+    /// How far back from the press it was asked to go, in seconds: the listener's own mark length, or less near the start of a book.
+    public var reach: Double { pressed - start }
 }
 
 public enum MarkError: Error, Equatable { case unreadable }

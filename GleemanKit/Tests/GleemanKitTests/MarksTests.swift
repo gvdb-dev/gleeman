@@ -117,6 +117,20 @@ struct MarkWordsTests {
         #expect(markStart(pressed: 100, words: words(sentencesAt: [58, 70, 82])) == 70)
     }
 
+    /// "A mark keeps the last 15 s" did nothing up to 1.1.1: every mark went back 30 or more.
+    @Test(arguments: [(15.0, 82.0), (30, 62), (45, 50), (60, 38)]) func aMarkGoesBackAsFarAsItWasSet(length: Double, begins: Double) async throws {
+        let store = MarkStore(folder: try emptyFolder())
+        let mark = try await store.press(book: UUID(), place: 100, at: .now, length: length).mark
+        #expect(markStart(pressed: mark.pressed, words: words(sentencesAt: [26, 38, 50, 62, 75, 82, 90]), length: mark.reach) == begins)
+    }
+
+    @Test func pressedTwiceItStillBeginsWhereTheFirstPressAsked() async throws {
+        let store = MarkStore(folder: try emptyFolder()), book = UUID(), now = Date.now
+        _ = try await store.press(book: book, place: 100, at: now, length: 15)
+        let mark = try await store.press(book: book, place: 104, at: now.addingTimeInterval(4), length: 15).mark
+        #expect(markStart(pressed: mark.pressed, words: words(sentencesAt: [62, 75, 85, 88]), length: mark.reach) == 85)
+    }
+
     @Test func withNoEarlySentenceItStartsAtTheFirstWord() {
         #expect(markStart(pressed: 100, words: words(sentencesAt: [80, 90])) == 80)
     }
