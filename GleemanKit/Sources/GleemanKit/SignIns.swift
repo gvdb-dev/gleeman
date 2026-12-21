@@ -45,7 +45,8 @@ public struct ShelfPass: Codable, Equatable, Sendable {
         guard let request = make(access), let first = await send(request) else { return nil }
         guard first.status == 401 else { return first }
         guard let again = try await make(renew(id, after: access, at: base).access), let second = await send(again) else { return nil }
-        if second.status == 401 { throw StepTrouble.refused }
+        // Renewed just now, so the sign-in is good: the phone slept in between, and the next question renews it again.
+        if second.status == 401 { throw read(id)?.renewal == nil ? StepTrouble.refused : .unreachable }
         return second
     }
 
@@ -72,6 +73,7 @@ public struct ShelfPass: Codable, Equatable, Sendable {
         guard let answer = await send(request) else { throw StepTrouble.unreachable }
         if answer.status == 401 {
             spent.insert(old)
+            if let now = read(id), now.renewal != old { return now }
             throw StepTrouble.refused
         }
         guard answer.status == 200, var new = try? Shelf.signIn(answer.data).pass else { throw StepTrouble.unreachable }

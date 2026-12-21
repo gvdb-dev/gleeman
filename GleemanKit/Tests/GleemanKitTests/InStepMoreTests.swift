@@ -100,7 +100,7 @@ private func book(narrator: String = "", sound: Sound? = nil) -> Book {
         #expect(Step.trouble(mac: true, problem: .noLibrary) == "No library is open in VoxCarrel on your Mac.")
         #expect(Step.trouble(mac: true, problem: .refused) == "VoxCarrel no longer knows this iPhone. Disconnect, then connect again.")
         #expect(Step.trouble(mac: false, problem: .notServing) == "The server cannot be reached just now.", "only VoxCarrel answers this way")
-        #expect(Step.trouble(mac: false, problem: .refused) == "The server has signed Gleeman out. Add it again at the same address: nothing here is lost.")
+        #expect(Step.trouble(mac: false, problem: .refused, at: URL(string: "http://nas.local:13378")) == "The server has signed Gleeman out. Add it again as http://nas.local:13378: nothing here is lost.")
     }
 
     @Test func whatAnAnswerMeans() {

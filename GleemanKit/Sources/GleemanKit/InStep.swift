@@ -120,7 +120,9 @@ public enum Connecting {
 
     /// The connection that is here already for this person at this address, so that signing in again renews it and does not add a second.
     public static func known(at address: URL, user: String, in connections: [Connection]) -> UUID? {
-        connections.first { $0.addresses.contains(address) && $0.user.lowercased() == user.lowercased() }?.id
+        // However it was typed: capitals in the name, and http or https, make no other server of it. Another port does.
+        func place(_ url: URL) -> String { "\(url.host()?.lowercased() ?? ""):\(url.port ?? 0)\(url.path())" }
+        return connections.first { $0.addresses.contains { place($0) == place(address) } && $0.user.lowercased() == user.lowercased() }?.id
     }
 
     /// The link inside the code VoxCarrel shows for a new device. Nil for any other code.
@@ -417,8 +419,8 @@ public enum Step {
     }
 
     /// Why a round did not finish, in words for the listener.
-    public static func trouble(mac: Bool, problem: StepTrouble) -> String {
-        guard mac else { return problem == .refused ? "The server has signed Gleeman out. Add it again at the same address: nothing here is lost." : "The server cannot be reached just now." }
+    public static func trouble(mac: Bool, problem: StepTrouble, at address: URL? = nil) -> String {
+        guard mac else { return problem == .refused ? "The server has signed Gleeman out. Add it again\(address.map { " as \($0.absoluteString)" } ?? ""): nothing here is lost." : "The server cannot be reached just now." }
         switch problem {
         case .refused: return "VoxCarrel no longer knows this iPhone. Disconnect, then connect again."
         case .notServing: return "VoxCarrel on your Mac is not serving players just now."

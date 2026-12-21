@@ -65,6 +65,7 @@ public actor MarkStore {
     public func press(book: UUID, place: Double, at: Date, length: Double = 30) throws -> (mark: Mark, isNew: Bool) {
         var kept = try load(book)
         if let last = lastPress, last.book == book, abs(at.timeIntervalSince(last.at)) <= 5, let index = kept.marks.firstIndex(where: { $0.id == last.mark && $0.binned == nil }) {
+            kept.marks[index].start = min(kept.marks[index].start, max(0, place - length))
             kept.marks[index].end = max(kept.marks[index].end, place)
             kept.marks[index].pressed = place
             kept.marks[index].changed = at
