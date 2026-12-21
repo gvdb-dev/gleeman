@@ -94,6 +94,8 @@ struct MarksScreen: View {
     @State private var choosingButton = false
     @State private var tipping = false
     @State private var sendingAll = false
+    /// Counts notes saved, so what the send menu shares is made again with them.
+    @State private var edits = 0
     @AppStorage("sendShown") private var sendShown = false
 
     /// The size of the Mark button for this book. The chosen size is dark: yellow is for marks only.
@@ -223,6 +225,11 @@ struct MarksScreen: View {
             .animation(.snappy, value: undo?.id)
             .presentationDragIndicator(.visible)
             .task { await load(book) }
+            // A note typed just now goes out with the marks even if the send menu is opened straight away.
+            .task(id: edits) {
+                guard edits > 0, (try? await Task.sleep(for: .milliseconds(150))) != nil else { return }
+                ready = await model.ready(book)
+            }
             .onAppear { model.rating.opened(marksOf: book.id, in: model) }
             .alert(model.sendNotice?.title ?? "", isPresented: .init(get: { model.sendNotice != nil }, set: { if !$0 { model.sendNotice = nil } })) {
                 Button("OK") { model.sendNotice = nil }
@@ -242,7 +249,7 @@ struct MarksScreen: View {
     }
 
     private func row(_ mark: Mark, _ book: Book) -> some View {
-        MarkRow(mark: mark, book: book, model: model, replay: replay, ideas: ideas[mark.id] ?? [], map: { mapping = mark }, seen: { Task { await seen(mark, in: book) } }) {
+        MarkRow(mark: mark, book: book, model: model, replay: replay, ideas: ideas[mark.id] ?? [], map: { mapping = mark }, seen: { Task { await seen(mark, in: book) } }, saved: { edits += 1 }) {
             // A mark is trimmed against its audio, so a book whose copy has been freed waits.
             guard model.library.hasAudio(book), model.file(of: book, at: max(0, mark.pressed - 0.001)) != nil else { return }
             replay.stop()
@@ -375,6 +382,8 @@ private struct MarkRow: View {
     let ideas: [String]
     let map: () -> Void
     let seen: () -> Void
+    /// Called once a changed note is saved.
+    let saved: () -> Void
     let trim: () -> Void
     @State private var note = ""
     @FocusState private var writing: Bool
@@ -452,6 +461,7 @@ private struct MarkRow: View {
             Task {
                 try? await model.marks.update(mark.id, in: book.id) { $0.note = note }
                 await model.refreshMarks()
+                saved()
             }
             noted = true
         }
