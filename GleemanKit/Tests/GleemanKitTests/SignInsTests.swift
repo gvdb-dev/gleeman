@@ -124,6 +124,26 @@ private actor StrictServer {
         #expect(kept.passes[id] == nil)
     }
 
+    @Test func signingInAgainWhileAnOldRenewalIsTurnedDownIsNotASignOut() async throws {
+        await server.runOut()
+        kept.passes[id]?.renewal = "spent"
+        let asker = Task { try await signIns.renew(id, after: "access-1", at: base) }
+        try await Task.sleep(for: .milliseconds(5))
+        kept.passes[id] = ShelfPass(access: "signed in again", renewal: "new")
+        #expect(try await asker.value.access == "signed in again")
+    }
+
+    @Test func aNewPassThatRunsOutBeforeItIsUsedIsNotASignOut() async throws {
+        // Put to sleep between the renewal and the question: the renewal kept is still good.
+        let kept = Kept(), id = UUID(), base = base
+        kept.passes[id] = ShelfPass(access: "a", renewal: "r")
+        let signIns = SignIns(read: { kept.passes[$0] }, write: { kept.passes[$1] = $0 }, send: { request in
+            request.url?.path() == "/auth/refresh" ? (Data(#"{"user":{"accessToken":"b","refreshToken":"s"}}"#.utf8), 200) : (Data(), 401)
+        })
+        await #expect(throws: StepTrouble.unreachable) { try await signIns.ask(id, at: base) { _ in URLRequest(url: base) } }
+        #expect(kept.passes[id]?.renewal == "s")
+    }
+
     @Test func aTokenKeptByAnOlderGleemanIsStillRead() {
         #expect(ShelfPass(kept: Data("eyJhbGciOi.old.token".utf8)) == ShelfPass(access: "eyJhbGciOi.old.token", renewal: nil))
         let pass = ShelfPass(access: "a", renewal: "r")
@@ -147,5 +167,9 @@ private actor StrictServer {
         #expect(Connecting.known(at: home, user: "Guy", in: here) == here[1].id)
         #expect(Connecting.known(at: home, user: "sam", in: here) == nil, "another person's books and places are their own")
         #expect(Connecting.known(at: URL(string: "http://other.test")!, user: "guy", in: here) == nil)
+        for typed in ["Shelf.TEST:13378", "https://shelf.test:13378", " http://shelf.test:13378/ "] {
+            #expect(Connecting.known(at: Connecting.address(typed, port: 13378)!, user: "guy", in: here) == here[1].id, "\(typed)")
+        }
+        #expect(Connecting.known(at: URL(string: "http://shelf.test:8080")!, user: "guy", in: here) == nil, "another port is another server")
     }
 }

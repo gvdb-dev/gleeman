@@ -131,6 +131,13 @@ struct MarkWordsTests {
         #expect(markStart(pressed: mark.pressed, words: words(sentencesAt: [62, 75, 85, 88]), length: mark.reach) == 85)
     }
 
+    @Test(arguments: [15.0, 30, 60]) func pressedAgainAfterSkippingBackItTakesInWhatLedUpToThatToo(length: Double) async throws {
+        let store = MarkStore(folder: try emptyFolder()), book = UUID(), now = Date.now
+        _ = try await store.press(book: book, place: 100, at: now, length: length)
+        let mark = try await store.press(book: book, place: 72, at: now.addingTimeInterval(3), length: length).mark
+        #expect(mark.start == 72 - length && mark.end == 100 && mark.reach == length)
+    }
+
     @Test func withNoEarlySentenceItStartsAtTheFirstWord() {
         #expect(markStart(pressed: 100, words: words(sentencesAt: [80, 90])) == 80)
     }
