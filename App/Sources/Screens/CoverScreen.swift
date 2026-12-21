@@ -97,7 +97,7 @@ struct CoverScreen: View {
                                 }
                         }
                         Group {
-                            if model.justFinished == book.id, let next = GleemanKit.next(after: book, in: model.books) { finished(book, next: next) } else { low(book, card: comeback, tone: look.tone) }
+                            if model.justFinished == book.id, let next = GleemanKit.next(after: book, in: model.books) { finished(book, next: next) } else { low(book, card: comeback, tone: look.tone, reading: reading) }
                         }
                             .padding(.horizontal, 28).padding(.bottom, 10)
                             .background(alignment: .top) {
@@ -146,23 +146,7 @@ struct CoverScreen: View {
             .task(id: "\(book.id) \(player.isPlaying ? -1 : player.place)") { await model.comeback.prepare(model, book) }
             .onDisappear { pull = 0 }
             .offset(y: pull)
-            .gesture(DragGesture(minimumDistance: 20).onChanged { drag in
-                // On the cover the player follows the finger down, with the library behind it.
-                guard !reading, drag.translation.height > 0, abs(drag.translation.width) < drag.translation.height else { return }
-                pull = drag.translation.height
-            }.onEnded { drag in
-                if reading {
-                    // On the words a swipe down brings the cover back first.
-                    if drag.translation.height > 110, abs(drag.translation.width) < 90 { player.setText(book.text, readsAlong: false, why: "swipe down") }
-                    return
-                }
-                let height = UIScreen.main.bounds.height
-                if pull > height / 3 || (pull > 60 && drag.predictedEndTranslation.height > height / 2) {
-                    withAnimation(.easeOut(duration: 0.2)) { pull = height } completion: { dismiss() }
-                } else {
-                    withAnimation(.spring(duration: 0.3)) { pull = 0 }
-                }
-            })
+            .gesture(slide(book, reading: reading))
             .preferredColorScheme(look.pale && !reading ? .light : .dark)
             .modifier(FirstMarkSheet(model: model, here: sheet == nil, scheme: outer) { sheet = .marks })
             .sheet(item: $sheet) { which in
@@ -186,6 +170,29 @@ struct CoverScreen: View {
             }
         } else {
             Color.black.ignoresSafeArea().onAppear { dismiss() }
+        }
+    }
+
+    /// A finger that slides over the player: down pulls it away, or brings the cover back from the words. Any other way it does nothing.
+    private func slide(_ book: Book, reading: Bool) -> some Gesture {
+        DragGesture(minimumDistance: 20).onChanged { drag in
+            // On the cover the player follows the finger down, with the library behind it.
+            guard !reading, drag.translation.height > 0, abs(drag.translation.width) < drag.translation.height else { return }
+            pull = drag.translation.height
+        }.onEnded { drag in
+            // A skip button held and then slid off is let go of without its action, which would have cleared this.
+            held = false
+            if reading {
+                // On the words a swipe down brings the cover back first.
+                if drag.translation.height > 110, abs(drag.translation.width) < 90 { model.player.setText(book.text, readsAlong: false, why: "swipe down") }
+                return
+            }
+            let height = UIScreen.main.bounds.height
+            if pull > height / 3 || (pull > 60 && drag.predictedEndTranslation.height > height / 2) {
+                withAnimation(.easeOut(duration: 0.2)) { pull = height } completion: { dismiss() }
+            } else {
+                withAnimation(.spring(duration: 0.3)) { pull = 0 }
+            }
         }
     }
 
@@ -221,7 +228,7 @@ struct CoverScreen: View {
         }
     }
 
-    private func low(_ book: Book, card: Bool, tone: Color) -> some View {
+    private func low(_ book: Book, card: Bool, tone: Color, reading: Bool) -> some View {
         let player = model.player
         let length = max(1, player.chapterEnd - player.chapterStart)
         let fraction = scrub ?? min(1, max(0, (player.place - player.chapterStart) / length))
@@ -272,6 +279,8 @@ struct CoverScreen: View {
                 }
                 .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .capsule).accessibilityLabel("Marks, \(model.openMarks.count)")
             }
+            // Before the buttons' own presses: a swipe that starts on one, such as the one that leaves the app, never presses it.
+            .highPriorityGesture(slide(book, reading: reading))
             .padding(.bottom, 14)
             }
             // Above the card when it shows, so the way back never covers it.
@@ -304,7 +313,7 @@ struct CoverScreen: View {
                 Text("\(Words.length((player.chapterEnd - shown) / player.speed)) left")
             }
             .font(.system(size: 14)).monospacedDigit().opacity(0.72)
-            controls.padding(.top, 26)
+            controls.highPriorityGesture(slide(book, reading: reading)).padding(.top, 26)
         }
     }
 
