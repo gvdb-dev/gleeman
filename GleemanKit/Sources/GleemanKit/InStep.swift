@@ -118,6 +118,11 @@ public enum Connecting {
         return [ip, named].compactMap { $0 }.reduce(into: [URL]()) { if !$0.contains($1) { $0.append($1) } }
     }
 
+    /// The connection that is here already for this person at this address, so that signing in again renews it and does not add a second.
+    public static func known(at address: URL, user: String, in connections: [Connection]) -> UUID? {
+        connections.first { $0.addresses.contains(address) && $0.user.lowercased() == user.lowercased() }?.id
+    }
+
     /// The link inside the code VoxCarrel shows for a new device. Nil for any other code.
     public static func invitation(_ text: String) -> Invitation? {
         guard let parts = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), parts.scheme == "voxcarrel", parts.host == "connect" else { return nil }
@@ -265,11 +270,12 @@ public enum Shelf {
         return places
     }
 
-    /// The token a sign-in's answer gives, and the library to list.
-    public static func signIn(_ data: Data) throws -> (token: String, library: String?) {
+    /// The pass a sign-in's answer gives, or a renewal's, and the library to list.
+    public static func signIn(_ data: Data) throws -> (pass: ShelfPass, library: String?) {
         let said = try object(data), user = said["user"] as? [String: Any] ?? [:]
         guard let token = (user["accessToken"] as? String) ?? (user["token"] as? String), !token.isEmpty else { throw ShelfError.notUnderstood }
-        return (token, said["userDefaultLibraryId"] as? String)
+        let renewal = (user["refreshToken"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return (ShelfPass(access: token, renewal: renewal), said["userDefaultLibraryId"] as? String)
     }
 
     private static func key(_ text: String) -> String {
@@ -416,7 +422,7 @@ public enum Step {
 
     /// Why a round did not finish, in words for the listener.
     public static func trouble(mac: Bool, problem: StepTrouble) -> String {
-        guard mac else { return problem == .refused ? "The server did not accept the sign-in. Disconnect, then add it again." : "The server cannot be reached just now." }
+        guard mac else { return problem == .refused ? "The server has signed Gleeman out. Add it again at the same address: nothing here is lost." : "The server cannot be reached just now." }
         switch problem {
         case .refused: return "VoxCarrel no longer knows this iPhone. Disconnect, then connect again."
         case .notServing: return "VoxCarrel on your Mac is not serving players just now."
