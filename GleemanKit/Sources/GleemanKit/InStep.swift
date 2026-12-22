@@ -363,6 +363,10 @@ public struct Finishing: Equatable, Sendable {
 }
 
 public enum Step {
+    /// Whether an answer about a book's words means "not just now": VoxCarrel says 503 when the drive with its library is away.
+    /// The words are still there, so they are asked for again later. A 404 means the book has none.
+    public static func wordsAway(status: Int) -> Bool { status == 503 }
+
     /// The other place, when it is worth asking about: later than mine, and more than half a minute further on.
     /// Behind is never offered, nor my own place coming back, nor one already turned down.
     public static func offer(mine: Double, saved: Date, theirs: RemotePlace, lastSent: Double? = nil, declined: Date? = nil) -> RemotePlace? {
