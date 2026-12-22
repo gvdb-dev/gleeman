@@ -2,10 +2,12 @@ import Foundation
 import GleemanKit
 import Network
 import Observation
+import Security
 import UIKit
 
 /// Books sent from a browser on any computer on the same Wi-Fi. The phone serves one page; nothing goes through anyone else's server.
-/// Runs only while its screen is open, behind a four-digit code shown on the phone.
+/// Runs only while its screen is open, behind a four-digit code shown on the phone. While open it is announced on the Wi-Fi as
+/// `_gleeman-drop._tcp`, so a Mac can find it, ask once to be allowed, and then send with the key it was given in place of the code.
 @MainActor @Observable final class WiFiDrop {
     struct Item: Identifiable, Equatable {
         enum State: Equatable { case coming, adding, added, refused(String) }
@@ -20,6 +22,21 @@ import UIKit
     /// Why it could not start, in words.
     private(set) var problem: String?
     private(set) var door = DropDoor()
+    /// Macs allowed to send without the code, kept in the keychain.
+    private(set) var allowed: [AllowedMac] = []
+    /// The request the listener is asked about now: the oldest waiting.
+    private(set) var asking: PairRequest?
+    /// Kept while the app runs, so closing the screen does not forget a Don't Allow.
+    private static var desk = PairDesk(me: phoneID)
+
+    /// This phone's own id on the Wi-Fi, made once and kept: what a Mac knows it by, as a name can be taken by anyone.
+    static var phoneID: String {
+        if let kept = UserDefaults.standard.string(forKey: "wifiDropID") { return kept }
+        let made = UUID().uuidString
+        UserDefaults.standard.set(made, forKey: "wifiDropID")
+        return made
+    }
+    private var lapsing: Task<Void, Never>?
     private var listener: NWListener?
     private var shelf = DropShelf()
     private let model: Model
@@ -34,9 +51,12 @@ import UIKit
         guard let ip = Self.wifiAddress() else { problem = "This iPhone is not on Wi-Fi. Join the same Wi-Fi as your computer, then come back here."; return }
         problem = nil
         door = DropDoor()
+        allowed = DropKeys.all()
         let made = (try? NWListener(using: .tcp, on: 8080)) ?? (try? NWListener(using: .tcp))
         guard let listener = made else { problem = "Gleeman could not open the page. Try again in a moment."; return }
         self.listener = listener
+        // Found by a Mac on the same Wi-Fi. The announcement says only the phone's name and its own id, nothing about the library.
+        listener.service = NWListener.Service(type: "_gleeman-drop._tcp", txtRecord: NWTXTRecord(["name": UIDevice.current.name, "id": Self.phoneID]))
         listener.newConnectionHandler = { [weak self] connection in
             guard let self else { connection.cancel(); return }
             DropConnection(connection: connection, drop: self, queue: self.queue).start()
@@ -64,14 +84,81 @@ import UIKit
         listener?.cancel()
         listener = nil
         address = nil
+        Self.desk.closed(now: .now)
+        asking = nil
+        lapsing?.cancel()
+        lapsing = nil
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
     // MARK: From the connections
 
-    func check(_ given: String?) -> (ok: Bool, closed: Bool) {
-        let ok = door.check(given)
+    /// The code from a browser, or an allowed Mac's id and key. Both count toward the same ten wrong tries.
+    func check(_ head: RequestHead) -> (ok: Bool, closed: Bool) {
+        let ok = head.header("x-gleeman-key") != nil
+            ? door.check(mac: head.header("x-gleeman-mac"), key: head.header("x-gleeman-key"), allowed: allowed) != nil
+            : door.check(head.header("x-gleeman-code"))
         return (ok, door.closed)
+    }
+
+    // MARK: Allowing a Mac
+
+    /// `POST /pair`: answered at once. The listener is asked on the phone.
+    func pair(_ body: Data) -> (status: Int, body: Data) {
+        guard let asker = PairAsker(json: body) else { return (400, Data(#"{"state":"unknown"}"#.utf8)) }
+        let asked = Self.desk.ask(asker, now: .now)
+        if case .asked = asked { show() }
+        return Self.desk.answer(asked)
+    }
+
+    /// `DELETE /pair/<request>`: the Mac took it back.
+    func withdraw(_ request: String) -> (status: Int, body: Data) {
+        let taken = Self.desk.withdraw(request, now: .now)
+        show()
+        return taken ? (200, Data("{}".utf8)) : (404, Data(#"{"state":"unknown"}"#.utf8))
+    }
+
+    /// `POST /hello`: proof that this phone holds the Mac's key, before the Mac sends anything.
+    func hello(_ body: Data) -> (status: Int, body: Data) { AllowedMac.hello(body, in: allowed) }
+
+    /// `GET /pair/<request>`.
+    func look(_ request: String) -> (status: Int, body: Data) {
+        let answer = Self.desk.look(request, now: .now)
+        show()
+        return answer
+    }
+
+    func allow(_ request: PairRequest) {
+        if let mac = Self.desk.allow(request.id, now: .now) {
+            DropKeys.keep(mac)
+            allowed = DropKeys.all()
+            Task { await model.log.write("wi-fi drop allowed a mac") }
+        }
+        show()
+    }
+
+    func refuse(_ request: PairRequest) {
+        Self.desk.refuse(request.id, now: .now)
+        show()
+    }
+
+    /// Taken off the list: its key no longer opens the page.
+    func remove(_ mac: AllowedMac) {
+        DropKeys.remove(mac.id)
+        allowed = DropKeys.all()
+    }
+
+    /// Shows the oldest request still waiting, and takes it away when it lapses.
+    private func show() {
+        asking = Self.desk.waiting(.now).first
+        lapsing?.cancel()
+        guard let asking else { lapsing = nil; return }
+        let left = PairDesk.lapse - Date.now.timeIntervalSince(asking.made)
+        lapsing = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(left, 0.1)))
+            guard !Task.isCancelled else { return }
+            self?.show()
+        }
     }
 
     func progress(_ id: String, name: String, fraction: Double) {
@@ -157,18 +244,59 @@ private final class DropConnection: @unchecked Sendable {
             reply(200, type: "text/html; charset=utf-8", body: Data(DropPage.html.utf8))
         case ("POST", "/code"):
             Task { @MainActor in
-                let (ok, closed) = self.drop.check(head.header("x-gleeman-code"))
+                let (ok, closed) = self.drop.check(head)
                 self.reply(ok ? 200 : closed ? 423 : 403, body: Data((ok ? "ok" : closed ? "closed" : "wrong").utf8))
             }
         case ("PUT", "/files"):
             Task { @MainActor in
-                let (ok, closed) = self.drop.check(head.header("x-gleeman-code"))
+                let (ok, closed) = self.drop.check(head)
                 guard ok else { self.reply(closed ? 423 : 403, body: Data("code".utf8)); return }
                 self.queue.async { self.receiveFile(head, rest: rest) }
+            }
+        case ("POST", "/pair"):
+            readBody(head, rest: rest) { body in
+                Task { @MainActor in
+                    let (status, answer) = self.drop.pair(body)
+                    self.reply(status, type: "application/json", body: answer)
+                }
+            }
+        case ("GET", let path) where path.hasPrefix("/pair/"):
+            let request = String(path.dropFirst("/pair/".count))
+            Task { @MainActor in
+                let (status, answer) = self.drop.look(request)
+                self.reply(status, type: "application/json", body: answer)
+            }
+        case ("DELETE", let path) where path.hasPrefix("/pair/"):
+            let request = String(path.dropFirst("/pair/".count))
+            Task { @MainActor in
+                let (status, answer) = self.drop.withdraw(request)
+                self.reply(status, type: "application/json", body: answer)
+            }
+        case ("POST", "/hello"):
+            readBody(head, rest: rest) { body in
+                Task { @MainActor in
+                    let (status, answer) = self.drop.hello(body)
+                    self.reply(status, type: "application/json", body: answer)
+                }
             }
         default:
             reply(404, body: Data("not here".utf8))
         }
+    }
+
+    /// A short body, such as the JSON of `POST /pair`. Anything longer than a few kilobytes is turned away.
+    private func readBody(_ head: RequestHead, rest: Data, then: @escaping (Data) -> Void) {
+        let total = head.length
+        guard total <= 4096 else { reply(413, body: Data("too long".utf8)); return }
+        var body = rest
+        func more() {
+            guard body.count < total else { then(body.prefix(total)); return }
+            connection.receive(minimumIncompleteLength: 1, maximumLength: total - body.count) { [self] data, _, done, error in
+                if let data { body.append(data) }
+                if body.count >= total { then(body.prefix(total)) } else if done || error != nil { connection.cancel() } else { more() }
+            }
+        }
+        more()
     }
 
     private func receiveFile(_ head: RequestHead, rest: Data) {
@@ -226,9 +354,35 @@ private final class DropConnection: @unchecked Sendable {
     }
 
     private func reply(_ status: Int, type: String = "text/plain; charset=utf-8", body: Data) {
-        let words = [200: "OK", 403: "Forbidden", 404: "Not Found", 415: "Unsupported Media Type", 423: "Locked", 500: "Server Error"][status] ?? "OK"
+        let words = [200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 413: "Content Too Large", 429: "Too Many Requests", 415: "Unsupported Media Type", 423: "Locked", 500: "Server Error"][status] ?? "OK"
         var data = Data("HTTP/1.1 \(status) \(words)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".utf8)
         data.append(body)
         connection.send(content: data, completion: .contentProcessed { [connection] _ in connection.cancel() })
+    }
+}
+
+/// The keys of Macs allowed to send, one keychain item for each Mac's id, on this iPhone only.
+enum DropKeys {
+    private static let service = "app.gvdb.Gleeman.wifi-drop"
+
+    static func all() -> [AllowedMac] {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                    kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnData as String: true]
+        var found: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess, let items = found as? [Data] else { return [] }
+        return items.compactMap { try? JSONDecoder().decode(AllowedMac.self, from: $0) }.sorted { $0.allowed < $1.allowed }
+    }
+
+    static func keep(_ mac: AllowedMac) {
+        guard let data = try? JSONEncoder().encode(mac) else { return }
+        remove(mac.id)
+        let item: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: mac.id,
+                                   kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        SecItemAdd(item as CFDictionary, nil)
+    }
+
+    static func remove(_ id: String) {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: id]
+        SecItemDelete(query as CFDictionary)
     }
 }

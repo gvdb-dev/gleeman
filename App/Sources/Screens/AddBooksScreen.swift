@@ -1,4 +1,5 @@
 import SwiftUI
+import GleemanKit
 import UniformTypeIdentifiers
 
 /// A way in that an addition brings, such as keeping in step with VoxCarrel. Drawn in its group with the app's own.
@@ -230,7 +231,8 @@ struct AddBooksScreen: View {
     }
 }
 
-/// From a computer: the address and the code, and each book as it comes in.
+/// From a computer: the address and the code, each book as it comes in, the Macs allowed to send without the code,
+/// and the notice when a Mac on the Wi-Fi asks to be allowed.
 struct WiFiDropScreen: View {
     let model: Model
     let back: () -> Void
@@ -284,6 +286,24 @@ struct WiFiDropScreen: View {
                         }
                         .padding(.horizontal, 14).padding(.vertical, 12).background(Theme.card, in: .rect(cornerRadius: 16))
                     }
+                    if let allowed = drop?.allowed, !allowed.isEmpty {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("Allowed to send without the code").font(.system(size: 13)).foregroundStyle(.secondary).padding(.bottom, 8)
+                            ForEach(allowed) { mac in
+                                HStack {
+                                    Image(systemName: "laptopcomputer").font(.system(size: 15)).foregroundStyle(.secondary)
+                                    Text(mac.device).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                                    Spacer()
+                                    Button("Remove") { drop?.remove(mac) }
+                                        .font(.system(size: 14, weight: .medium)).foregroundStyle(Color.red)
+                                        .accessibilityLabel("Remove \(mac.device)")
+                                }
+                                .padding(.vertical, 8)
+                                if mac != allowed.last { Divider() }
+                            }
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 12).background(Theme.card, in: .rect(cornerRadius: 16)).padding(.top, 8)
+                    }
                     if drop?.problem == nil {
                         Text("Keep Gleeman open until your books are in.").font(.system(size: 13)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 4)
                     }
@@ -297,6 +317,13 @@ struct WiFiDropScreen: View {
             .padding(.bottom, 10)
         }
         .padding(.horizontal, 20)
+        .overlay {
+            if let request = drop?.asking {
+                AllowNotice(request: request, allow: { drop?.allow(request) }, refuse: { drop?.refuse(request) })
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: drop?.asking?.id)
         .onAppear {
             let made = drop ?? WiFiDrop(model: model)
             drop = made
@@ -311,6 +338,42 @@ struct WiFiDropScreen: View {
         case .adding: "Adding\u{2026}"
         case .added: "Added to your library"
         case .refused(let why): why
+        }
+    }
+}
+
+/// A Mac on the Wi-Fi asks to send books. The number is the one the Mac shows: looked at, never typed.
+private struct AllowNotice: View {
+    let request: PairRequest
+    let allow: () -> Void
+    let refuse: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.35).ignoresSafeArea()
+            VStack(spacing: 0) {
+                Image(systemName: "laptopcomputer").font(.system(size: 30)).foregroundStyle(.secondary)
+                Text("Allow \(request.asker.device) to send books?").font(.system(size: 20, weight: .bold)).multilineTextAlignment(.center).padding(.top, 12)
+                Text("\(request.asker.app) on \(request.asker.device) shows this number too.").font(.system(size: 14.5)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.top, 6)
+                HStack(spacing: 8) {
+                    ForEach(Array(request.number.enumerated()), id: \.offset) { _, digit in
+                        Text(String(digit)).font(.system(size: 30, weight: .bold)).frame(width: 46, height: 56).background(Theme.field, in: .rect(cornerRadius: 12))
+                    }
+                }
+                .accessibilityElement(children: .ignore).accessibilityLabel("Number \(request.number.map(String.init).joined(separator: " "))")
+                .padding(.top, 18)
+                Text("Once allowed, it sends without the code whenever this screen is open.").font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.top, 14)
+                Button(action: allow) {
+                    Text("Allow").font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 50).background(Color.primary, in: .capsule).foregroundStyle(Theme.ground)
+                }
+                .padding(.top, 20)
+                Button(action: refuse) {
+                    Text("Don\u{2019}t Allow").font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 50).background(Theme.field, in: .capsule).foregroundStyle(Color.primary)
+                }
+                .padding(.top, 8)
+            }
+            .padding(22).background(Theme.card, in: .rect(cornerRadius: 26)).padding(.horizontal, 24)
+            .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
         }
     }
 }

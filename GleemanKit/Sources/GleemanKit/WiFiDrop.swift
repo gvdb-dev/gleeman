@@ -68,6 +68,15 @@ public struct DropDoor: Sendable {
         if wrong >= 10 { closed = true }
         return false
     }
+
+    /// The Mac's id and key, sent by an allowed Mac in place of the code. A wrong key counts toward the same ten tries as a wrong code.
+    public mutating func check(mac id: String?, key given: String?, allowed: [AllowedMac]) -> AllowedMac? {
+        guard !closed else { return nil }
+        if let mac = AllowedMac.with(id: id, key: given, in: allowed) { return mac }
+        wrong += 1
+        if wrong >= 10 { closed = true }
+        return nil
+    }
 }
 
 /// Files waiting for the rest of their book. A file on its own is a book at once; a folder's files are one book once all have come.
