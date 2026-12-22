@@ -109,6 +109,13 @@ private func book(narrator: String = "", sound: Sound? = nil) -> Book {
         #expect(StepTrouble(status: 401) == .refused && StepTrouble(status: 403) == .refused)
         #expect(StepTrouble(status: 500) == .unreachable)
     }
+
+    @Test func wordsOutOfReachAreAskedForAgain() {
+        // VoxCarrel says 503 when the drive with the library is away: the words are still there, only not now.
+        #expect(Step.wordsAway(status: 503))
+        #expect(!Step.wordsAway(status: 404), "a book with no words")
+        #expect(!Step.wordsAway(status: 200) && !Step.wordsAway(status: 500))
+    }
 }
 
 @Suite struct SeveralNarratorsTests {
