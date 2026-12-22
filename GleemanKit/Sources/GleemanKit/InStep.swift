@@ -374,7 +374,8 @@ public enum Step {
     /// The other place, when it is worth asking about: later than mine, and more than half a minute further on.
     /// Behind is never offered, nor my own place coming back, nor one already turned down.
     public static func offer(mine: Double, saved: Date, theirs: RemotePlace, lastSent: Double? = nil, declined: Date? = nil) -> RemotePlace? {
-        guard theirs.at > saved, theirs.seconds > mine + 30 else { return nil }
+        // A book begun here less than a minute ago has no place of its own yet, however new its saved time.
+        guard theirs.at > saved || mine < 60, theirs.seconds > mine + 30 else { return nil }
         if let lastSent, abs(lastSent - theirs.seconds) < 2 { return nil }
         if let declined, theirs.at <= declined { return nil }
         return theirs

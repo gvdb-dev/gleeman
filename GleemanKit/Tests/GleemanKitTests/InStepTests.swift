@@ -122,6 +122,12 @@ private func date(_ seconds: Double) -> Date { Date(timeIntervalSince1970: 1_800
     @Test func aPlaceOlderThanMineIsIgnored() {
         #expect(Step.offer(mine: 300, saved: date(100), theirs: RemotePlace(seconds: 900, at: date(50), finished: false)) == nil)
     }
+    @Test func aBookJustBegunHereIsOfferedTheOlderPlace() {
+        // Opening a book saves its place at once, so a book just begun looks newer than any place elsewhere.
+        let theirs = RemotePlace(seconds: 900, at: date(50), finished: false)
+        #expect(Step.offer(mine: 8, saved: date(100), theirs: theirs) == theirs)
+        #expect(Step.offer(mine: 75, saved: date(100), theirs: theirs) == nil)
+    }
     @Test func myOwnPlaceComingBackIsIgnored() {
         let theirs = RemotePlace(seconds: 900, at: date(100), finished: false)
         #expect(Step.offer(mine: 300, saved: date(0), theirs: theirs, lastSent: 900) == nil)
