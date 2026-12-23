@@ -93,6 +93,9 @@ public struct WholeMap: Sendable {
     /// How many show before the listener asks for everyone, and how many of the people heard most show however much was kept.
     private static let few = 16, people = 8
 
+    /// More than this is one grey field, and takes minutes to lay out. The list has them all.
+    static let most = 300
+
     /// How much of the map one sign with its name needs: with less for each, they are drawn small.
     private static let room = 7700.0
 
@@ -103,7 +106,12 @@ public struct WholeMap: Sendable {
         total = all.count
         func own(_ e: CastEntry) -> Bool { e.person.kind != .person || e.person.kept.contains { $0.at <= place + 1 } || !known.isDisjoint(with: e.person.spellings.keys) }
         let found = all.filter { e in !own(e) && e.linked.contains { ids.contains($0.id) } }.sorted { ($0.count, $1.id) > ($1.count, $0.id) }
-        let kept = all.filter(own)
+        var kept = all.filter(own)
+        if kept.count > Self.most {
+            // The listener's own first, then the ones heard most.
+            func theirs(_ e: CastEntry) -> Int { e.person.kept.isEmpty ? 0 : 1 }
+            kept = Array(kept.sorted { (theirs($0), $0.count, $1.id) > (theirs($1), $1.count, $0.id) }.prefix(Self.most))
+        }
         func linked(_ some: [CastEntry]) -> [CastEntry] {
             var shown = kept + some
             // Linked only to someone who does not show: in the list, with the rest.
@@ -113,9 +121,9 @@ public struct WholeMap: Sendable {
                 shown = left
             }
         }
-        var shown = linked(everyone ? found : Array(found.prefix(max(Self.people, Self.few - kept.count))))
+        var shown = linked(everyone ? Array(found.prefix(Self.most - kept.count)) : Array(found.prefix(max(Self.people, Self.few - kept.count))))
         // The ones heard most linked only to those heard little: everyone, rather than nobody.
-        if shown.isEmpty { shown = linked(found) }
+        if shown.isEmpty { shown = linked(Array(found.prefix(Self.most))) }
         shown.sort { ($0.count, $1.id) > ($1.count, $0.id) }
         lines = mapLines(among: shown)
         let joined = Set(lines.flatMap { [$0.a, $0.b] })
@@ -345,6 +353,7 @@ private struct MapLayout {
     @discardableResult mutating func part() -> Double {
         let (wasX, wasY) = (x, y)
         for _ in 0..<240 {
+            if Task.isCancelled { break }
             let moved = push()
             inside()
             if !moved { break }
@@ -547,7 +556,8 @@ public func mapRing(_ ids: [Int], links: [(a: Int, b: Int)]) -> [Int] {
 /// Where the word on each named link goes: along its line, near the middle, off the names and signs in `clear` and off the other words.
 public func mapWordSpots(_ links: [(from: CGPoint, to: CGPoint, width: Double)], clear: [CGRect]) -> [CGPoint] {
     var taken: [CGRect] = []
-    return links.map { l in
+    // Past a few hundred there is no room left for another word.
+    return links.prefix(200).map { l in
         var best = (spot: CGPoint.zero, box: CGRect.zero, over: Double.infinity)
         for t in [0.5, 0.56, 0.44, 0.62, 0.38, 0.68, 0.32, 0.74, 0.26] {
             let p = CGPoint(x: l.from.x + (l.to.x - l.from.x) * t, y: l.from.y + (l.to.y - l.from.y) * t), box = CGRect(x: p.x - l.width / 2, y: p.y - 11, width: l.width, height: 22)

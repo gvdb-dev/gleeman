@@ -43,8 +43,9 @@ public actor Library {
         if FileManager.default.fileExists(atPath: file.path) {
             guard let data = try? Data(contentsOf: file), let kept = try? Self.decoder.decode(Kept.self, from: data) else { throw LibraryError.unreadable }
             self.kept = kept
+            for i in kept.books.indices where !kept.books[i].isSane { self.kept.books[i] = kept.books[i].sane }
             // Lengths taken from files before they were looked at.
-            for (index, book) in kept.books.enumerated() where book.files.contains(where: { AVBookReader.length($0.duration) != $0.duration }) {
+            for (index, book) in self.kept.books.enumerated() where book.files.contains(where: { AVBookReader.length($0.duration) != $0.duration }) {
                 for file in book.files.indices { self.kept.books[index].files[file].duration = AVBookReader.length(book.files[file].duration) }
                 self.kept.books[index].chapters = book.chapters.filter { AVBookReader.length($0.start) == $0.start }
             }
@@ -393,6 +394,12 @@ public actor Library {
         !book.files.isEmpty && !book.isWaiting && book.files.allSatisfy { !$0.name.isEmpty && FileManager.default.fileExists(atPath: folder(for: book.id).appending(path: $0.name).path) }
     }
 
+    /// Deletes what a fetch that was cut short left, as when the app was ended: linked books whose files were not all here, or not read.
+    /// Not of one that is to be kept here: it is fetched again, over them.
+    public func freeParts() {
+        for book in kept.books where book.link != nil && book.keep != true && !hasAudio(book) { free(book) }
+    }
+
     /// Deletes Gleeman's copy of a linked book's audio. The cover and everything known about the book stay.
     public nonisolated func free(_ book: Book) {
         guard book.link != nil else { return }
@@ -428,6 +435,8 @@ public actor Library {
     public nonisolated func folder(for id: UUID) -> URL { root.appending(path: "Books").appending(path: id.uuidString) }
 
     private func save(_ next: Kept) throws {
+        var next = next
+        for i in next.books.indices where !next.books[i].isSane { next.books[i] = next.books[i].sane }
         try Self.encoder.encode(next).write(to: file, options: .atomic)
         saves += 1
         kept = next

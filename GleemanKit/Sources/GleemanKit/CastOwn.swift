@@ -271,7 +271,8 @@ extension CastEdits {
         var seen = Set(people.flatMap(\.spellings.keys)), out: [String] = []
         // What was written about someone a new map from the Mac does not have is not lost with them.
         let told = people.contains { $0.madeKind != nil } ? (Array(names.keys) + Array(notes.keys) + ties.flatMap { [$0.a, $0.b] }).filter { !$0.hasPrefix("idea:") }.sorted() : []
-        for name in kept.map(\.spelling) + lines.compactMap(\.to) + known + told where seen.insert(name).inserted { out.append(name) }
+        // Each is someone new on the map.
+        for name in kept.map(\.spelling) + lines.compactMap(\.to) + known + told where out.count < 2_000 && seen.insert(name).inserted { out.append(name) }
         return out
     }
 
@@ -283,10 +284,13 @@ extension CastEdits {
         return memo.found(CastUses.Key(names: names, loose: names.filter(loosely))) { uses(of: names, in: words, people: people) }
     }
 
+    /// The most uses kept of all names together: a common word is said in every line, and any number of names can be the same word.
+    static let mostUses = 200_000
+
     private func uses(of names: [String], in words: [TimedWord], people: [Person]) -> [String: [Double]] {
         // As the words are read: "Mr. Vale" is looked for as Mr and Vale.
         func parts(_ name: String) -> [String] { Spelling.words(name).flatMap { Spelling.words(Spelling.bare($0)) } }
-        let all = names.map { (name: $0, parts: parts($0)) }.filter { !$0.parts.isEmpty }
+        let all = names.map { (name: $0, parts: parts($0)) }.filter { !$0.parts.isEmpty && $0.parts.count <= 30 }
         guard !all.isEmpty else { return [:] }
         // A place or a thing is found in any case, and more than one of it: "the harbour", "two harbours".
         let loose = all.filter { loosely($0.name) }.map { (name: $0.name, parts: $0.parts.map { $0.lowercased() }) }
@@ -294,12 +298,27 @@ extension CastEdits {
         let others = people.flatMap(\.spellings.keys) + all.map(\.name).filter { !loosely($0) }
         let apart = Dictionary(loose.compactMap { n in others.first { $0 != n.name && $0.caseInsensitiveCompare(n.name) == .orderedSame }.map { (n.name, parts($0)) } },
                                uniquingKeysWith: { a, _ in a })
-        let names = all.filter { !loosely($0.name) }, looseFirsts = Set(loose.map(\.parts[0]))
-        let firsts = Set(names.map(\.parts[0])), longest = (names + loose).map(\.parts.count).max() ?? 1
-        var out: [String: [Double]] = [:]
+        let names = all.filter { !loosely($0.name) }
+        // Names of the same words are looked for once, and each only where its first word is said.
+        struct Sought: Hashable { var parts: [String], apart: [String]? }
+        func once(_ some: [(name: String, parts: [String])]) -> (first: [String: [Int]], sought: [Sought], names: [[String]]) {
+            var at: [Sought: Int] = [:], first: [String: [Int]] = [:], sought: [Sought] = [], names: [[String]] = []
+            for n in some {
+                let one = Sought(parts: n.parts, apart: apart[n.name])
+                if let i = at[one] { names[i].append(n.name); continue }
+                at[one] = sought.count
+                first[n.parts[0], default: []].append(sought.count)
+                sought.append(one)
+                names.append([n.name])
+            }
+            return (first, sought, names)
+        }
+        let exact = once(names), either = once(loose)
+        let firsts = exact.first, looseFirsts = either.first, longest = (names + loose).map(\.parts.count).max() ?? 1
+        var said = [[Double]](repeating: [], count: exact.sought.count), saidLoose = [[Double]](repeating: [], count: either.sought.count)
         // The first letters looked for: nearly every word of a book is put aside by its own.
         var starts = [Bool](repeating: false, count: 128), plain = true
-        for p in firsts.union(looseFirsts) {
+        for p in Set(firsts.keys).union(looseFirsts.keys) {
             if let c = p.utf8.first, c < 128 { starts[Int(c)] = true; starts[Int(c ^ 32) & 127] = true } else { plain = false }
         }
         for i in words.indices {
@@ -307,19 +326,28 @@ extension CastEdits {
             // "Jean-Paul's" is said as Jean and Paul.
             let here = Spelling.words(Spelling.bare(words[i].text))
             let low = loose.isEmpty ? [] : here.map { $0.lowercased() }
-            let near = low.contains { looseFirsts.contains($0) || ($0.last == "s" && looseFirsts.contains(String($0.dropLast()))) }
-            guard near || here.contains(where: firsts.contains) else { continue }
+            let near = low.contains { looseFirsts[$0] != nil || ($0.last == "s" && looseFirsts[String($0.dropLast())] != nil) }
+            guard near || here.contains(where: { firsts[$0] != nil }) else { continue }
             let next = words[(i + 1)...].prefix(longest - 1).flatMap { Spelling.words(Spelling.bare($0.text)) }, all = here + next
-            for n in names where here.indices.contains(where: { all[$0...].starts(with: n.parts) }) { out[n.name, default: []].append(words[i].start) }
+            for k in Set(here.indices.flatMap { j in (firsts[here[j]] ?? []).filter { all[j...].starts(with: exact.sought[$0].parts) } }) { said[k].append(words[i].start) }
             guard near else { continue }
             let allLow = low + next.map { $0.lowercased() }
             // Said just as someone's name, it is theirs, unless it follows an article: "Rose", and "the Rose".
-            func theirs(_ j: Int, _ n: (name: String, parts: [String])) -> Bool {
-                guard let own = apart[n.name], all.count >= j + own.count, Array(all[j..<(j + own.count)]) == own else { return false }
+            func theirs(_ j: Int, _ n: Sought) -> Bool {
+                guard let own = n.apart, all.count >= j + own.count, Array(all[j..<(j + own.count)]) == own else { return false }
                 let before = j > 0 ? low[j - 1] : i > 0 ? Spelling.bare(words[i - 1].text).lowercased() : ""
                 return !Self.articles.contains(before)
             }
-            for n in loose where here.indices.contains(where: { Self.says(allLow[$0...], n.parts) && !theirs($0, n) }) { out[n.name, default: []].append(words[i].start) }
+            for k in Set(here.indices.flatMap { j in
+                ((looseFirsts[low[j]] ?? []) + (low[j].last == "s" ? looseFirsts[String(low[j].dropLast())] ?? [] : [])).filter { Self.says(allLow[j...], either.sought[$0].parts) && !theirs(j, either.sought[$0]) }
+            }) { saidLoose[k].append(words[i].start) }
+        }
+        let found = Dictionary(zip(exact.names + either.names, said + saidLoose).flatMap { names, times in names.map { ($0, times) } }, uniquingKeysWith: { a, _ in a })
+        var out: [String: [Double]] = [:], room = Self.mostUses
+        for (name, _) in all {
+            guard let times = found[name], !times.isEmpty, times.count <= room else { continue }
+            out[name] = times
+            room -= times.count
         }
         return out
     }
@@ -354,23 +382,32 @@ extension CastEdits {
     /// The lines put right, then each person's kept places, then those taken out.
     func finish(_ people: [Person]) -> [Person] {
         var out = people
+        for i in out.indices where !lines.isEmpty { out[i].mentionSpellings = CastEdits.said(out[i]) }
         for fix in lines {
-            var moved: [Double] = []
+            var moved: [Double] = [], holder: [String: Int?] = [:]
             for (t, s) in zip(fix.times, fix.said) {
-                guard let i = out.firstIndex(where: { $0.spellings[s] != nil }), CastEdits.said(out[i]).contains(s) else { continue }
-                let said = CastEdits.said(out[i])
-                guard let m = out[i].mentions.indices.filter({ said[$0] == s && abs(out[i].mentions[$0] - t) < 0.6 })
-                    .min(by: { abs(out[i].mentions[$0] - t) < abs(out[i].mentions[$1] - t) }) else { continue }
+                if holder[s] == nil { holder[s] = .some(out.firstIndex { $0.spellings[s] != nil }) }
+                guard let i = holder[s] ?? nil else { continue }
+                // The nearest of that name. They are in order.
+                var m: Int?, k = Story.index(out[i].mentions, from: t - 0.6)
+                while k < out[i].mentions.count, out[i].mentions[k] < t + 0.6 {
+                    let far = abs(out[i].mentions[k] - t)
+                    if far < 0.6, out[i].mentionSpellings[k] == s, m.map({ far < abs(out[i].mentions[$0] - t) }) ?? true { m = k }
+                    k += 1
+                }
+                guard let m else { continue }
                 moved.append(out[i].mentions.remove(at: m))
-                out[i].mentionSpellings = said
                 out[i].mentionSpellings.remove(at: m)
                 out[i].spellings[s] = max(1, (out[i].spellings[s] ?? 1) - 1)
             }
             guard let to = fix.to, !moved.isEmpty, let i = out.firstIndex(where: { $0.spellings[to] != nil }) else { continue }
-            let all = (Array(zip(out[i].mentions, CastEdits.said(out[i]))) + moved.map { ($0, to) }).sorted { ($0.0, $0.1) < ($1.0, $1.1) }
-            out[i].mentions = all.map(\.0)
-            out[i].mentionSpellings = all.map(\.1)
-            out[i].spellings[to] = out[i].mentionSpellings.filter { $0 == to }.count
+            for t in moved {
+                var at = Story.index(out[i].mentions, from: t)
+                while at < out[i].mentions.count, out[i].mentions[at] == t, out[i].mentionSpellings[at] < to { at += 1 }
+                out[i].mentions.insert(t, at: at)
+                out[i].mentionSpellings.insert(to, at: at)
+            }
+            out[i].spellings[to] = out[i].mentionSpellings.count { $0 == to }
             out[i].sure.formUnion(moved)
         }
         var places: [CastKept?] = kept
@@ -449,7 +486,17 @@ extension CastEdits {
         guard !ties.isEmpty else { return [:] }
         var holders: [String: [Int]] = [:], out: [[Int]: CastTie] = [:]
         for (i, p) in people.enumerated() { for s in p.spellings.keys { holders[s, default: []].append(i) } }
-        for t in ties { for a in holders[t.a] ?? [] { for b in holders[t.b] ?? [] where a != b { out[[min(a, b), max(a, b)]] = t } } }
+        // A spelling can be many people's in a map someone sent: a link between two such is one of each with each.
+        var room = Story.mostPairs
+        for t in ties {
+            for a in holders[t.a] ?? [] {
+                for b in holders[t.b] ?? [] where a != b {
+                    guard room > 0 else { return out }
+                    room -= 1
+                    out[[min(a, b), max(a, b)]] = t
+                }
+            }
+        }
         return out
     }
 
@@ -563,11 +610,14 @@ public func castTakenOut(story: Story, listened: Listened, place: Double, edits:
     whole.hidden = []
     whole.lines.removeAll(where: cut.contains)
     let all = castEntries(story.applying(whole, words: words, memo: memo), in: memo?.book(words, listened, place) ?? CastBook(words: words, listened: listened, place: place), edits: whole, passages: false)
+    var holder: [String: Int] = [:]
+    for (i, p) in all.enumerated() { for s in p.spellings where holder[s.spelling] == nil { holder[s.spelling] = i } }
+    let staying = Set(members.flatMap(\.person.spellings.keys))
     var seen = Set<String>(), out: [CastFixLine] = []
     for (fix, group) in edits.hidden.map({ (CastFix.hide($0), $0) }) + cut.map({ (CastFix.line($0), $0.sources) }) {
-        guard let who = all.first(where: { p in group.contains { s in p.spellings.contains { $0.spelling == s } } }) else { continue }
+        guard let who = group.compactMap({ holder[$0] }).min().map({ all[$0] }) else { continue }
         // The name shown, unless they are now also someone who stays: then the spelling taken out.
-        let stays = members.contains { m in !Set(m.person.spellings.keys).isDisjoint(with: who.person.spellings.keys) }
+        let stays = !staying.isDisjoint(with: who.person.spellings.keys)
         let name = stays ? who.spellings.first { group.contains($0.spelling) }?.spelling ?? who.person.name : who.person.name
         if seen.insert(name).inserted { out.append(CastFixLine(fix: fix, text: name, when: edits.when[fix.key])) }
     }
@@ -590,6 +640,13 @@ public func castFixes(_ who: Person, story: Story, listened: Listened, place: Do
     let now = holders(edits), heard = Heard(stretches: listened.upTo(place), place: place)
     func name(_ spelling: String) -> String { now.first { $0.spellings[spelling] != nil }?.name ?? spelling }
     func said(_ names: [String]) -> String { ListFormatter.localizedString(byJoining: names) }
+    let touching = edits.fixes.filter { fix in
+        switch fix {
+        case .merge(let g), .split(let g): !mine.isDisjoint(with: g)
+        default: false
+        }
+    }
+    let weighed = Set(touching.enumerated().sorted { (edits.when[$0.element.key] ?? .distantPast, $0.offset) > (edits.when[$1.element.key] ?? .distantPast, $1.offset) }.prefix(20).map(\.element.key))
     var out: [CastFixLine] = []
     for fix in edits.fixes {
         var text: String?
@@ -597,7 +654,8 @@ public func castFixes(_ who: Person, story: Story, listened: Listened, place: Do
         case .name(let s):
             if mine.contains(s), let to = edits.names[s], who.name == to, !CastEdits.onlyArticle(s, to) { text = "Renamed to \(to)" }
         case .merge(let g), .split(let g):
-            guard !mine.isDisjoint(with: g) else { continue }
+            // The whole map is made again without each: the newest of very many.
+            guard weighed.contains(fix.key) else { continue }
             let before = holders(edits.without(fix)).filter { !mine.isDisjoint(with: $0.spellings.keys) }
             // The ones this person is not named after; under a name that was typed, the ones without the most said spelling.
             let named = before.contains { $0.name == who.name }

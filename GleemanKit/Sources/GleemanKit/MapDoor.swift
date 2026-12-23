@@ -254,8 +254,15 @@ extension Story {
             for n in p.madeNames where n.name != n.spelling && p.spellings[n.spelling] != nil { holders[n.name, default: []].insert(i) }
         }
         var out: [[Int]: (tie: MadeTie, fromFirst: Bool)] = [:]
+        var room = Story.mostPairs
         for t in madeTies {
-            for a in holders[t.a] ?? [] { for b in holders[t.b] ?? [] where a != b { out[[min(a, b), max(a, b)]] = (t, a < b) } }
+            for a in holders[t.a] ?? [] {
+                for b in holders[t.b] ?? [] where a != b {
+                    guard room > 0 else { return out }
+                    room -= 1
+                    out[[min(a, b), max(a, b)]] = (t, a < b)
+                }
+            }
         }
         return out
     }

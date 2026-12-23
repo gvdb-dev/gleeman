@@ -360,7 +360,7 @@ enum SleepLength: Equatable {
             }
             // Pressing play soon after the sleep timer stopped the book starts the same timer again.
             if let lastSleep, Date.now.timeIntervalSince(sleepStopped) < 120 { sleep(lastSleep) }
-            if place >= book.duration - 1 { move(to: 0, why: "from the start") }
+            if book.isAtEnd(place) { move(to: 0, why: "from the start") }
         }
         wantsToPlay = true
         player.volume = 1
@@ -416,7 +416,7 @@ enum SleepLength: Equatable {
     func seek(to seconds: Double, remember: Bool = true, why: String = "unknown") {
         guard let book else { return }
         onWillJump()
-        let target = min(max(0, seconds), max(0, book.duration - 1))
+        let target = book.opening(at: max(0, seconds))
         if remember {
             jumps.moved(from: place, to: target, at: .now)
             offerChanged()
@@ -443,7 +443,7 @@ enum SleepLength: Equatable {
     func go(to visit: Visit) {
         guard let book else { return }
         onWillJump()
-        let target = min(max(0, visit.target), max(0, book.duration - 1))
+        let target = book.opening(at: max(0, visit.target))
         playLog.jumped(from: place, to: target, now: .now, playing: isPlaying, car: inCar)
         jumps.went(from: place, to: target, at: .now)
         offerChanged()

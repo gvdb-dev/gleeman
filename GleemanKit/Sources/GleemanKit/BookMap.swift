@@ -470,12 +470,13 @@ func linesSaying(_ ideas: [(name: String, lines: [CastPassage])], words: [TimedW
         let parts = Spelling.words(idea.name).map { $0.lowercased() }
         if parts.count == 1 { for f in ideaForms(parts[0]) { forms[f, default: []].append(i) } } else if let first = parts.first { longer[first, default: []].append((i, parts)) }
     }
-    var found = [[(start: Double, form: String)]](repeating: [], count: ideas.count)
-    for i in words.indices {
+    var found = [[(start: Double, form: String)]](repeating: [], count: ideas.count), room = 100_000
+    // Many ideas can be one common word, said in every line: no more lines than anyone reads.
+    for i in words.indices where room > 0 {
         let low = Spelling.bare(words[i].text).lowercased()
-        for k in forms[low] ?? [] { found[k].append((words[i].start, low)) }
+        for k in forms[low] ?? [] { found[k].append((words[i].start, low)); room -= 1 }
         for (k, parts) in longer[low] ?? [] where i + parts.count <= words.count {
-            if parts.indices.allSatisfy({ Spelling.bare(words[i + $0].text).lowercased() == parts[$0] }) { found[k].append((words[i].start, ideas[k].name.lowercased())) }
+            if parts.indices.allSatisfy({ Spelling.bare(words[i + $0].text).lowercased() == parts[$0] }) { found[k].append((words[i].start, ideas[k].name.lowercased())); room -= 1 }
         }
     }
     return ideas.indices.map { k in

@@ -556,7 +556,8 @@ public enum StoryPeople {
 /// The name to show for a person's spellings: the commonest first name and surname said together ("Jack Ryan",
 /// "Misha Filitov"), else the commonest spelling. Ties go to the more common spelling, then the first in alphabetical order.
 public func displayName(_ spellings: [String: Int], narrator: Bool = false) -> String {
-    let ordered = spellings.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+    // The rare ones never decide it, and each surname is weighed against every other name.
+    let ordered = spellings.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(60)
     return StoryPeople.display(Tally(ordered.map { ($0.key, $0.value) }), narrator: narrator)
 }
 

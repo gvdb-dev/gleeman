@@ -174,6 +174,13 @@ public struct Story: Codable, Equatable, Sendable {
         }
     }
 
+    /// Where the first of these times, in order, that is not before `start` is.
+    static func index(_ times: [Double], from start: Double) -> Int {
+        var lo = 0, hi = times.count
+        while lo < hi { let mid = (lo + hi) / 2; if times[mid] < start { lo = mid + 1 } else { hi = mid } }
+        return lo
+    }
+
     /// The first of these times, in order, from `start` to `end`, by halving.
     static func first(_ times: [Double], from start: Double, to end: Double) -> Double? {
         var lo = 0, hi = times.count

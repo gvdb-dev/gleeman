@@ -183,7 +183,7 @@ struct RemovedAuditTests {
         let sent = try #require(SentMap(Data(j.utf8)))
         #expect(sent.title.count == 200)
         let names = try s.receiver(Data(j.utf8)).edits(listened: m.heard(36_000), place: 20_000).names
-        #expect(names["A0"] == nil && names.count == 5_000)
+        #expect(names["A0"] == nil && names.count == 1_000)
         #expect(SentMap(Data(count: SentMap.largest + 1)) == nil)
     }
 

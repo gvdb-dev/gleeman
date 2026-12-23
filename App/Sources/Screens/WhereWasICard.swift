@@ -127,7 +127,7 @@ import UIKit
         if player.book?.id == book.id {
             return Records(listened: player.listened, place: player.place, log: player.playLog, pausedAt: player.pausedAt, playing: player.isPlaying)
         }
-        let saved = await model.places.place(for: book.id), place = min(saved.seconds, max(0, book.duration - 1))
+        let saved = await model.places.place(for: book.id), place = book.opening(at: saved.seconds)
         var log = await model.playLogs.log(for: book.id)
         // A stretch left open when the app was last stopped ended where it was last seen.
         if let open = log.open { log.stopped(at: open.to, now: open.ended) }

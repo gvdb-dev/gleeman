@@ -242,16 +242,16 @@ private func changes(story: Story, mentions: [Int: [Double]], names: [Int: Strin
             new.append((first, .new(name), spelling))
         }
     }
+    let ends = Dictionary(story.scenes.map { ($0.start, min($0.end, heard.place)) }, uniquingKeysWith: { a, _ in a })
     /// Whether this person is named in the heard part of the scene that starts at `start`.
     func named(_ id: Int, inSceneAt start: Double) -> Bool {
-        guard let scene = story.scenes.first(where: { $0.start == start }) else { return false }
-        let end = min(scene.end, heard.place)
-        return mentions[id, default: []].contains { $0 >= start && $0 <= end }
+        guard let end = ends[start], let times = mentions[id] else { return false }
+        return Story.first(times, from: start, to: end) != nil
     }
     for link in story.links {
         // The first shared scene is the first heard one in which both were heard named.
-        let shared = link.scenes.filter { heard.has($0) && named(link.a, inSceneAt: $0) && named(link.b, inSceneAt: $0) }
-        guard let first = shared.min(), session.contains(first), let a = names[link.a], let b = names[link.b] else { continue }
+        let shared = link.scenes.sorted().first { heard.has($0) && named(link.a, inSceneAt: $0) && named(link.b, inSceneAt: $0) }
+        guard let first = shared, session.contains(first), let a = names[link.a], let b = names[link.b] else { continue }
         together.append((first, .together(a, b), nil))
     }
     return [new, back, together].flatMap { $0.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) } }
@@ -297,12 +297,13 @@ func storylines(_ scenes: [[Int: Int]]) -> [[Int]] {
 private func cues(story: Story, mentions: [Int: [Double]], names: [Int: String], castOn: Bool,
                   sentences: [(text: String, start: Double, end: Double)], heard: Heard) -> [Cue] {
     let from = heard.start(ofLast: CatchUpRule.cueSpan)
-    let kept = story.scenes.filter { heard.has($0.start) && $0.start >= from }.sorted { $0.start < $1.start }
+    // Each is weighed against every story line before it: more than one every half minute is no book's.
+    let kept = Array(story.scenes.filter { heard.has($0.start) && $0.start >= from }.sorted { $0.start < $1.start }.suffix(180))
     // Each scene as heard: cut at the place, with only the people named in what was heard of it.
     let scenes: [Scene] = kept.map { scene in
         var cut = scene
         cut.end = min(scene.end, heard.place)
-        cut.people = scene.people.filter { id in mentions[id, default: []].contains { $0 >= scene.start && $0 <= cut.end } }
+        cut.people = scene.people.filter { id in mentions[id].map { Story.first($0, from: scene.start, to: cut.end) != nil } ?? false }
         return cut
     }
     guard scenes.count >= CatchUpRule.fewestScenes else { return [] }

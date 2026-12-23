@@ -106,15 +106,37 @@ public struct Importer: Sendable {
         // The same file can be in a book twice.
         // One that came from a server is known by what was read of its files while they were here.
         let owners = Dictionary(grouping: lacking.flatMap { book in zip(book.files, MapDoor(book, in: library).prints).filter { !$0.0.name.isEmpty }.map { (print: $0.1, book: book, name: $0.0.name) } }, by: \.print)
-        // Where that was never read, a file of its name and its length is the one.
-        let nameless = Dictionary(grouping: owners.filter { MapDoor.standsIn($0.key) }.values.joined(), by: \.name)
+        // Where that was never read, a book is known by all the files it misses, together in one place, of its names and its lengths. One
+        // file of a name like "01" says too little, and so do files that fit two books.
+        let prints = Dictionary(urls.map { ($0, try? fingerprint(of: $0)) }, uniquingKeysWith: { a, _ in a })
+        let nameless = lacking.filter { MapDoor($0, in: library).prints.contains(where: MapDoor.standsIn) }
+        var named: [URL: (print: String, book: Book, name: String)] = [:]
+        if !nameless.isEmpty {
+            let known = Set(await library.books().flatMap { $0.files.map(\.fingerprint) }).union(owners.keys)
+            var fits: [URL: [(print: String, book: Book, name: String)]] = [:]
+            for (_, near) in Dictionary(grouping: urls.filter { url in prints[url]??.isEmpty == false && !known.contains(prints[url]!!) }, by: { $0.deletingLastPathComponent() }) {
+                let there = Dictionary(near.map { ($0.lastPathComponent, $0) }, uniquingKeysWith: { a, _ in a })
+                var lengths: [URL: Double] = [:]
+                for book in nameless {
+                    let missing = book.files.filter { !$0.name.isEmpty && !files.fileExists(atPath: library.folder(for: book.id).appending(path: $0.name).path) }
+                    guard !missing.isEmpty, missing.allSatisfy({ there[$0.name] != nil }) else { continue }
+                    var fit = true
+                    for file in missing where fit {
+                        let url = there[file.name]!
+                        if lengths[url] == nil { lengths[url] = (try? await reader.read(url).duration) ?? 0 }
+                        fit = lengths[url]! > 0 && abs(lengths[url]! - file.duration) < 0.5
+                    }
+                    if fit { for file in missing { fits[there[file.name]!, default: []].append((file.fingerprint, book, file.name)) } }
+                }
+            }
+            // All of a book's or none.
+            let unsure = Set(fits.values.filter { $0.count > 1 }.joined().map(\.book.id))
+            for (url, homes) in fits { if let one = homes.first, homes.count == 1, !unsure.contains(one.book.id) { named[url] = one } }
+        }
         var books: [Book] = [], left: [URL] = [], failed: [(url: URL, why: any Error)] = []
         for url in urls {
-            guard let print = try? fingerprint(of: url) else { left.append(url); continue }
-            var homes = owners[print] ?? []
-            if homes.isEmpty, let named = nameless[url.lastPathComponent], let found = try? await reader.read(url), found.duration > 0 {
-                homes = named.filter { one in one.book.files.contains { $0.name == one.name && abs($0.duration - found.duration) < 0.5 } }
-            }
+            guard let print = prints[url] ?? nil else { left.append(url); continue }
+            let homes = owners[print] ?? named[url].map { [$0] } ?? []
             guard !homes.isEmpty else { left.append(url); continue }
             var problem: (any Error)?
             for (_, book, name) in homes {
@@ -126,8 +148,10 @@ public struct Importer: Sendable {
                     if !books.contains(book) {
                         for old in try files.contentsOfDirectory(atPath: folder.path) where old.hasPrefix("coming-") { try? files.removeItem(at: folder.appending(path: old)) }
                     }
-                    if !files.fileExists(atPath: home.path) {
+                    // Another file under its name is not the book's, as this one is.
+                    if (try? fingerprint(of: home)) != print {
                         try files.copyItem(at: url, to: half)
+                        try? files.removeItem(at: home)
                         try files.moveItem(at: half, to: home)
                     }
                 } catch {

@@ -162,6 +162,13 @@ import UIKit
         }
         state[book.id] = nil
         await model.log.write("text removed")
+        // The words made from the audio are still beside it: without them being the book's text again there is no way back to them.
+        if FileManager.default.fileExists(atPath: model.library.folder(for: book.id).appending(path: HeardWords.fileName).path) {
+            var book = book
+            book.text = nil
+            book.readsAlong = nil
+            try? await useHeard(for: book)
+        }
         await model.refresh()
     }
 

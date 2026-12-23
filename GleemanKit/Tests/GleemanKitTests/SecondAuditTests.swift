@@ -203,8 +203,9 @@ import Testing
     /// Every Mac numbers its books from one, so a number says nothing without the title.
     @Test func aServerIsKnownByItsBooks() {
         func book(_ id: String, _ title: String) -> Book { Shelf.book(for: shelfBook(id, title), connection: connection, id: UUID()) }
-        let mine = [book("1", "Emma"), book("2", "Persuasion"), book("3", "Renamed here")]
+        let mine = [book("1", "Emma"), book("2", "Persuasion"), book("3", "Sanditon")]
         #expect(Connecting.isSame([shelfBook("1", "Emma"), shelfBook("2", "Persuasion"), shelfBook("3", "Sanditon"), shelfBook("4", "New")], as: mine))
+        #expect(!Connecting.isSame([shelfBook("1", "Emma"), shelfBook("2", "Persuasion"), shelfBook("3", "Dracula")], as: mine), "two alike of three is not enough")
         #expect(!Connecting.isSame([shelfBook("1", "Dracula"), shelfBook("2", "Emma"), shelfBook("3", "Persuasion")], as: mine))
         #expect(!Connecting.isSame([], as: mine) && !Connecting.isSame([shelfBook("1", "Emma")], as: []))
     }

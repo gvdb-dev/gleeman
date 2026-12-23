@@ -144,6 +144,10 @@ import UIKit
     private(set) var away: Set<UUID> = []
     /// Linked books being copied to this phone now.
     var fetching: Set<UUID> = []
+    /// Those of them that are here and are copied again, beside the files they play from.
+    @ObservationIgnored var refetching: Set<UUID> = []
+    /// Books that came and cannot be played. They are not fetched by themselves again, only when asked for.
+    @ObservationIgnored var unplayable: Set<UUID> = []
     /// Books asked for ahead of listening that have not arrived yet, in the order asked.
     var queue: [UUID] = []
     /// How much of a book being fetched has arrived, from 0 to 1, where that is known.
@@ -212,6 +216,7 @@ import UIKit
         WordsFromAudio.shared.transcriberKnown(self)
     }
     @ObservationIgnored private var covers: [UUID: UIImage] = [:]
+    @ObservationIgnored private var noCover: Set<UUID> = []
     @ObservationIgnored private var looks: [UUID: Look] = [:]
     @ObservationIgnored private var edges: [UUID: UIImage] = [:]
     @ObservationIgnored private var takingIn = false
@@ -287,6 +292,7 @@ import UIKit
             }
             // Early, as the open book's words and the charger wait on it.
             await marking.checkTranscriber()
+            await library.freeParts()
             await syncFolders()
             await refreshMarks()
             settleTips()
@@ -375,6 +381,7 @@ import UIKit
 
     /// Back to the beginning, for hearing a finished book again. It stays finished, so the year's count does not lose it.
     func rewind(_ book: Book) async {
+        for told in extensions.onRewind { told(self, book) }
         if player.book?.id == book.id { player.seek(to: 0, why: "listen again") } else { try? await places.save(Place(), for: book.id) }
     }
 
@@ -432,6 +439,7 @@ import UIKit
 
     /// A book's cover is read again after its file has been fetched.
     func forgetCover(_ id: UUID) {
+        noCover.remove(id)
         covers[id] = nil
         edges[id] = nil
         looks[id] = nil
@@ -572,7 +580,7 @@ import UIKit
     /// in an alert unless `quietly`, when the last refusal is only answered.
     @discardableResult func add(_ urls: [URL], move: Bool, quietly: Bool = false) async -> (title: String, message: String)? {
         var refusal: (title: String, message: String)?
-        func refuse(_ why: (title: String, message: String)) { refusal = why; if !quietly { importProblem = why } }
+        func refuse(_ why: (title: String, message: String), told: Bool = false) { refusal = why; if !quietly, !told { importProblem = why } }
         let open = urls.filter { $0.startAccessingSecurityScopedResource() }
         defer { for url in open { url.stopAccessingSecurityScopedResource() } }
         let back = await Importer(library: library, reader: AVBookReader()).giveBack(urls, move: move)
@@ -582,7 +590,7 @@ import UIKit
         }
         for (url, why) in back.failed {
             noRoom.insert(url)
-            if !toldNoRoom([url], again: move) { refuse(("This file could not be added", "\u{201C}\(url.lastPathComponent)\u{201D}: \(why.localizedDescription)")) }
+            refuse(("This file could not be added", "\u{201C}\(url.lastPathComponent)\u{201D}: \(why.localizedDescription)"), told: toldNoRoom([url], again: move))
             await log.write("audio not given back", ["why": "\(why)"])
         }
         var groups = await books(in: back.left)[...]
@@ -607,7 +615,7 @@ import UIKit
             } catch {
                 let full = (error as? CocoaError)?.code == .fileWriteOutOfSpace
                 if full { noRoom.formUnion(group) }
-                if !full || !toldNoRoom(group, again: move) { refuse(("This file could not be added", "\u{201C}\(name)\u{201D}: \(error.localizedDescription)")) }
+                refuse(("This file could not be added", "\u{201C}\(name)\u{201D}: \(error.localizedDescription)"), told: full && toldNoRoom(group, again: move))
                 await log.write("book refused", ["why": "\(error)"])
             }
         }
@@ -664,8 +672,11 @@ import UIKit
     func cover(for book: Book) -> UIImage? {
         guard book.hasCover else { return nil }
         if let cover = covers[book.id] { return cover }
+        // One that could not be read is not read again at every drawing.
+        guard !noCover.contains(book.id) else { return nil }
         let cover = CoverPicture.read(library.home(for: book.id).appending(path: "cover.jpg")).map { UIImage(cgImage: $0).trimmed() }
         covers[book.id] = cover
+        if cover == nil { noCover.insert(book.id) }
         return cover
     }
 }

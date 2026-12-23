@@ -142,7 +142,7 @@ extension Model {
                 guard mine.count == book.files.count, mine.allSatisfy({ $0.size >= 0 }) else { continue }
                 sizes[book.id] = mine.reduce(0) { $0 + $1.size }
                 // The open book is left alone while it is open: its files are in use.
-                if Linking.changed(book, found: found), library.hasAudio(book), !player.holds(book.id) { stale.append(book) }
+                if Linking.changed(book, found: found), library.hasAudio(book), !player.holds(book.id), !unplayable.contains(book.id) { stale.append(book) }
             }
         }
         if added > 0 { await log.write("linked books listed", ["new": String(added)]) }
@@ -155,7 +155,8 @@ extension Model {
     /// The book, with its file on this phone: fetched first if it is a linked book that is not here.
     func ready(_ book: Book) async -> Book? {
         // While it is fetched its files land before they are read: it is ready when both are done.
-        if library.hasAudio(book), !fetching.contains(book.id) { return book }
+        // One that is here and is copied again plays from the files it has.
+        if library.hasAudio(book), !fetching.contains(book.id) || refetching.contains(book.id) { return book }
         guard book.link != nil else {
             // The sample's is in the app.
             if book.sample == true, let audio = Bundle.main.url(forResource: "Walden sample", withExtension: "m4a"),
@@ -174,17 +175,25 @@ extension Model {
         guard let link = book.link, !book.files.isEmpty else { return book }
         if fetching.contains(book.id) {
             while fetching.contains(book.id) { try? await Task.sleep(for: .milliseconds(250)) }
-            return await library.book(book.id).flatMap { library.hasAudio($0) ? $0 : nil }
+            guard let now = await library.book(book.id) else { return nil }
+            if library.hasAudio(now) { return now }
+            if !quiet, !waits, importProblem == nil { importProblem = ("This book could not be fetched", "\u{201C}\(book.title)\u{201D} did not arrive. Your place and your marks are safe.") }
+            return nil
         }
         fetching.insert(book.id)
         let task = UIApplication.shared.beginBackgroundTask(withName: "fetch book")
         defer {
             fetching.remove(book.id)
+            refetching.remove(book.id)
             arrived[book.id] = nil
             UIApplication.shared.endBackgroundTask(task)
         }
         let began = Date.now, home = library.folder(for: book.id), paths = Linking.paths(book)
-        let pairs = zip(paths, book.files).map { (path: $0, to: home.appending(path: $1.name)) }
+        // A book that is here is copied beside itself, so it can be played meanwhile, and is not lost when the new files are no good.
+        let isHere = library.hasAudio(book), beside = home.appending(path: "next")
+        if isHere { refetching.insert(book.id) }
+        try? FileManager.default.removeItem(at: beside)
+        let pairs = zip(paths, book.files).map { (path: $0, to: (isHere ? beside : home).appending(path: $1.name)) }
         let folder = await library.folders().first { $0.id == link.folder }, online = await FolderAccess.online()
         do {
             // A book that is in no linked folder may be one an addition knows how to fetch.
@@ -198,7 +207,7 @@ extension Model {
                 FolderAccess.with(folder) { root in
                     if !online, pairs.contains(where: { !FolderAccess.isHere(root.appending(path: $0.path)) }) { return .failure(FetchError.offline) }
                     return Result {
-                        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+                        try FileManager.default.createDirectory(at: isHere ? beside : home, withIntermediateDirectories: true)
                         // A book of several files is copied whole.
                         var size: Int64 = 0, modified: Date?
                         for pair in pairs {
@@ -213,11 +222,29 @@ extension Model {
             }() }
             guard let copied else { throw FetchError.noFolder }
             let (size, modified) = try copied.get()
+            if isHere, elsewhere == nil {
+                for pair in pairs {
+                    let found = try await AVBookReader().read(pair.to)
+                    if found.isProtected { throw ImportError.protected }
+                    guard found.duration > 0 else { throw ImportError.notAudio }
+                }
+                // Opened meanwhile, its files are in use: they are copied again another time.
+                guard !player.holds(book.id) else {
+                    try? FileManager.default.removeItem(at: beside)
+                    await log.write("fetched again while open")
+                    return book
+                }
+                // From here Play waits, until the new files are read.
+                refetching.remove(book.id)
+                for (pair, file) in zip(pairs, book.files) { _ = try FileManager.default.replaceItemAt(home.appending(path: file.name), withItemAt: pair.to) }
+                try? FileManager.default.removeItem(at: beside)
+            }
             // Its files may say other chapters than the words held are counted by.
             await WordsFromAudio.shared.letGo(self, book.id)
             let filled = try await Importer(library: library, reader: AVBookReader(precise: book.files.count > 1)).fill(book.id, size: size, modified: modified)
             // Which recording it is, read while the files are here: a map can be for it after they are freed.
             await Task.detached { [library] in MapDoor(filled, in: library).know() }.value
+            unplayable.remove(book.id)
             forgetCover(book.id)
             await log.write("book fetched", ["megabytes": String(size >> 20), "seconds": String(Int(Date.now.timeIntervalSince(began)))])
             await refresh()
@@ -235,6 +262,8 @@ extension Model {
             default: ("\(error)", "This book could not be fetched", "\(name): \(error.localizedDescription)")
             }
             if Task.isCancelled || error is CancellationError { await log.write("fetch stopped") } else { await log.write("fetch failed", ["why": why]) }
+            try? FileManager.default.removeItem(at: beside)
+            if ["protected", "not audio"].contains(why) { unplayable.insert(book.id) }
             // Taken out, or its server let go of, meanwhile: what still arrived of it goes, and nothing is said.
             let now = await library.book(book.id)
             if now == nil { try? FileManager.default.removeItem(at: home) }

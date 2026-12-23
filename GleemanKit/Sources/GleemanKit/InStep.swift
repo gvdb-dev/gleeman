@@ -132,11 +132,12 @@ public enum Connecting {
         return connections.first { $0.kind == .voxcarrel && $0.addresses.contains { places.contains(place($0)) } }?.id
     }
 
-    /// Whether what a server lists is what these books came from: half of them are there, under the same number and title. A number
-    /// alone says nothing, as every Mac begins with one.
+    /// Whether what a server lists is what these books came from: of the numbers both have, nearly all are the same books, and most of
+    /// these are there to compare. A number alone says nothing, as every Mac begins with one, and two Macs can have some of the same books.
     public static func isSame(_ listed: [ShelfBook], as books: [Book]) -> Bool {
-        let titles = Dictionary(listed.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a }), mine = books.filter { $0.link != nil }
-        return !mine.isEmpty && mine.count { $0.link.map { titles[$0.path] } == $0.title } * 2 >= mine.count
+        let titles = Dictionary(listed.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
+        let both = books.compactMap { book in book.link.flatMap { titles[$0.path] }.map { $0 == book.title } }
+        return !both.isEmpty && both.count * 2 >= books.count && both.count { $0 } * 10 >= both.count * 9
     }
 
     /// The link inside the code VoxCarrel shows for a new device. Nil for any other code.
@@ -250,7 +251,7 @@ public enum Shelf {
     /// The same, off the main thread: a large library's list takes a while to read.
     @concurrent public static func listed(_ data: Data) async throws -> [ShelfBook] { try books(inList: data) }
 
-    private static let audio: Set<String> = ["m4b", "m4a", "mp4", "mp3", "aac", "flac", "alac", "ogg", "oga", "opus", "wav", "aif", "aiff", "caf", "wma", "webma", "mka", "awb"]
+    private static let audio: Set<String> = ["m4b", "m4a", "mp4", "mp3", "aac", "flac", "alac", "ogg", "oga", "opus", "wav", "aif", "aiff", "caf", "wma", "webma", "mka", "awb", "mpeg", "mpg"]
 
     /// One book in full: its files in order, its chapters, and where the listener is if the server says.
     public static func book(inItem data: Data) throws -> ShelfBook {

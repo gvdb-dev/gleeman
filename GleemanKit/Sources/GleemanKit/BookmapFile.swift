@@ -80,7 +80,27 @@ struct BookmapHead: Decodable, Sendable {
         let c = try decoder.container(keyedBy: Key.self)
         guard try c.decode(String.self, forKey: .format) == BookmapFile.format, try c.decode(Int.self, forKey: .version) == BookmapFile.version else { throw CocoaError(.coderInvalidValue) }
         book = try? c.decode(JSONValue.self, forKey: .book)
-        entries = ((try? c.decode([Lossy<JSONValue>].self, forKey: .yours)) ?? []).compactMap(\.value).filter(Self.sane).prefix(Self.most).map(\.self)
+        // Each is made of everyone on the map, so there are no more of a kind, nor of all they name, than a person would make.
+        var room = Self.mostOf, parts = Self.mostParts
+        for e in ((try? c.decode([Lossy<JSONValue>].self, forKey: .yours)) ?? []).compactMap(\.value) where entries.count < Self.most && Self.sane(e) {
+            let what = e["what"]?.text ?? "", size = e["value"].map(Self.parts) ?? 0
+            guard room[what, default: 2_000] > 0, size <= parts else { continue }
+            room[what, default: 2_000] -= 1
+            parts -= size
+            entries.append(e)
+        }
+    }
+
+    private static let mostOf = ["idea": 300, "join": 500, "split": 500, "namedby": 500, "out": 500, "line": 500, "name": 1_000, "kind": 1_000]
+    /// The times and names in all their lists together.
+    private static let mostParts = 20_000
+
+    private static func parts(_ v: JSONValue) -> Int {
+        switch v {
+        case .array(let a): a.reduce(a.count) { $0 + parts($1) }
+        case .object(let o): o.values.reduce(0) { $0 + parts($1) }
+        default: 0
+        }
     }
 
     /// No name or word is as long as a page, and no note as long as a book.
@@ -175,7 +195,9 @@ struct MadeMap: Decodable, Sendable {
     struct File: Decodable, Sendable { var fingerprint: String }
 
     /// More than any book has. A map someone sent can claim any number.
-    static let mostNames = 500, mostThings = 3_000, mostScenes = 10_000, mostLinks = 20_000
+    static let mostNames = 500, mostThings = 3_000, mostScenes = 5_000, mostLinks = 20_000
+    /// The names of all things together, and the times they are said.
+    static let mostSpellings = 10_000, mostSaid = 200_000
     /// The last moment a book can have, in seconds: thirty years in.
     static let latest = 1e9
 
@@ -201,6 +223,16 @@ struct MadeMap: Decodable, Sendable {
         let made = try c.nestedContainer(keyedBy: MadeKey.self, forKey: .made)
         func list<T: Decodable & Sendable>(_ key: MadeKey) -> [T] { ((try? made.decode([Lossy<T>].self, forKey: key)) ?? []).compactMap(\.value) }
         things = Array(list(.things).prefix(Self.mostThings))
+        // All of them together, too: a few hundred names each, said a few thousand times each, is more than any book.
+        var names = Self.mostSpellings, said = Self.mostSaid
+        for t in things.indices {
+            things[t].names = Array(things[t].names.prefix(max(0, names)))
+            names -= things[t].names.count
+            for n in things[t].names.indices {
+                things[t].names[n].said = Array(things[t].names[n].said.prefix(max(0, said)))
+                said -= things[t].names[n].said.count
+            }
+        }
         links = Array(list(.links).prefix(Self.mostLinks))
         read = (try? made.decode(By.self, forKey: .by))?.read
         same = Array(list(.same).prefix(Self.mostLinks))
