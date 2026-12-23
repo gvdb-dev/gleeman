@@ -124,7 +124,7 @@ struct MadeMap: Decodable, Sendable {
             guard !name.isEmpty, name.count <= 200, !name.hasPrefix("idea:") else { throw CocoaError(.coderInvalidValue) }
             proper = (try? c.decode(String.self, forKey: .type)) != "description"
             told = MadeMap.told(c, .from, .evidence)
-            said = ((try? c.decode([Lossy<Double>].self, forKey: .said)) ?? []).compactMap(\.value).filter { $0 >= 0 }.sorted()
+            said = ((try? c.decode([Lossy<Double>].self, forKey: .said)) ?? []).compactMap(\.value).filter { $0 >= 0 && $0 <= MadeMap.latest }.sorted()
         }
     }
     struct Thing: Decodable, Sendable {
@@ -174,6 +174,11 @@ struct MadeMap: Decodable, Sendable {
     struct Span: Decodable, Sendable { var from: Double, to: Double }
     struct File: Decodable, Sendable { var fingerprint: String }
 
+    /// More than any book has. A map someone sent can claim any number.
+    static let mostThings = 3_000, mostScenes = 10_000, mostLinks = 20_000
+    /// The last moment a book can have, in seconds: thirty years in.
+    static let latest = 1e9
+
     var things: [Thing] = []
     var links: [Link] = []
     var same: [Same] = []
@@ -195,20 +200,20 @@ struct MadeMap: Decodable, Sendable {
         guard try c.decode(String.self, forKey: .format) == BookmapFile.format, try c.decode(Int.self, forKey: .version) == BookmapFile.version else { throw CocoaError(.coderInvalidValue) }
         let made = try c.nestedContainer(keyedBy: MadeKey.self, forKey: .made)
         func list<T: Decodable & Sendable>(_ key: MadeKey) -> [T] { ((try? made.decode([Lossy<T>].self, forKey: key)) ?? []).compactMap(\.value) }
-        things = list(.things)
-        links = list(.links)
+        things = Array(list(.things).prefix(Self.mostThings))
+        links = Array(list(.links).prefix(Self.mostLinks))
         read = (try? made.decode(By.self, forKey: .by))?.read
-        same = list(.same)
-        scenes = list(.scenes).filter { $0.from >= 0 && $0.to >= $0.from }
+        same = Array(list(.same).prefix(Self.mostLinks))
+        scenes = Array(list(.scenes).filter { $0.from >= 0 && $0.to >= $0.from && $0.to <= Self.latest }.prefix(Self.mostScenes))
         let all = (try? c.nestedContainer(keyedBy: BookKey.self, forKey: .book).decode([Lossy<File>].self, forKey: .files)) ?? []
         // One that does not read, and which recording it is cannot be told.
         files = all.contains { $0.value == nil } ? [] : all.compactMap { $0.value?.fingerprint }
     }
 
     fileprivate static func told<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ from: K, _ evidence: K) -> Told {
-        guard let at = try? c.decode(Double.self, forKey: from), at >= 0 else { return Told() }
+        guard let at = try? c.decode(Double.self, forKey: from), at >= 0, at <= latest else { return Told() }
         guard c.contains(evidence), (try? c.decodeNil(forKey: evidence)) != true else { return Told(places: [at]) }
-        guard let more = try? c.decode([Double].self, forKey: evidence), more.allSatisfy({ $0 >= 0 }) else { return Told() }
+        guard let more = try? c.decode([Double].self, forKey: evidence), more.allSatisfy({ $0 >= 0 && $0 <= latest }) else { return Told() }
         return Told(places: more + [at])
     }
 }

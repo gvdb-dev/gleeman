@@ -5,10 +5,13 @@ public struct ShelfPass: Codable, Equatable, Sendable {
     public var access: String
     /// What a new pass is asked for with, once this one has run out. Nil for a token that is only pasted, or from a server before 2.26.
     public var renewal: String?
+    /// True when it was given over https: then it only goes out over https. Nil in one kept before this was noted.
+    public var secure: Bool?
 
-    public init(access: String, renewal: String? = nil) {
+    public init(access: String, renewal: String? = nil, secure: Bool? = nil) {
         self.access = access
         self.renewal = renewal
+        self.secure = secure
     }
 
     /// Reads what was kept. Up to 1.1 that was the token by itself.
@@ -41,8 +44,8 @@ public struct ShelfPass: Codable, Equatable, Sendable {
 
     /// Sends what `make` builds with the pass there is. When that has run out, sends it once more with a new one. Nil when nothing answered.
     public func ask(_ id: UUID, at base: URL, _ make: (String?) -> URLRequest?) async throws -> Answer? {
-        let access = read(id)?.access
-        guard let request = make(access), let first = await send(request) else { return nil }
+        let pass = read(id), access = pass?.access
+        guard Self.mayGo(pass, to: base), let request = make(access), let first = await send(request) else { return nil }
         guard first.status == 401 else { return first }
         guard let again = try await make(renew(id, after: access, at: base).access), let second = await send(again) else { return nil }
         // Renewed just now, so the sign-in is good: the phone slept in between, and the next question renews it again.
@@ -54,6 +57,7 @@ public struct ShelfPass: Codable, Equatable, Sendable {
     public func renew(_ id: UUID, after used: String?, at base: URL) async throws -> ShelfPass {
         if let task = renewing[id] { return try await task.value }
         guard let pass = read(id) else { throw StepTrouble.refused }
+        guard Self.mayGo(pass, to: base) else { throw StepTrouble.unreachable }
         if pass.access != used { return pass }
         guard let old = pass.renewal, !spent.contains(old) else { throw StepTrouble.refused }
         // A task of its own, so an asker that gives up does not throw the new pass away.
@@ -64,6 +68,9 @@ public struct ShelfPass: Codable, Equatable, Sendable {
         renewing[id] = task
         return try await task.value
     }
+
+    /// One that was given over https is not said where anyone on the way can read it, or anyone at the address can take it.
+    private static func mayGo(_ pass: ShelfPass?, to base: URL) -> Bool { pass?.secure != true || base.scheme?.lowercased() == "https" }
 
     private func fresh(_ id: UUID, old: String, at base: URL) async throws -> ShelfPass {
         guard let url = URL(string: base.absoluteString + "/auth/refresh") else { throw StepTrouble.unreachable }
@@ -81,6 +88,7 @@ public struct ShelfPass: Codable, Equatable, Sendable {
         // Let go of, or signed in to again, while this was on its way: what is kept now stands.
         guard let now = read(id) else { throw StepTrouble.refused }
         guard now.renewal == old else { return now }
+        new.secure = now.secure
         write(new, id)
         return new
     }

@@ -40,7 +40,9 @@ public struct Series: Equatable, Identifiable, Sendable {
     /// The whole numbers missing between this book and the one after it.
     public func missing(after book: Book) -> [Int] {
         guard let index = books.firstIndex(where: { $0.id == book.id }), index + 1 < books.count,
-              let here = book.seriesNumber, let there = books[index + 1].seriesNumber else { return [] }
+              let here = book.seriesNumber, let there = books[index + 1].seriesNumber,
+              // A number far out is a mistake, not a gap of thousands of books.
+              abs(here) < 1e9, abs(there) < 1e9, there - here <= 1_000 else { return [] }
         let first = Int(here.rounded(.down)) + 1, last = Int(there.rounded(.up)) - 1
         return first <= last ? Array(first...last) : []
     }
@@ -115,7 +117,7 @@ public func gapWords(_ missing: [Int]) -> String? {
 
 /// 8 for 8.0, 2.5 for 2.5.
 public func numberWords(_ number: Double) -> String {
-    number == number.rounded() ? String(Int(number)) : String(number)
+    number == number.rounded() && abs(number) < 1e15 ? String(Int(number)) : String(number)
 }
 
 /// How a book's row in a series list is marked.

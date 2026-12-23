@@ -327,21 +327,31 @@ extension CastEdits {
             return moved.isEmpty || e["what"]?.text != "note" || !(e["value"]?["text"]?.text.map { moved.contains(Self.mark($0)) } ?? false)
         }
         let order = ["idea": 0, "moment": 2], had = Set(parts().map(\.id)), own = ties
-        var ideas: [(from: String, to: String)] = []
+        var ideas: [String: String] = [:]
         ties = []
         for e in theirs.enumerated().sorted(by: { (order[$0.element["what"]?.text ?? ""] ?? 1, $0.offset) < (order[$1.element["what"]?.text ?? ""] ?? 1, $1.offset) }).map(\.element) {
             guard let old = e["id"]?.text, let what = e["what"]?.text, case .object(var value)? = e["value"] else { continue }
             // An idea of the same name is one idea, the listener's.
             if what == "idea", let name = value["name"]?.text, let mine = idea(named: name), old != "idea:" + mine.id.uuidString {
-                ideas.append((String(old.dropFirst(5)), mine.id.uuidString))
+                ideas[String(old.dropFirst(5))] = mine.id.uuidString
                 sent["idea:" + mine.id.uuidString] = old
                 continue
             }
-            func now(_ s: String) -> String { ideas.reduce(s) { $0.replacingOccurrences(of: $1.from, with: $1.to) } }
-            for k in ["of", "a", "b", "idea"] { if let s = value[k]?.text { value[k] = .string(now(s)) } }
+            // Only an idea's whole key is changed for the listener's: a part of a longer text never is, or a text could grow at each.
+            func now(_ s: Substring) -> String { s.hasPrefix("idea:") ? ideas[String(s.dropFirst(5))].map { "idea:" + $0 } ?? String(s) : String(s) }
+            for k in ["of", "a", "b"] { if let s = value[k]?.text { value[k] = .string(now(s[...])) } }
+            if let s = value["idea"]?.text { value["idea"] = .string(ideas[s] ?? s) }
             // Its idea is not told yet, so it waits for it.
             if what == "moment", !self.ideas.contains(where: { $0.id.uuidString == value["idea"]?.text }) { continue }
-            let id = what == "link" ? "link:" + [value["a"]?.text ?? "", value["b"]?.text ?? ""].sorted().joined(separator: "|") : now(old)
+            let id: String, rest = old.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).last ?? ""
+            switch what {
+            case "link": id = "link:" + [value["a"]?.text ?? "", value["b"]?.text ?? ""].sorted().joined(separator: "|")
+            case "note", "name", "kind": id = what + ":" + now(rest)
+            case "moment":
+                let parts = rest.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+                id = ideas[String(parts[0])].map { mine in "moment:" + ([mine[...]] + parts.dropFirst()).joined(separator: ":") } ?? old
+            default: id = old
+            }
             guard !had.contains(id) else { sent[id] = old; continue }
             guard !fromSender.contains(id) else { continue }
             if put(id, what, .object(value), fresh: true) { sent[id] = old; fromSender.insert(id) }

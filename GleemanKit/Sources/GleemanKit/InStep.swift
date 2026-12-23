@@ -189,10 +189,14 @@ public enum Shelf {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw ShelfError.notUnderstood }
         return object
     }
+    /// Nil for a number no book, place or date has: a whole number could not be made of it.
     private static func number(_ value: Any?) -> Double? {
-        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { return number.doubleValue }
-        return (value as? String).flatMap(Double.init)
+        let said: Double?
+        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { said = number.doubleValue } else { said = (value as? String).flatMap(Double.init) }
+        return said.flatMap { abs($0) < 1e15 ? $0 : nil }
     }
+    /// A place in its series. As in the tags of a file.
+    private static func seriesNumber(_ value: Any?) -> Double? { number(value).flatMap { abs($0) < 1e9 ? $0 : nil } }
     private static func text(_ value: Any?) -> String { (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
     private static func date(_ value: Any?) -> Date? { number(value).map { Date(timeIntervalSince1970: $0 / 1_000) } }
 
@@ -200,7 +204,7 @@ public enum Shelf {
     static func series(_ said: String) -> (String?, Double?) {
         let first = said.components(separatedBy: ", ").first ?? said
         guard !first.isEmpty else { return (nil, nil) }
-        if let hash = first.range(of: " #", options: .backwards), let number = Double(first[hash.upperBound...]) { return (String(first[..<hash.lowerBound]), number) }
+        if let hash = first.range(of: " #", options: .backwards), Double(first[hash.upperBound...]) != nil { return (String(first[..<hash.lowerBound]), seriesNumber(String(first[hash.upperBound...]))) }
         return (first, nil)
     }
 
@@ -211,7 +215,7 @@ public enum Shelf {
         if let authors = metadata["authors"] as? [[String: Any]] { author = authors.map { text($0["name"]) }.filter { !$0.isEmpty }.joined(separator: ", ") }
         if let narrators = metadata["narrators"] as? [String] { narrator = narrators.joined(separator: ", ") }
         var (series, number) = Shelf.series(text(metadata["seriesName"]))
-        if let all = metadata["series"] as? [[String: Any]], let first = all.first, !text(first["name"]).isEmpty { (series, number) = (text(first["name"]), Shelf.number(first["sequence"])) }
+        if let all = metadata["series"] as? [[String: Any]], let first = all.first, !text(first["name"]).isEmpty { (series, number) = (text(first["name"]), seriesNumber(first["sequence"])) }
         return ShelfBook(id: id, title: text(metadata["title"]), author: author, narrator: narrator, series: series, seriesNumber: number,
                          duration: Shelf.number(media["duration"]) ?? 0, size: Shelf.number(media["size"]).map { Int64($0) },
                          numbers: BookNumbers(isbn: metadata["isbn"] as? String, asin: metadata["asin"] as? String),
@@ -388,9 +392,9 @@ public enum Step {
     /// "The Ponds, 6 min in · KOReader, an hour ago"
     public static func detail(_ place: RemotePlace, chapters: [Chapter], now: Date) -> String {
         let chapter = chapters.last { $0.start <= place.seconds } ?? chapters.first
-        let into = Int(place.seconds - (chapter?.start ?? 0))
+        let into = Int(told(place.seconds - (chapter?.start ?? 0)))
         let length = into < 60 ? "\(into) s in" : into < 3600 ? "\(into / 60) min in" : "\(into / 3600) h \(into % 3600 / 60) min in"
-        let ago = Int(now.timeIntervalSince(place.at))
+        let ago = Int(told(now.timeIntervalSince(place.at)))
         let when = ago < 60 ? "just now" : ago < 3600 ? "\(ago / 60) min ago" : ago < 7200 ? "an hour ago" : ago < 86400 ? "\(ago / 3600) hours ago" : ago < 172_800 ? "yesterday" : "\(ago / 86400) days ago"
         let where_ = [chapter?.title, length].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         return where_ + " \u{00B7} " + [place.device, when].compactMap { $0 }.joined(separator: ", ")
@@ -399,7 +403,9 @@ public enum Step {
     /// A place, said the way Audiobookshelf takes one.
     /// With a flag, "finished" is also said as a thing of its own, which only a Mac that keeps one reads.
     public static func body(seconds: Double, duration: Double, finished: Bool, at: Date, flag: FinishedFlag? = nil) throws -> Data {
-        func ms(_ date: Date) -> Int { Int((date.timeIntervalSince1970 * 1_000).rounded()) }
+        func ms(_ date: Date) -> Int { Int((min(1e12, max(-1e12, date.timeIntervalSince1970)) * 1_000).rounded()) }
+        // JSON has no word for a number that is none.
+        let seconds = seconds.isFinite ? seconds : 0, duration = duration.isFinite ? duration : 0
         var said: [String: Any] = [
             "currentTime": seconds, "duration": duration, "progress": duration > 0 ? min(1, max(0, seconds / duration)) : 0,
             "isFinished": finished, "lastUpdate": ms(at),
@@ -423,7 +429,8 @@ public enum Step {
 
     /// Speed and sound are settled apart, so a change to one here does not lose a change to the other elsewhere.
     public static func settle(base: Listening, mine: Listening, theirs: Listening) -> (value: Listening, send: Bool) {
-        let speed = settle(base: base.speed, mine: mine.speed, theirs: theirs.speed), sound = settle(base: base.sound, mine: mine.sound, theirs: theirs.sound)
+        // No player goes slower or faster than these.
+        let speed = settle(base: base.speed, mine: mine.speed, theirs: theirs.speed.map { min(3.5, max(0.5, $0)) }), sound = settle(base: base.sound, mine: mine.sound, theirs: theirs.sound)
         return (Listening(speed: speed.value, sound: sound.value), speed.send || sound.send)
     }
 
