@@ -219,7 +219,7 @@ public enum Shelf {
         var (series, number) = Shelf.series(text(metadata["seriesName"]))
         if let all = metadata["series"] as? [[String: Any]], let first = all.first, !text(first["name"]).isEmpty { (series, number) = (text(first["name"]), seriesNumber(first["sequence"])) }
         return ShelfBook(id: id, title: text(metadata["title"]), author: author, narrator: narrator, series: series, seriesNumber: number,
-                         duration: Shelf.number(media["duration"]) ?? 0, size: Shelf.number(media["size"]).map { Int64($0) },
+                         duration: Shelf.number(media["duration"]) ?? 0, size: Shelf.number(media["size"]).flatMap { $0 < 1e13 ? Int64($0) : nil },
                          numbers: BookNumbers(isbn: metadata["isbn"] as? String, asin: metadata["asin"] as? String),
                          descriptions: ["descriptionPlain", "description"].compactMap { metadata[$0] as? String })
     }

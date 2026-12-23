@@ -25,11 +25,12 @@ extension Model {
             // Read by the numbers of the chapters it has now.
             await library.finishMoves(of: [book.id])
             let folder = library.folder(for: book.id), place = await places.place(for: book.id).seconds
+            let words = await library.heardWords(book.id)
             all.append(await Task.detached {
                 // One from before this was kept: what is before its place was heard.
                 var first = Listened()
                 first.firstOpen(at: place)
-                return (Listened.read(folder.appending(path: Listened.fileName)) ?? first, HeardWords.read(folder.appending(path: HeardWords.fileName)))
+                return (Listened.read(folder.appending(path: Listened.fileName)) ?? first, words)
             }.value)
         }
         return all

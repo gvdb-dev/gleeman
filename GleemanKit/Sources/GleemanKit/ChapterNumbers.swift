@@ -33,24 +33,26 @@ enum ChapterNumbers {
 /// seconds on a phone.
 actor ChapterMoves {
     static let shared = ChapterMoves()
+    struct Move: Sendable { var old: [Chapter], new: [Chapter] }
 
     /// What the library still has to be told of: the books that are right now, with the chapters they were moved from.
-    func finish(_ ids: [UUID], in library: Library) async -> [UUID: [Chapter]] {
-        var done: [UUID: [Chapter]] = [:]
+    func finish(_ ids: [UUID], in library: Library) async -> [UUID: Move] {
+        var done: [UUID: Move] = [:]
         for id in ids {
             guard let (old, book) = await library.chapterMove(id) else { continue }
-            if ChapterNumbers.move(in: library.folder(for: id), from: old, to: book.chapters, duration: book.duration) { done[id] = old }
+            if ChapterNumbers.move(in: library.folder(for: id), from: old, to: book.chapters, duration: book.duration) { done[id] = Move(old: old, new: book.chapters) }
         }
         return done
     }
 }
 
 extension Library {
-    /// Moves the numbers of these books, those that wait for it, and notes which are done with one save.
-    public func finishMoves(of ids: [UUID]) async {
-        var done: [UUID: [Chapter]] = [:]
+    /// Moves the numbers of these books, those that wait for it, and notes which are done with one save. `busy` is asked before each:
+    /// one taken up meanwhile is left for later.
+    public func finishMoves(of ids: [UUID], busy: @Sendable (Set<UUID>) async -> Set<UUID> = { _ in [] }) async {
+        var done: [UUID: ChapterMoves.Move] = [:]
         // One at a time, so a book about to be opened gets its turn among them.
-        for id in ids { done.merge(await ChapterMoves.shared.finish([id], in: self)) { $1 } }
+        for id in ids where await busy([id]).isEmpty { done.merge(await ChapterMoves.shared.finish([id], in: self)) { $1 } }
         try? moved(done)
     }
 }

@@ -325,7 +325,7 @@ import UIKit
     /// for when they are next opened.
     private func findChapters() async {
         let found = await chapterFinder.run { [weak self] ids in
-            await MainActor.run { ids.filter { self?.player.book?.id == $0 || WordsFromAudio.shared.held($0) != nil } }
+            await MainActor.run { ids.filter { self?.player.book?.id == $0 || WordsFromAudio.shared.holds($0) } }
         }
         guard !found.isEmpty else { return }
         await log.write("chapters found", ["books": String(found.count)])
@@ -334,6 +334,8 @@ import UIKit
 
     /// A book about to be opened, or to have its words made: with all its chapters, so that nothing is counted by the old ones.
     func withChapters(_ book: Book) async -> Book {
+        // What is held of it is counted by the chapters it had.
+        if await library.chaptersCanChange(book.id) { await WordsFromAudio.shared.letGo(self, book.id) }
         let now = await chapterFinder.fill(book)
         guard now.chapters.count != book.chapters.count else { return book }
         await log.write("chapters found", ["books": "1", "chapters": String(now.chapters.count)])

@@ -52,7 +52,9 @@ public actor ReadAlongStore {
         guard var kept = try? JSONDecoder().decode(Kept.self, from: data), kept.numbered != starts else { return true }
         kept.done = ChapterNumbers.moved(kept.done, from: ChapterNumbers.chapters(kept.numbered, else: old), to: new, duration: duration)
         kept.numbered = starts
-        return (try? JSONEncoder().encode(kept).write(to: file, options: .atomic)) != nil
+        if (try? JSONEncoder().encode(kept).write(to: file, options: .atomic)) != nil { return true }
+        // No room for it: lined up anew is better than chapters of the new numbers added to the old.
+        return (try? FileManager.default.removeItem(at: file)) != nil
     }
 
     private func kept(_ book: UUID) -> Kept? {

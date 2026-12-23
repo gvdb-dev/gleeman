@@ -47,7 +47,9 @@ public struct ShelfPass: Codable, Equatable, Sendable {
         let pass = read(id), access = pass?.access
         guard Self.mayGo(pass, to: base), let request = make(access), let first = await send(request) else { return nil }
         guard first.status == 401 else { return first }
-        guard let again = try await make(renew(id, after: access, at: base).access), let second = await send(again) else { return nil }
+        let new = try await renew(id, after: access, at: base)
+        // Signed in again over https meanwhile, it may be one that is not sent here.
+        guard Self.mayGo(new, to: base), let again = make(new.access), let second = await send(again) else { return nil }
         // Renewed just now, so the sign-in is good: the phone slept in between, and the next question renews it again.
         if second.status == 401 { throw read(id)?.renewal == nil ? StepTrouble.refused : .unreachable }
         return second
@@ -70,7 +72,7 @@ public struct ShelfPass: Codable, Equatable, Sendable {
     }
 
     /// One that was given over https is not said where anyone on the way can read it, or anyone at the address can take it.
-    private static func mayGo(_ pass: ShelfPass?, to base: URL) -> Bool { pass?.secure != true || base.scheme?.lowercased() == "https" }
+    public static func mayGo(_ pass: ShelfPass?, to base: URL) -> Bool { pass?.secure != true || base.scheme?.lowercased() == "https" }
 
     private func fresh(_ id: UUID, old: String, at base: URL) async throws -> ShelfPass {
         guard let url = URL(string: base.absoluteString + "/auth/refresh") else { throw StepTrouble.unreachable }

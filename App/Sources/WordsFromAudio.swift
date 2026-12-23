@@ -90,10 +90,10 @@ import SwiftUI
             read = running
         } else {
             // After any write in hand, so the file read is the newest.
-            let url = file(model, id), pending = writes[id]
+            let library = model.library, pending = writes[id]
             read = Task.detached {
                 _ = try? await pending?.value
-                return HeardWords.read(url)
+                return await library.heardWords(id)
             }
             reading[id] = read
         }
@@ -182,6 +182,9 @@ import SwiftUI
     /// The words held for a book, newest first, for a reader that need not read the file. Nil when they are not held.
     func held(_ id: UUID) -> HeardWords? { held[id] }
 
+    /// Whether a book's words are held or being read, so its chapters must not change now.
+    func holds(_ id: UUID) -> Bool { held[id] != nil || reading[id] != nil }
+
     /// How many stretches of a book could not be heard this time.
     func failures(_ book: Book) -> Int { failed[book.id]?.count ?? 0 }
 
@@ -244,6 +247,7 @@ import SwiftUI
         do {
             if await load(model, book.id) == nil {
                 var fresh = HeardWords()
+                fresh.goes(by: book.chapters)
                 if asked { fresh.asked = true }
                 try await keep(fresh, model, book.id)
             }
@@ -282,6 +286,7 @@ import SwiftUI
         }
         var heard = HeardWords(mac: mac, chapters: book.chapters.count)
         heard.from = name
+        heard.goes(by: book.chapters)
         do {
             try await keep(heard, model, book.id)
             try await model.readAlong.useHeard(for: book)

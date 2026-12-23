@@ -184,6 +184,27 @@ public actor Library {
         next.chapterMoves = (next.chapterMoves ?? [:]).merging([was.id: was.chapters]) { old, _ in old }
     }
 
+    /// The words kept of a book, counted by the chapters it has now, also when their file is not. They note those chapters, so they can be
+    /// held and written later, whatever chapters the book gets meanwhile.
+    @concurrent public nonisolated func heardWords(_ id: UUID) async -> HeardWords? {
+        let url = folder(for: id).appending(path: HeardWords.fileName)
+        while true {
+            let (old, book) = await numbering(id)
+            let read = HeardWords.read(url)
+            // Changed or moved while it was read: it is not known which of the two this is.
+            let after = await numbering(id)
+            guard after.old == old, after.book?.chapters == book?.chapters else { continue }
+            guard var words = read, let book else { return read }
+            words.renumber(from: old ?? book.chapters, to: book.chapters, duration: book.duration)
+            return words
+        }
+    }
+
+    private func numbering(_ id: UUID) -> (old: [Chapter]?, book: Book?) { (kept.chapterMoves?[id], book(id)) }
+
+    /// Whether opening this book can give it other chapters. What is held of it is let go of first.
+    public func chaptersCanChange(_ id: UUID) -> Bool { kept.chapterMoves?[id] != nil || asksForChapters(id) }
+
     /// The books with numbers still to move.
     func chapterMoves() -> [UUID] { kept.chapterMoves.map { Array($0.keys) } ?? [] }
 
@@ -192,9 +213,10 @@ public actor Library {
         return (old, book)
     }
 
-    func moved(_ done: [UUID: [Chapter]]) throws {
+    func moved(_ done: [UUID: ChapterMoves.Move]) throws {
         guard let waiting = kept.chapterMoves else { return }
-        let left = waiting.filter { done[$0.key] != $0.value }
+        // One whose chapters changed again meanwhile still waits, for the newer.
+        let left = waiting.filter { id, old in done[id].map { $0.old != old || $0.new != book(id)?.chapters } ?? true }
         guard left.count < waiting.count else { return }
         var next = kept
         next.chapterMoves = left.isEmpty ? nil : left
@@ -227,7 +249,9 @@ public actor Library {
     /// Keeps what a book going away leaves behind. Throws when not even what was heard could be kept; false without the room for its words.
     private func keep(_ book: Book) throws -> Bool {
         // It is kept with the chapters it has now.
-        if let old = kept.chapterMoves?[book.id] { ChapterNumbers.move(in: folder(for: book.id), from: old, to: book.chapters, duration: book.duration) }
+        if let old = kept.chapterMoves?[book.id] {
+            guard ChapterNumbers.move(in: folder(for: book.id), from: old, to: book.chapters, duration: book.duration) else { throw CocoaError(.fileWriteUnknown) }
+        }
         let place = (try? Data(contentsOf: root.appending(path: "Places").appending(path: "\(book.id.uuidString).json"))).flatMap { try? JSONDecoder().decode(Place.self, from: $0) }
         return try RemovedKeep.keep(book, from: folder(for: book.id), to: maps(for: book.id), place: place?.seconds ?? 0, marks: MarkStore.count(book.id, in: root))
     }

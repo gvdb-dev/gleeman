@@ -387,4 +387,123 @@ import Testing
         _ = try Shelf.books(inList: data)
         #expect(ContinuousClock.now - before < .seconds(2))
     }
+
+    // MARK: - Found when the fixes were reviewed
+
+    /// A sound another computer says is kept with the book, which is opened at launch: nothing in it may stop the app.
+    @Test(arguments: ["[-14,0,0,0,0,0]", "[1e300,0,0,0,0,0]", "[1,2]", "[0,0,0,0,0,0,0,0,0,900]", "[]"])
+    func aWildSoundCanBePlayed(_ bands: String) throws {
+        let sound = try JSONDecoder().decode(Sound.self, from: Data(#"{"preset":"custom","from":"warmer","bands":\#(bands)}"#.utf8))
+        #expect(sound.bands.count == soundBands.count && sound.bands.allSatisfy { abs($0) <= soundReach })
+        var kept = Sound(.custom)
+        kept.bands = [-14, 1e300, .nan, 0, 0, 0, 7, 8, 9]
+        let state = SoundState(sound: kept, evens: true)
+        #expect(SoundState(packed: state.packed).evens && !SoundState(packed: state.packed).louder)
+    }
+
+    @Test func aSoundAListenerMadeStays() throws {
+        var sound = Sound(.custom)
+        for (band, gain) in [-12, 3.5, 0, 12, -0.5, 1].enumerated() { sound.set(band: band, to: gain) }
+        #expect(try JSONDecoder().decode(Sound.self, from: JSONEncoder().encode(sound)) == sound)
+        #expect(SoundState(packed: SoundState(sound: sound, evens: false).packed).gains == sound.bands)
+    }
+
+    @Test func oneNameTooManyIsNotCounted() throws {
+        let names = (0..<20_000).map { #"{"name":"N\#($0)","said":[\#($0)]}"# }.joined(separator: ",")
+        let map = try JSONDecoder().decode(MadeMap.self, from: Data(#"{"format":"book-map","version":1,"book":{"files":[{"fingerprint":"one"}]},"made":{"things":[{"kind":"person","names":[\#(names)]}],"scenes":[]}}"#.utf8))
+        #expect(map.things[0].names.count == MadeMap.mostNames)
+    }
+
+    /// A long book of music: the same fifty people in each of 300 chapters.
+    @Test func theLastChaptersOfALongBookAreLinkedToo() {
+        let scenes = (0..<300).map { n in Scene(start: Double(n) * 100, end: Double(n) * 100 + 90, people: Array(1...50), lastLine: "", lastLineStart: -1) }
+        #expect(Story.links(scenes).allSatisfy { $0.scenes.count == 300 } && Story.links(scenes).count == 1_225)
+    }
+
+    /// Signed in again over https while an older pass was being renewed over http.
+    @MainActor @Test func aNewSecurePassIsNotSentWhereTheOldOneWas() async throws {
+        let id = UUID(), sent = Sent()
+        var pass: ShelfPass? = ShelfPass(access: "a", renewal: "r")
+        let signIns = SignIns(read: { _ in pass }, write: { new, _ in pass = new }, send: { request in
+            await sent.add(request.value(forHTTPHeaderField: "Authorization") ?? "")
+            if request.url?.path == "/auth/refresh" { await MainActor.run { pass = ShelfPass(access: "safe", renewal: "s", secure: true) }; return (Data(), 401) }
+            return (Data(), 401)
+        })
+        let answer = try await signIns.ask(id, at: URL(string: "http://192.168.1.5:13378")!) { access in
+            var request = URLRequest(url: URL(string: "http://192.168.1.5:13378/api/me")!)
+            request.setValue(access, forHTTPHeaderField: "Authorization")
+            return request
+        }
+        #expect(answer == nil)
+        #expect(await !sent.all.contains("safe"))
+    }
+    private actor Sent { var all: [String] = []; func add(_ one: String) { all.append(one) } }
+
+    /// The same jingle twice in one book.
+    @Test func twoFilesThatAreTheSameBothComeBack() async throws {
+        let library = try Library(folder: try emptyFolder()), from = try emptyFolder()
+        let urls = try ["01.mp3", "02.mp3", "03.mp3"].map { name in
+            let url = from.appending(path: name)
+            try Data((name == "02.mp3" ? "voice" : "jingle").utf8).write(to: url)
+            return url
+        }
+        let book = try await importer(library).add(together: urls, move: false)
+        try FileManager.default.removeItem(at: library.folder(for: book.id))
+        #expect(await importer(library).giveBack(urls, move: true).left.isEmpty)
+        #expect(library.hasAudio(book))
+    }
+
+    /// The numbers could not be moved, and more is heard meanwhile: what is read goes by the chapters there are now, and says so.
+    @Test func wordsHeardWhileAMoveWaitsAreCountedRight() async throws {
+        let root = try emptyFolder(), library = try Library(folder: root), (id, heard, _) = try await threeParts(library), folder = library.folder(for: id)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        _ = await finder(library).run()
+        #expect(await !library.chapterMoves().isEmpty)
+        var words = try #require(await library.heardWords(id))
+        #expect(words.done == [4, 5])
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        let book = try #require(await library.book(id))
+        words.add([], from: 0, to: 4)
+        words.close(chapters: book.chapters, duration: book.duration)
+        try words.write(to: heard)
+        _ = await finder(try Library(folder: root)).run()
+        #expect(HeardWords.read(heard)?.done == [0, 4, 5])
+    }
+
+    /// Words read before the book got its chapters, and written after: they still say which chapters they go by.
+    @Test func wordsHeldThroughAMoveSayWhatTheyGoBy() async throws {
+        let root = try emptyFolder(), library = try Library(folder: root), (id, heard, _) = try await threeParts(library)
+        let held = try #require(await library.heardWords(id))
+        _ = await finder(library).run()
+        try held.write(to: heard)
+        #expect(await library.heardWords(id)?.done == [4, 5])
+    }
+
+    /// The chapters change again while the numbers are moved for the change before.
+    @Test func aMoveThatWasOvertakenStillWaits() async throws {
+        let library = try Library(folder: try emptyFolder()), (id, heard, _) = try await threeParts(library), old = try #require(await library.book(id)).chapters
+        func give(_ n: Int, had: [Chapter]) async throws -> [Chapter] {
+            let new = (0..<n).map { Chapter(title: "\($0)", start: Double($0) * 24 / Double(n)) }
+            try await library.refill(id) { $0.chapters = new }
+            return new
+        }
+        let six = try await give(6, had: old), move = await ChapterMoves.shared.finish([id], in: library)
+        _ = try await give(12, had: six)
+        try await library.moved(move)
+        #expect(await library.chapterMoves() == [id])
+        await library.finishMoves(of: [id])
+        #expect(HeardWords.read(heard)?.done == Set(8...11))
+        #expect(await library.chapterMoves().isEmpty)
+    }
+
+    /// A book opened by the listener is left for later, also when the run had begun.
+    @Test func aBookTakenUpDuringTheRunIsLeft() async throws {
+        let library = try Library(folder: try emptyFolder()), (id, heard, _) = try await threeParts(library), asked = Sent()
+        _ = await finder(library).run { ids in
+            await asked.add("")
+            return await asked.all.count > 1 ? ids : []
+        }
+        #expect(HeardWords.read(heard)?.done == [2])
+        #expect(await library.chapterMoves() == [id])
+    }
 }

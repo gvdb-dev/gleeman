@@ -102,31 +102,35 @@ public struct Importer: Sendable {
         // One in a folder, a cloud or on a server is fetched from there.
         let lacking = await library.books().filter { $0.link == nil && !library.hasAudio($0) }
         guard !lacking.isEmpty else { return ([], urls) }
-        let owners = Dictionary(lacking.flatMap { book in book.files.map { ($0.fingerprint, (book, $0.name)) } }) { first, _ in first }
+        // The same file can be in a book twice.
+        let owners = Dictionary(grouping: lacking.flatMap { book in book.files.filter { !$0.name.isEmpty }.map { (print: $0.fingerprint, book: book, name: $0.name) } }, by: \.print)
         var books: [Book] = [], left: [URL] = []
         for url in urls {
-            guard let print = try? fingerprint(of: url), let (book, name) = owners[print], !name.isEmpty else { left.append(url); continue }
-            let folder = library.folder(for: book.id), home = folder.appending(path: name)
-            // Under another name until it is whole, so half a file is never taken for the book's.
-            let half = folder.appending(path: "coming-" + UUID().uuidString)
-            do {
-                try files.createDirectory(at: folder, withIntermediateDirectories: true)
-                if !books.contains(book) {
-                    for old in try files.contentsOfDirectory(atPath: folder.path) where old.hasPrefix("coming-") { try? files.removeItem(at: folder.appending(path: old)) }
+            guard let print = try? fingerprint(of: url), let homes = owners[print] else { left.append(url); continue }
+            var all = true
+            for (_, book, name) in homes {
+                let folder = library.folder(for: book.id), home = folder.appending(path: name)
+                // Under another name until it is whole, so half a file is never taken for the book's.
+                let half = folder.appending(path: "coming-" + UUID().uuidString)
+                do {
+                    try files.createDirectory(at: folder, withIntermediateDirectories: true)
+                    if !books.contains(book) {
+                        for old in try files.contentsOfDirectory(atPath: folder.path) where old.hasPrefix("coming-") { try? files.removeItem(at: folder.appending(path: old)) }
+                    }
+                    if !files.fileExists(atPath: home.path) {
+                        try files.copyItem(at: url, to: half)
+                        try files.moveItem(at: half, to: home)
+                    }
+                } catch {
+                    try? files.removeItem(at: half)
+                    all = false
+                    continue
                 }
-                if !files.fileExists(atPath: home.path) {
-                    try files.copyItem(at: url, to: half)
-                    try files.moveItem(at: half, to: home)
-                }
-            } catch {
-                try? files.removeItem(at: half)
-                left.append(url)
-                continue
+                let picture = folder.appending(path: "cover.jpg")
+                if book.hasCover, !files.fileExists(atPath: picture.path), let cover = try? await reader.read(url).cover { try? cover.write(to: picture, options: .atomic) }
+                if !books.contains(book) { books.append(book) }
             }
-            let picture = folder.appending(path: "cover.jpg")
-            if book.hasCover, !files.fileExists(atPath: picture.path), let cover = try? await reader.read(url).cover { try? cover.write(to: picture, options: .atomic) }
-            if move { try? files.removeItem(at: url) }
-            if !books.contains(book) { books.append(book) }
+            if !all { left.append(url) } else if move { try? files.removeItem(at: url) }
         }
         return (books, left)
     }

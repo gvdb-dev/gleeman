@@ -137,7 +137,7 @@ struct MadeMap: Decodable, Sendable {
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Key.self)
             kind = try c.decode(String.self, forKey: .kind)
-            names = try c.decode([Lossy<Name>].self, forKey: .names).compactMap(\.value)
+            names = Array(try c.decode([Lossy<Name>].self, forKey: .names).compactMap(\.value).prefix(MadeMap.mostNames))
         }
     }
     struct Link: Decodable, Sendable {
@@ -175,7 +175,7 @@ struct MadeMap: Decodable, Sendable {
     struct File: Decodable, Sendable { var fingerprint: String }
 
     /// More than any book has. A map someone sent can claim any number.
-    static let mostThings = 3_000, mostScenes = 10_000, mostLinks = 20_000
+    static let mostNames = 500, mostThings = 3_000, mostScenes = 10_000, mostLinks = 20_000
     /// The last moment a book can have, in seconds: thirty years in.
     static let latest = 1e9
 

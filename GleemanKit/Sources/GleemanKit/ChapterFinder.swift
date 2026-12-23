@@ -21,14 +21,11 @@ public struct ChapterFinder: Sendable {
             let found = (try? await library.note(chapters: answers.filter { !waits.contains($0.key) })) ?? []
             changed.formUnion(found)
             answers = [:]
-            await library.finishMoves(of: Array(found))
+            await library.finishMoves(of: Array(found), busy: busy)
         }
         // Those that could not be finished the last time.
         let left = await library.chapterMoves()
-        if !left.isEmpty {
-            let waits = await busy(Set(left))
-            await library.finishMoves(of: left.filter { !waits.contains($0) })
-        }
+        if !left.isEmpty { await library.finishMoves(of: left, busy: busy) }
         for book in await library.booksToAskForChapters() {
             guard let answer = await ask(book) else { continue }
             answers[book.id] = answer

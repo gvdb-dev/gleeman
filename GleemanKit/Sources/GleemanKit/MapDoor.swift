@@ -208,7 +208,8 @@ extension MadeMap {
             // The kind it was first known as.
             let first = names.min { ($0.name.told.from ?? .infinity, $0.thing) < ($1.name.told.from ?? .infinity, $1.thing) }!
             let said = names.flatMap { n in n.name.said.filter(heard.has).map { ($0, n.name.name) } }.sorted { $0 < $1 }
-            let counts = Dictionary(names.map { n in (n.name.name, max(1, said.count { $0.1 == n.name.name })) }, uniquingKeysWith: +)
+            let times = said.reduce(into: [String: Int]()) { $0[$1.1, default: 0] += 1 }
+            let counts = Dictionary(names.map { n in (n.name.name, max(1, times[n.name.name] ?? 0)) }, uniquingKeysWith: +)
             var p = Person(id: 0, name: "", spellings: counts, mentions: said.map(\.0), narrator: false, narrated: [], mentionSpellings: said.map(\.1))
             p.madeNames = names.map { n in
                 let from = n.name.told.from ?? 0, until = n.name.proper ? nil : named[n.thing].flatMap { $0 > from ? $0 : nil }

@@ -209,6 +209,8 @@ extension Model {
             }() }
             guard let copied else { throw FetchError.noFolder }
             let (size, modified) = try copied.get()
+            // Its files may say other chapters than the words held are counted by.
+            await WordsFromAudio.shared.letGo(self, book.id)
             let filled = try await Importer(library: library, reader: AVBookReader(precise: book.files.count > 1)).fill(book.id, size: size, modified: modified)
             // Which recording it is, read while the files are here: a map can be for it after they are freed.
             await Task.detached { [library] in MapDoor(filled, in: library).know() }.value
