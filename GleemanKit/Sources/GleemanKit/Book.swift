@@ -96,6 +96,12 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
 
     public var duration: Double { files.reduce(0) { $0 + $1.duration } }
 
+    /// Where it opens, for the place that was kept. One whose length is not known keeps it, and is never at its end.
+    public func opening(at kept: Double) -> Double { duration > 0 ? min(kept, max(0, duration - 1)) : kept }
+
+    /// Whether this is its end.
+    public func isOver(at seconds: Double) -> Bool { duration > 0 && seconds >= duration - 0.6 }
+
     var hasSeries: Bool { series.map { !seriesKey($0).isEmpty } ?? false }
 
     /// A linked book whose file has never been fetched, so only its file name is known.

@@ -43,6 +43,11 @@ public actor Library {
         if FileManager.default.fileExists(atPath: file.path) {
             guard let data = try? Data(contentsOf: file), let kept = try? Self.decoder.decode(Kept.self, from: data) else { throw LibraryError.unreadable }
             self.kept = kept
+            // Lengths taken from files before they were looked at.
+            for (index, book) in kept.books.enumerated() where book.files.contains(where: { AVBookReader.length($0.duration) != $0.duration }) {
+                for file in book.files.indices { self.kept.books[index].files[file].duration = AVBookReader.length(book.files[file].duration) }
+                self.kept.books[index].chapters = book.chapters.filter { AVBookReader.length($0.start) == $0.start }
+            }
         } else {
             kept = Kept()
         }
@@ -111,6 +116,7 @@ public actor Library {
 
     /// Adds a book, or replaces the one with the same ID. Refuses a file that another book already has.
     public func add(_ book: Book) throws {
+        if let folder = book.link?.folder, gone.contains(folder) { throw CancellationError() }
         let prints = Set(book.files.map(\.fingerprint))
         if let twin = kept.books.first(where: { other in other.id != book.id && other.files.contains { prints.contains($0.fingerprint) } }) {
             throw LibraryError.alreadyHere(twin.id)
@@ -355,10 +361,36 @@ public actor Library {
         return gone.map { clear($0, whole: whole[$0.id] ?? true) }.allSatisfy(\.self)
     }
 
+    /// Lets go of a server, in one step: books whose audio is here stay, as books of the phone's own, and the others go, with what was
+    /// kept of them put by. One of them being listed at this moment is not added any more.
+    public func disconnect(_ id: UUID) throws {
+        gone.insert(id)
+        var done = false
+        defer { if !done { gone.remove(id) } }
+        let theirs = kept.books.filter { $0.link?.folder == id }
+        guard !theirs.isEmpty else { done = true; return }
+        var next = kept, whole: [UUID: Bool] = [:]
+        // One that nothing can be kept of now, as on a full phone, stays too.
+        for book in theirs where !hasAudio(book) { whole[book.id] = try? keep(book) }
+        next.books.removeAll { whole[$0.id] != nil }
+        for index in next.books.indices where next.books[index].link?.folder == id {
+            next.books[index].link = nil
+            next.books[index].keep = nil
+        }
+        for book in theirs where whole[book.id] != nil { remember(book, in: &next); next.chapterMoves?[book.id] = nil }
+        try save(next)
+        done = true
+        for book in theirs { if let whole = whole[book.id] { _ = clear(book, whole: whole) } }
+    }
+
+    /// Servers let go of since the app began. A new connection to the same one has another id.
+    private var gone: Set<UUID> = []
+
     /// Whether the book's audio is on this phone, inside Gleeman: every file of it.
     public nonisolated func hasAudio(_ book: Book) -> Bool {
         // A book listed by a server has one file with no name until it is fetched: that is not a file that is here.
-        !book.files.isEmpty && book.files.allSatisfy { !$0.name.isEmpty && FileManager.default.fileExists(atPath: folder(for: book.id).appending(path: $0.name).path) }
+        // Nor is a linked one whose files have landed and were not read: its length and its chapters are not known yet.
+        !book.files.isEmpty && !book.isWaiting && book.files.allSatisfy { !$0.name.isEmpty && FileManager.default.fileExists(atPath: folder(for: book.id).appending(path: $0.name).path) }
     }
 
     /// Deletes Gleeman's copy of a linked book's audio. The cover and everything known about the book stay.

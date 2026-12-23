@@ -154,7 +154,8 @@ extension Model {
 
     /// The book, with its file on this phone: fetched first if it is a linked book that is not here.
     func ready(_ book: Book) async -> Book? {
-        if library.hasAudio(book) { return book }
+        // While it is fetched its files land before they are read: it is ready when both are done.
+        if library.hasAudio(book), !fetching.contains(book.id) { return book }
         guard book.link != nil else {
             // The sample's is in the app.
             if book.sample == true, let audio = Bundle.main.url(forResource: "Walden sample", withExtension: "m4a"),
@@ -234,11 +235,14 @@ extension Model {
             default: ("\(error)", "This book could not be fetched", "\(name): \(error.localizedDescription)")
             }
             if Task.isCancelled || error is CancellationError { await log.write("fetch stopped") } else { await log.write("fetch failed", ["why": why]) }
-            // Part of a book is no use: what was copied of it is freed.
-            if !library.hasAudio(book) { library.free(book) }
+            // Taken out, or its server let go of, meanwhile: what still arrived of it goes, and nothing is said.
+            let now = await library.book(book.id)
+            if now == nil { try? FileManager.default.removeItem(at: home) }
+            // Part of a book is no use: what was copied of it is freed. By the names it has now: it may have had none before.
+            if let now, !library.hasAudio(now) { library.free(now) }
             let wait: String? = if let problem = error as? FetchProblem { problem.wait } else if case FetchError.offline = error { "Waiting for a connection" } else { nil }
             // A fetch that was stopped says nothing.
-            let stopped = Task.isCancelled || error is CancellationError
+            let stopped = now == nil || Task.isCancelled || error is CancellationError
             if waits, let wait, !stopped {
                 // 20 seconds, then a minute, two, and five, so a phone away from the Mac is not knocking all the time.
                 let tries = (fetchTries[book.id] ?? 0) + 1

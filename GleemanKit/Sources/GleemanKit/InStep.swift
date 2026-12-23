@@ -120,9 +120,23 @@ public enum Connecting {
 
     /// The connection that is here already for this person at this address, so that signing in again renews it and does not add a second.
     public static func known(at address: URL, user: String, in connections: [Connection]) -> UUID? {
-        // However it was typed: capitals in the name, and http or https, make no other server of it. Another port does.
-        func place(_ url: URL) -> String { "\(url.host()?.lowercased() ?? ""):\(url.port ?? 0)\(url.path())" }
         return connections.first { $0.addresses.contains { place($0) == place(address) } && $0.user.lowercased() == user.lowercased() }?.id
+    }
+
+    /// However it was typed: capitals in the name, and http or https, make no other server of it. Another port does.
+    private static func place(_ url: URL) -> String { "\(url.host()?.lowercased() ?? ""):\(url.port ?? 0)\(url.path() == "/" ? "" : url.path())" }
+
+    /// The Mac that is here already at one of these addresses.
+    public static func known(mac addresses: [URL], in connections: [Connection]) -> UUID? {
+        let places = Set(addresses.map(place))
+        return connections.first { $0.kind == .voxcarrel && $0.addresses.contains { places.contains(place($0)) } }?.id
+    }
+
+    /// Whether what a server lists is what these books came from: half of them are there, under the same number and title. A number
+    /// alone says nothing, as every Mac begins with one.
+    public static func isSame(_ listed: [ShelfBook], as books: [Book]) -> Bool {
+        let titles = Dictionary(listed.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a }), mine = books.filter { $0.link != nil }
+        return !mine.isEmpty && mine.count { $0.link.map { titles[$0.path] } == $0.title } * 2 >= mine.count
     }
 
     /// The link inside the code VoxCarrel shows for a new device. Nil for any other code.
@@ -236,6 +250,8 @@ public enum Shelf {
     /// The same, off the main thread: a large library's list takes a while to read.
     @concurrent public static func listed(_ data: Data) async throws -> [ShelfBook] { try books(inList: data) }
 
+    private static let audio: Set<String> = ["m4b", "m4a", "mp4", "mp3", "aac", "flac", "alac", "ogg", "oga", "opus", "wav", "aif", "aiff", "caf", "wma", "webma", "mka", "awb"]
+
     /// One book in full: its files in order, its chapters, and where the listener is if the server says.
     public static func book(inItem data: Data) throws -> ShelfBook {
         let item = try object(data)
@@ -245,9 +261,10 @@ public enum Shelf {
         for (index, track) in tracks.enumerated() {
             guard let path = track["contentUrl"] as? String else { continue }
             // Only the last part of a name is used, so a file can never land outside the book's own folder.
+            // And only an audio file's name: another could take the place of what Gleeman keeps there.
             var name = ((text((track["metadata"] as? [String: Any])?["filename"]) as NSString).lastPathComponent)
-            if name.isEmpty || name == "." || name == ".." { name = "\(index + 1).m4a" }
-            if used.contains(name.lowercased()) { name = "\(index + 1) \(name)" }
+            if !audio.contains((name as NSString).pathExtension.lowercased()) || name.contains("/") || name.utf8.count > 200 { name = "\(index + 1).m4a" }
+            while used.contains(name.lowercased()) { name = "\(index + 1) \(name)" }
             used.insert(name.lowercased())
             book.files.append(ShelfFile(name: name, path: path, duration: number(track["duration"]) ?? 0))
         }
@@ -336,6 +353,14 @@ public enum Shelf {
         return book
     }
 
+    /// The files of a book about to be fetched. Until they are here and read, the lengths known before stand where they are the same
+    /// files. Where they are not there are none, and the book is not taken for one that is here.
+    public static func files(_ theirs: [ShelfFile], connection: UUID, item: String, known: [BookFile]) -> [BookFile] {
+        let first = fingerprint(connection: connection, item: item)
+        let same = known.map(\.name) == theirs.map(\.name)
+        return theirs.enumerated().map { BookFile(name: $1.name, duration: same ? known[$0].duration : 0, fingerprint: $0 == 0 ? first : "\(first)/\($0 + 1)", path: $1.path) }
+    }
+
     /// The listed books that the library does not have yet, leaving out ones the listener removed.
     public static func new(_ listed: [ShelfBook], connection: UUID, books: [Book], hidden: Set<String>) -> [ShelfBook] {
         let known = Set(books.filter { $0.link?.folder == connection }.compactMap { $0.link?.path })
@@ -388,6 +413,13 @@ public enum Step {
         if let lastSent, abs(lastSent - theirs.seconds) < 2 { return nil }
         if let declined, theirs.at <= declined { return nil }
         return theirs
+    }
+
+    /// What to go on holding of the other place, asked before the listener has moved. Nil for the one this phone said last, and for one
+    /// older than a place they already have here: going back to the start later makes neither a place elsewhere.
+    public static func held(_ theirs: RemotePlace, mine: Double, saved: Date, lastSent: Double?) -> RemotePlace? {
+        if let lastSent, abs(lastSent - theirs.seconds) < 2 { return nil }
+        return mine >= 60 && theirs.at <= saved ? nil : theirs
     }
 
     public static func title(_ place: RemotePlace) -> String {

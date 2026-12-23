@@ -243,11 +243,11 @@ import Testing
     @Test func onlyCopiesAreTakenAway() async throws {
         let library = try Library(folder: try emptyFolder()), (book, urls) = try await added(library), other = urls[0].deletingLastPathComponent().appending(path: "other.mp3")
         try Data("other".utf8).write(to: other)
-        await importer(library).clearCopies([urls[0], other], of: book.id)
+        await importer(library).clearCopies([urls[0], other])
         #expect(!FileManager.default.fileExists(atPath: urls[0].path) && FileManager.default.fileExists(atPath: other.path))
         try Data("audio 1".utf8).write(to: urls[0])
         try FileManager.default.removeItem(at: library.folder(for: book.id))
-        await importer(library).clearCopies([urls[0]], of: book.id)
+        await importer(library).clearCopies([urls[0]])
         #expect(FileManager.default.fileExists(atPath: urls[0].path))
     }
 

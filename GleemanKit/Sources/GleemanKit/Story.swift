@@ -183,7 +183,7 @@ public struct Story: Codable, Equatable, Sendable {
 
     /// More people than any scene of a real book names, and more meetings than all of its scenes hold. A map someone sent can claim
     /// any number, and what is worked out from it grows with the square of them.
-    static let mostInScene = 500, mostLinked = 150, mostShared = 1_500_000, mostPairs = 300_000
+    static let mostInScene = 500, mostLinked = 150, mostShared = 1_500_000, mostPairs = 100_000
 
     /// Each pair of people named together in two or more scenes.
     static func links(_ scenes: [Scene]) -> [Link] {

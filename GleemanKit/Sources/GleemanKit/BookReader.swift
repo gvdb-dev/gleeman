@@ -56,11 +56,14 @@ public struct AVBookReader: BookReader {
 
     public init(precise: Bool = false) { self.precise = precise }
 
+    /// How long a file says it is. None for more than 10,000 hours: no book is, and what is worked out from it would have no end.
+    static func length(_ said: Double) -> Double { said > 0 && said <= 36_000_000 ? said : 0 }
+
     public func read(_ url: URL) async throws -> Found {
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: precise])
         do {
             let (time, protected, common, all) = try await asset.load(.duration, .hasProtectedContent, .commonMetadata, .metadata)
-            var found = Found(duration: time.seconds.isFinite ? time.seconds : 0, isProtected: protected)
+            var found = Found(duration: Self.length(time.seconds), isProtected: protected)
             // The album is the book. A file's own title is often only the name of one part.
             found.title = try await text(common, .commonIdentifierAlbumName)
             found.part = try await text(common, .commonIdentifierTitle)

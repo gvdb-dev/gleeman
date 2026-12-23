@@ -104,10 +104,18 @@ public struct Importer: Sendable {
         let lacking = await library.books().filter { $0.link == nil && !library.hasAudio($0) }
         guard !lacking.isEmpty else { return ([], urls, []) }
         // The same file can be in a book twice.
-        let owners = Dictionary(grouping: lacking.flatMap { book in book.files.filter { !$0.name.isEmpty }.map { (print: $0.fingerprint, book: book, name: $0.name) } }, by: \.print)
+        // One that came from a server is known by what was read of its files while they were here.
+        let owners = Dictionary(grouping: lacking.flatMap { book in zip(book.files, MapDoor(book, in: library).prints).filter { !$0.0.name.isEmpty }.map { (print: $0.1, book: book, name: $0.0.name) } }, by: \.print)
+        // Where that was never read, a file of its name and its length is the one.
+        let nameless = Dictionary(grouping: owners.filter { MapDoor.standsIn($0.key) }.values.joined(), by: \.name)
         var books: [Book] = [], left: [URL] = [], failed: [(url: URL, why: any Error)] = []
         for url in urls {
-            guard let print = try? fingerprint(of: url), let homes = owners[print] else { left.append(url); continue }
+            guard let print = try? fingerprint(of: url) else { left.append(url); continue }
+            var homes = owners[print] ?? []
+            if homes.isEmpty, let named = nameless[url.lastPathComponent], let found = try? await reader.read(url), found.duration > 0 {
+                homes = named.filter { one in one.book.files.contains { $0.name == one.name && abs($0.duration - found.duration) < 0.5 } }
+            }
+            guard !homes.isEmpty else { left.append(url); continue }
             var problem: (any Error)?
             for (_, book, name) in homes {
                 let folder = library.folder(for: book.id), home = folder.appending(path: name)
@@ -142,11 +150,13 @@ public struct Importer: Sendable {
         return urls.filter { (try? fingerprint(of: $0)).map(known.contains) != true }
     }
 
-    /// Takes away files that are in the library already, as part of this book. Not when its own are missing: then these are no copies.
-    @concurrent public func clearCopies(_ urls: [URL], of id: UUID) async {
-        guard let book = await library.book(id), library.hasAudio(book) else { return }
-        let prints = Set(book.files.map(\.fingerprint))
-        for url in urls where (try? fingerprint(of: url)).map(prints.contains) == true { try? FileManager.default.removeItem(at: url) }
+    /// Takes away files that are in the library already, each as part of any book. Not when that book's own are missing: then it is no copy.
+    @concurrent public func clearCopies(_ urls: [URL]) async {
+        let books = await library.books()
+        for url in urls {
+            guard let print = try? fingerprint(of: url), books.contains(where: { $0.files.contains { $0.fingerprint == print } && library.hasAudio($0) }) else { continue }
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     private static func chapters(names: [String], founds: [Found], title: String) -> [Chapter] {

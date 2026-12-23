@@ -163,7 +163,7 @@ enum SleepLength: Equatable {
     /// Stops and lets go of a book that is removed or changed, also when it is only being opened. Says whether it was.
     @discardableResult func close(_ id: UUID) async -> Bool {
         await openings.close(id) { [self] in
-            wish.clear()
+            wish.letGo(id)
             await letGo()
         }
     }
@@ -194,7 +194,7 @@ enum SleepLength: Equatable {
         // A stretch left open when the app was last stopped ends where it was last seen.
         if let open = kept.open { kept.stopped(at: open.to, now: open.ended) }
         kept.prune(now: .now)
-        let start = min(saved.seconds, max(0, book.duration - 1))
+        let start = book.opening(at: saved.seconds)
         let record: Listened
         var writable = true
         switch SavedFile.read(Listened.self, from: library.folder(for: book.id).appending(path: Listened.fileName)) {
@@ -226,7 +226,7 @@ enum SleepLength: Equatable {
         stretch = ListeningStretch()
         speed = book.speed ?? Settings.defaultSpeed
         sleep(nil)
-        artwork = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path).map(Self.artwork)
+        artwork = CoverPicture.read(library.folder(for: book.id).appending(path: "cover.jpg")).map { Self.artwork(UIImage(cgImage: $0)) }
         guard let item = await item(for: book) else { wish.clear(); onOpen(book); return true }
         item.audioTimePitchAlgorithm = .timeDomain
         sound = Settings.sounds.sound(for: book)
@@ -566,7 +566,7 @@ enum SleepLength: Equatable {
             player.volume = Float(sleepVolume(secondsLeft: left))
             if left <= 0 { stopForSleep() }
         }
-        if seconds >= book.duration - 0.6 { finish() }
+        if book.isOver(at: seconds) { finish() }
     }
 
     private func stopForSleep() {

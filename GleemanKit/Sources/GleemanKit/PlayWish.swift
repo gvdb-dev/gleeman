@@ -26,6 +26,9 @@ public struct PlayWish: Sendable {
         return true
     }
 
+    /// This book is let go of. A press for another stands.
+    public mutating func letGo(_ book: UUID) { if wish?.book == book { clear() } }
+
     /// It was paused, or let go of.
     public mutating func clear() { wish = nil }
 }

@@ -128,6 +128,12 @@ public struct MapDoor: Sendable {
         lastSenders.withLock { $0 = nil }
     }
 
+    /// Reads which recordings the books of the phone's own are that came from a server, while their files are here: so those files are
+    /// known again after the phone was restored from a backup, which leaves them out.
+    @concurrent public static func knowKept(in library: Library) async {
+        for book in await library.books() where book.link == nil && book.files.contains(where: { standsIn($0.fingerprint) }) && library.hasAudio(book) { MapDoor(book, in: library).know() }
+    }
+
     static func standsIn(_ print: String) -> Bool { print.hasPrefix("link:") || print.hasPrefix("shelf:") }
 
     private struct Read: Codable { var names: [String], prints: [String], stamps: [String]? }

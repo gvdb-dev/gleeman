@@ -167,6 +167,14 @@ import UIKit
     @ObservationIgnored private var asked: UUID?
     /// Files that could not be added for now, as for want of room.
     @ObservationIgnored private var noRoom: Set<URL> = []
+    /// Those the listener was told of. They are tried at every return to the app, and that is said once.
+    @ObservationIgnored private var saidNoRoom: Set<URL> = []
+
+    /// Whether the listener knows of these already. One they add themselves is always answered.
+    private func toldNoRoom(_ urls: [URL], again: Bool) -> Bool {
+        defer { saidNoRoom.formUnion(urls) }
+        return again && saidNoRoom.isSuperset(of: urls)
+    }
     /// False on a phone, or for a language, that cannot turn speech into words.
     var canTranscribe = false
     /// The speed a book plays at: the open book's as it is now, any other's as it was left.
@@ -275,6 +283,7 @@ import UIKit
             Task(priority: .utility) {
                 await findSeries()
                 await findChapters()
+                await MapDoor.knowKept(in: library)
             }
             // Early, as the open book's words and the charger wait on it.
             await marking.checkTranscriber()
@@ -573,7 +582,7 @@ import UIKit
         }
         for (url, why) in back.failed {
             noRoom.insert(url)
-            refuse(("This file could not be added", "\u{201C}\(url.lastPathComponent)\u{201D}: \(why.localizedDescription)"))
+            if !toldNoRoom([url], again: move) { refuse(("This file could not be added", "\u{201C}\(url.lastPathComponent)\u{201D}: \(why.localizedDescription)")) }
             await log.write("audio not given back", ["why": "\(why)"])
         }
         var groups = await books(in: back.left)[...]
@@ -589,15 +598,16 @@ import UIKit
             } catch ImportError.notAudio {
                 refuse(("This file could not be added", "\u{201C}\(name)\u{201D} is not an audio file Gleeman can play."))
                 await log.write("book refused", ["why": "not audio"])
-            } catch ImportError.alreadyHere(let id) {
+            } catch ImportError.alreadyHere {
                 await log.write("book refused", ["why": "already here"])
                 // New ones among them are added by themselves.
                 let new = await Importer(library: library, reader: AVBookReader()).new(group)
                 if new.isEmpty { refusal = ("Already in your library", "") } else if new.count < group.count { groups.append(new) }
-                if move { await Importer(library: library, reader: AVBookReader()).clearCopies(group, of: id) }
+                if move { await Importer(library: library, reader: AVBookReader()).clearCopies(group) }
             } catch {
-                refuse(("This file could not be added", "\u{201C}\(name)\u{201D}: \(error.localizedDescription)"))
-                if (error as? CocoaError)?.code == .fileWriteOutOfSpace { noRoom.formUnion(group) }
+                let full = (error as? CocoaError)?.code == .fileWriteOutOfSpace
+                if full { noRoom.formUnion(group) }
+                if !full || !toldNoRoom(group, again: move) { refuse(("This file could not be added", "\u{201C}\(name)\u{201D}: \(error.localizedDescription)")) }
                 await log.write("book refused", ["why": "\(error)"])
             }
         }
@@ -654,7 +664,7 @@ import UIKit
     func cover(for book: Book) -> UIImage? {
         guard book.hasCover else { return nil }
         if let cover = covers[book.id] { return cover }
-        let cover = UIImage(contentsOfFile: library.home(for: book.id).appending(path: "cover.jpg").path)?.trimmed()
+        let cover = CoverPicture.read(library.home(for: book.id).appending(path: "cover.jpg")).map { UIImage(cgImage: $0).trimmed() }
         covers[book.id] = cover
         return cover
     }

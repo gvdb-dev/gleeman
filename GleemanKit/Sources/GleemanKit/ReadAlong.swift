@@ -105,6 +105,8 @@ public enum ReadAlongOrder {
         var pieces: [ClosedRange<Double>] = [], from = chapter.lowerBound
         while from < chapter.upperBound {
             let to = min(chapter.upperBound, from + length)
+            // Longer than any book, or so far on that a step no longer counts: an end that is never reached.
+            guard to > from, pieces.count < 200_000 else { break }
             pieces.append(from...to)
             from = to
         }

@@ -444,9 +444,18 @@ extension CastEdits {
     /// The link of the Mac's map that the listener took away from between these two.
     func took(_ a: Person, _ b: Person) -> String? { ties.last(where: Self.between(a, b))?.taken }
 
-    /// What `a` is to `b`, as the listener said.
-    func tie(from a: Person, to b: Person) -> (label: String, kind: CastTieKind?, mine: Bool, theirs: Bool)? {
-        guard let t = ties.last(where: Self.between(a, b)), t.kind != nil || !t.word.isEmpty else { return nil }
+    /// The link kept last between each two of these people, by where they are in the list, the lower first.
+    func ties(among people: [Person]) -> [[Int]: CastTie] {
+        guard !ties.isEmpty else { return [:] }
+        var holders: [String: [Int]] = [:], out: [[Int]: CastTie] = [:]
+        for (i, p) in people.enumerated() { for s in p.spellings.keys { holders[s, default: []].append(i) } }
+        for t in ties { for a in holders[t.a] ?? [] { for b in holders[t.b] ?? [] where a != b { out[[min(a, b), max(a, b)]] = t } } }
+        return out
+    }
+
+    /// What this link says, read from `a`, who is one end of it. Nil for one that only keeps the Mac's away.
+    func said(_ t: CastTie, from a: Person) -> (label: String, kind: CastTieKind?, mine: Bool, theirs: Bool)? {
+        guard t.kind != nil || !t.word.isEmpty else { return nil }
         let mine = a.spellings[t.a] != nil, theirs = isTheirs(t)
         guard let kind = t.kind else { return (t.word, nil, mine, theirs) }
         let k = mine ? kind : kind.other
