@@ -135,8 +135,13 @@ public enum Connecting {
     /// Whether what a server lists is what these books came from: of the numbers both have, nearly all are the same books, and most of
     /// these are there to compare. A number alone says nothing, as every Mac begins with one, and two Macs can have some of the same books.
     public static func isSame(_ listed: [ShelfBook], as books: [Book]) -> Bool {
-        let titles = Dictionary(listed.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
-        let both = books.compactMap { book in book.link.flatMap { titles[$0.path] }.map { $0 == book.title } }
+        let there = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let both = books.compactMap { book -> Bool? in
+            guard let link = book.link, let one = there[link.path] else { return nil }
+            // Its title can have been changed at either end. Its length has not.
+            let length = book.duration > 0 ? book.duration : link.seconds ?? 0
+            return one.title == book.title || length > 60 && abs(one.duration - length) < 2
+        }
         return !both.isEmpty && both.count * 2 >= books.count && both.count { $0 } * 10 >= both.count * 9
     }
 

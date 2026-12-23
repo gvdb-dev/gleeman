@@ -275,6 +275,8 @@ import UIKit
         player.onOpen = { [weak self] book in Task { await self?.readAlong.opened(book) } }
         Task {
             await log.write("launched")
+            // Before the Library shows, so no fetch can have begun.
+            await library.freeParts()
             await refresh()
             await takeInDocuments()
             // Not over one the listener asked for meanwhile.
@@ -292,7 +294,6 @@ import UIKit
             }
             // Early, as the open book's words and the charger wait on it.
             await marking.checkTranscriber()
-            await library.freeParts()
             await syncFolders()
             await refreshMarks()
             settleTips()

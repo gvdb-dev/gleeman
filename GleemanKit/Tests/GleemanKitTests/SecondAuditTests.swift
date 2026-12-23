@@ -6,7 +6,7 @@ import Testing
 
 /// What the second check of 1.2 found, each as it should be.
 @Suite struct SecondAuditTests {
-    private func shelfBook(_ id: String, _ title: String = "Emma") -> ShelfBook { ShelfBook(id: id, title: title, author: "", narrator: "", duration: 600) }
+    private func shelfBook(_ id: String, _ title: String = "Emma") -> ShelfBook { ShelfBook(id: id, title: title, author: "", narrator: "", duration: title == "Emma" ? 600 : 600 + Double(title.utf8.reduce(0) { $0 + Int($1) }) * 10) }
     private func write(_ text: String, _ url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(text.utf8).write(to: url)

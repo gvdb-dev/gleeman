@@ -168,6 +168,12 @@ import UIKit
             book.text = nil
             book.readsAlong = nil
             try? await useHeard(for: book)
+            // On the page too: with every word made, no next piece would show them.
+            if open == book.id {
+                let url = model.library.folder(for: book.id).appending(path: HeardWords.fileName)
+                await WordsFromAudio.shared.flush(model, book.id)
+                if let heard = await Task.detached(operation: { HeardWords.read(url) }).value { await show(heard, of: book) }
+            }
         }
         await model.refresh()
     }

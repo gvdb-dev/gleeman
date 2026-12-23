@@ -177,7 +177,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
             if let name = first(out[i], "name", { names[$0] != nil }).flatMap({ names[$0] }) {
                 out[i].name = name
                 out[i].typedName = true
-            } else if let from = out[i].nameFrom {
+            } else if let from = out[i].nameFrom.map(Set.init) {
                 out[i].name = displayName(out[i].spellings.filter { from.contains($0.key) }, narrator: out[i].narrator)
             }
         }
@@ -269,9 +269,9 @@ public struct CastEdits: Codable, Equatable, Sendable {
         }
         // The rest is named from what is left of the spellings that named it.
         rest.kept = p.kept.filter { !spellings.contains($0.spelling) }
-        let from = (p.nameFrom ?? Array(p.spellings.keys)).filter { !spellings.contains($0) }
+        let from = (p.nameFrom ?? Array(p.spellings.keys)).filter { !spellings.contains($0) }, named = Set(from)
         rest.nameFrom = from.isEmpty ? nil : from
-        rest.name = displayName(rest.spellings.filter { from.isEmpty || from.contains($0.key) }, narrator: rest.narrator)
+        rest.name = displayName(rest.spellings.filter { named.isEmpty || named.contains($0.key) }, narrator: rest.narrator)
         return (part, rest)
     }
 
@@ -604,7 +604,7 @@ func heardName(_ p: Person, _ said: [(t: Double, spelling: String)], book: CastB
     }
     var counts: [String: Int] = [:]
     for s in said where !s.spelling.isEmpty { counts[s.spelling, default: 0] += 1 }
-    if let from = p.nameFrom {
+    if let from = p.nameFrom.map(Set.init) {
         let own = counts.filter { from.contains($0.key) }
         if !own.isEmpty { counts = own }
     }

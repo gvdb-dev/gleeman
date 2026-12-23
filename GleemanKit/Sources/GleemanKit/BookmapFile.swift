@@ -91,7 +91,7 @@ struct BookmapHead: Decodable, Sendable {
         }
     }
 
-    private static let mostOf = ["idea": 300, "join": 500, "split": 500, "namedby": 500, "out": 500, "line": 500, "name": 1_000, "kind": 1_000]
+    private static let mostOf = ["idea": 1_000, "join": 500, "split": 500, "namedby": 500, "out": 500, "line": 500, "name": 1_000, "kind": 1_000]
     /// The times and names in all their lists together.
     private static let mostParts = 20_000
 

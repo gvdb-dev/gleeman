@@ -263,9 +263,10 @@ extension Model {
             }
             if Task.isCancelled || error is CancellationError { await log.write("fetch stopped") } else { await log.write("fetch failed", ["why": why]) }
             try? FileManager.default.removeItem(at: beside)
-            if ["protected", "not audio"].contains(why) { unplayable.insert(book.id) }
             // Taken out, or its server let go of, meanwhile: what still arrived of it goes, and nothing is said.
             let now = await library.book(book.id)
+            // Files taken away while they were read say nothing of the book.
+            if ["protected", "not audio"].contains(why), now != nil, !Task.isCancelled { unplayable.insert(book.id) }
             if now == nil { try? FileManager.default.removeItem(at: home) }
             // Part of a book is no use: what was copied of it is freed. By the names it has now: it may have had none before.
             if let now, !library.hasAudio(now) { library.free(now) }

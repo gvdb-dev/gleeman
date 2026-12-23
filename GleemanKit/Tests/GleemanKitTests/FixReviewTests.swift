@@ -84,6 +84,15 @@ import Testing
         #expect(displayName(["Jack Ryan": 4, "Ryan": 20, "Jack": 9]) == "Jack Ryan")
     }
 
+    /// A few of hundreds of names each, told to be one.
+    @Test func manyMadeOneHaveNoMoreNamesThanAPersonCould() throws {
+        let things = (0..<10).map { p in #"{"kind":"person","names":[\#((0..<400).map { #"{"name":"P\#(p) N\#($0)","type":"name","from":0,"said":[5]}"# }.joined(separator: ","))]}"# }
+        let same = (1..<10).map { #"{"a":"P0 N0","b":"P\#($0) N0","from":1}"# }
+        let door = try base.door(#"{"format":"book-map","version":1,"book":{"seconds":36000,"files":[{"fingerprint":"one"}]},"made":{"things":[\#(things.joined(separator: ","))],"links":[],"same":[\#(same.joined(separator: ","))],"scenes":[]}}"#)
+        let story = try #require(door.story(listened: base.heard(36_000), place: 36_000, words: nil))
+        #expect(story.people.allSatisfy { $0.spellings.count <= 500 } && story.people.reduce(0) { $0 + $1.spellings.count } == 4_000)
+    }
+
     @Test func aSenderWroteNoMoreThanAPersonCould() throws {
         let joins = (0..<5_000).map { #"{"id":"join:\#($0)","what":"join","at":1,"value":{"names":["A\#($0)","B\#($0)"]}}"# }
         let long = (0..<200).map { n in #"{"id":"line:\#(n)","what":"line","at":1,"value":{"times":[\#((0..<900).map { String($0) }.joined(separator: ","))],"said":[],"kept":[]}}"# }
@@ -173,13 +182,21 @@ import Testing
     // MARK: - Which Mac it is
 
     @Test func twoMacsWithSomeOfTheSameBooksAreTwo() {
-        func listed(_ all: [String]) -> [ShelfBook] { all.enumerated().map { ShelfBook(id: String($0 + 1), title: $1, author: "", narrator: "", duration: 600) } }
+        func listed(_ all: [String]) -> [ShelfBook] { all.enumerated().map { ShelfBook(id: String($0 + 1), title: $1, author: "", narrator: "", duration: 600 + Double($1.utf8.reduce(0) { $0 + Int($1) }) * 10) } }
         func mine(_ all: [String]) -> [Book] { listed(all).map { Shelf.book(for: $0, connection: UUID(), id: UUID()) } }
         #expect(!Connecting.isSame(listed(["Emma", "Walden"]), as: mine(["Emma", "Dracula"])))
         #expect(!Connecting.isSame(listed(["Emma"]), as: mine(["Emma", "Dracula", "Walden"])), "most of them are not there to compare")
         #expect(Connecting.isSame(listed(["Emma", "Dracula", "Walden"]), as: mine(["Emma", "Dracula"])))
         let many = (0..<40).map { "Book \($0)" }
         #expect(Connecting.isSame(listed(many), as: mine(many.enumerated().map { $0 == 3 ? "Renamed" : $1 })), "one was renamed since")
+    }
+
+    /// Fetched books keep the titles in their files, and a title can be put right on the Mac: the length still tells.
+    @Test func aMacWhoseTitlesChangedIsStillTheSame() {
+        func listed(_ all: [(String, Double)]) -> [ShelfBook] { all.enumerated().map { ShelfBook(id: String($0 + 1), title: $1.0, author: "", narrator: "", duration: $1.1) } }
+        let mine = listed([("Emma", 30_000), ("dracula_64kb", 41_234), ("Walden", 0)]).map { Shelf.book(for: $0, connection: UUID(), id: UUID()) }
+        #expect(Connecting.isSame(listed([("Emma", 30_000), ("Dracula", 41_234.6), ("Walden", 0)]), as: mine))
+        #expect(!Connecting.isSame(listed([("Emma", 30_000), ("Dracula", 41_234), ("Ulysses", 0)]), as: mine), "no length says nothing")
     }
 
     // MARK: - After a restore

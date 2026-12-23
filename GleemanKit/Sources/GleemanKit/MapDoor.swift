@@ -195,7 +195,8 @@ extension MadeMap {
             var known = event.names != nil
             if let (a, b) = event.join {
                 let x = root[a], y = root[b]
-                guard x != y else { continue }
+                // Together no more names than one thing may have.
+                guard x != y, (parts[x] + parts[y]).reduce(0, { $0 + mine[$1].count }) <= Self.mostNames else { continue }
                 known = parts[x].contains { named[$0] != nil } || parts[y].contains { named[$0] != nil }
                 for p in parts[y] { root[p] = x }
                 parts[x] += parts[y]
