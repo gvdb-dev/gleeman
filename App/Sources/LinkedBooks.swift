@@ -103,7 +103,7 @@ extension Model {
 
     /// Stops listing a folder's books. The folder is not touched; marks and places are kept.
     func unlink(_ folder: LinkedFolder) async {
-        if let open = player.book, open.link?.folder == folder.id { await player.close() }
+        for book in books where book.link?.folder == folder.id { await player.close(book.id) }
         // Their newest words are kept with their maps.
         for book in books where book.link?.folder == folder.id { await WordsFromAudio.shared.letGo(self, book.id) }
         do {
@@ -154,7 +154,13 @@ extension Model {
 
     /// The book, with its file on this phone: fetched first if it is a linked book that is not here.
     func ready(_ book: Book) async -> Book? {
-        if book.link == nil || library.hasAudio(book) { return book }
+        if library.hasAudio(book) { return book }
+        guard book.link != nil else {
+            // As after the phone was restored from a backup, which leaves the audio out.
+            importProblem = ("The audio of this book is not on this iPhone", "Add the file of \u{201C}\(book.title)\u{201D} again. Your place and your marks are still here.")
+            await log.write("book without audio")
+            return nil
+        }
         return await fetch(book)
     }
 

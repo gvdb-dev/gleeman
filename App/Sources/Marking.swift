@@ -24,7 +24,7 @@ struct Shortcuts: AppShortcutsProvider {
             await model.log.write("mark while paused", ["source": source.rawValue])
             return false
         }
-        if player.book == nil, let latest = await model.library.latest() { await player.open(latest) }
+        if player.book == nil, let latest = await model.library.latest(), model.library.hasAudio(latest) { await player.open(latest) }
         guard let book = player.book else {
             await model.log.write("mark with no book", ["source": source.rawValue])
             return true

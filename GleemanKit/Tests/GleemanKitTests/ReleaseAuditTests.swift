@@ -191,40 +191,84 @@ import Testing
         return (try #require(await library.book(book.id)), urls)
     }
 
+    private func importer(_ library: Library) -> Importer { Importer(library: library, reader: FakeReader(found: Found(duration: 600, cover: Data("cover".utf8)))) }
+
     @Test func aBookWithoutItsAudioTakesItsFileBack() async throws {
-        let library = try Library(folder: try emptyFolder()), (book, urls) = try await added(library)
-        try FileManager.default.removeItem(at: library.folder(for: book.id))
-        let importer = Importer(library: library, reader: FakeReader(found: Found(duration: 600, cover: Data("cover".utf8))))
+        let library = try Library(folder: try emptyFolder()), (book, urls) = try await added(library), folder = library.folder(for: book.id)
+        try FileManager.default.removeItem(at: folder)
+        // Half a file, from a time the app was stopped while it copied one.
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("half".utf8).write(to: folder.appending(path: "coming-1"))
         // Under another name, as from another place.
         let again = urls[0].deletingLastPathComponent().appending(path: "copy.mp3")
         try FileManager.default.moveItem(at: urls[0], to: again)
-        #expect(try await importer.add(again, move: true) == book, "with all that was known of it")
+        let back = await importer(library).giveBack([again], move: true)
+        #expect(back.books == [book] && back.left.isEmpty, "with all that was known of it")
         #expect(library.hasAudio(book) && !FileManager.default.fileExists(atPath: again.path))
-        #expect(FileManager.default.fileExists(atPath: library.folder(for: book.id).appending(path: "cover.jpg").path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == ["01.mp3", "cover.jpg"])
         #expect(await library.books() == [book])
         try Data("audio 1".utf8).write(to: again)
-        await #expect(throws: ImportError.alreadyHere(book.id)) { try await importer.add(again, move: true) }
+        #expect(await importer(library).giveBack([again], move: true).left == [again], "nothing is missing now")
         #expect(FileManager.default.fileExists(atPath: again.path))
     }
 
     @Test func aBookOfManyFilesTakesThemBackTogetherOrOneByOne() async throws {
-        let library = try Library(folder: try emptyFolder()), (book, urls) = try await added(library, files: 3), importer = Importer(library: library, reader: FakeReader())
+        let library = try Library(folder: try emptyFolder()), (book, urls) = try await added(library, files: 3)
         try FileManager.default.removeItem(at: library.folder(for: book.id))
-        _ = try await importer.add(urls[1], move: false)
+        #expect(await importer(library).giveBack([urls[1]], move: false).left.isEmpty)
         #expect(!library.hasAudio(book))
-        #expect(try await importer.add(together: urls, move: true) == book)
+        #expect(await importer(library).giveBack(urls, move: true).left.isEmpty)
         #expect(library.hasAudio(book) && urls.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
         #expect(await library.books() == [book])
         #expect(try Data(contentsOf: library.folder(for: book.id).appending(path: "03.mp3")) == Data("audio 3".utf8))
     }
 
-    /// Some of the files are another book's, or nobody's: nothing is guessed at, and nothing is lost.
-    @Test func filesOfMoreThanThatBookAreRefused() async throws {
+    /// The files of a book that was split, given back together with one nobody has: each goes to its own, and the last is left to be added.
+    @Test func eachFileGoesToItsOwnBook() async throws {
+        let library = try Library(folder: try emptyFolder()), from = try emptyFolder()
+        var books: [Book] = [], urls: [URL] = []
+        for n in 1...3 {
+            let url = from.appending(path: "0\(n).mp3")
+            try Data("part \(n)".utf8).write(to: url)
+            urls.append(url)
+            if n < 3 { books.append(try await importer(library).add(url, move: false)) }
+        }
+        for book in books { try FileManager.default.removeItem(at: library.folder(for: book.id)) }
+        let back = await importer(library).giveBack(urls, move: true)
+        #expect(back.books == books && back.left == [urls[2]])
+        #expect(books.allSatisfy(library.hasAudio) && FileManager.default.fileExists(atPath: urls[2].path))
+    }
+
+    /// Only a file that is whole in the library is a copy too many.
+    @Test func onlyCopiesAreTakenAway() async throws {
         let library = try Library(folder: try emptyFolder()), (book, urls) = try await added(library), other = urls[0].deletingLastPathComponent().appending(path: "other.mp3")
         try Data("other".utf8).write(to: other)
+        await importer(library).clearCopies([urls[0], other], of: book.id)
+        #expect(!FileManager.default.fileExists(atPath: urls[0].path) && FileManager.default.fileExists(atPath: other.path))
+        try Data("audio 1".utf8).write(to: urls[0])
         try FileManager.default.removeItem(at: library.folder(for: book.id))
-        await #expect(throws: ImportError.alreadyHere(book.id)) { try await Importer(library: library, reader: FakeReader()).add(together: urls + [other], move: true) }
-        #expect((urls + [other]).allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        await importer(library).clearCopies([urls[0]], of: book.id)
+        #expect(FileManager.default.fileExists(atPath: urls[0].path))
+    }
+
+    /// A book that is only being opened is let go of too; one that is about to make way for another is waited for, and the other stays.
+    @MainActor @Test func aBookBeingOpenedCanBeLetGoOf() async {
+        let openings = Openings(), a = UUID(), b = UUID()
+        var said: [String] = []
+        func opening(_ id: UUID, _ name: String) -> Task<Void, Never> {
+            Task { await openings.run(id) { said.append(name); for _ in 0..<20 { await Task.yield() }; if openings.isWanted(id) { said.append(name + " open") } } }
+        }
+        let first = opening(a, "a")
+        while said.isEmpty { await Task.yield() }
+        #expect(await openings.close(a) { said.append("closed") })
+        await first.value
+        #expect(said == ["a", "closed"])
+        said = []
+        let second = opening(b, "b")
+        while said.isEmpty { await Task.yield() }
+        #expect(await !openings.close(a) { said.append("closed") })
+        await second.value
+        #expect(said == ["b", "b open"])
     }
 
     // MARK: - Chapters found, and what is kept by their numbers

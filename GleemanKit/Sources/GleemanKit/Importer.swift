@@ -22,7 +22,7 @@ public struct Importer: Sendable {
     /// Copies the file in, or moves it. If anything fails, no book is added and nothing is left behind.
     public func add(_ url: URL, move: Bool) async throws -> Book {
         let print = try fingerprint(of: url)
-        if let twin = await library.books().first(where: { $0.files.contains { $0.fingerprint == print } }) { return try await giveBack([url], prints: [print], to: twin, move: move) }
+        if let twin = await library.books().first(where: { $0.files.contains { $0.fingerprint == print } }) { throw ImportError.alreadyHere(twin.id) }
         let found = try await reader.read(url)
         if found.isProtected { throw ImportError.protected }
         guard found.duration > 0 else { throw ImportError.notAudio }
@@ -57,7 +57,7 @@ public struct Importer: Sendable {
     /// Adds files, already in order, as one book: each file a chapter. All of them, or none.
     public func add(together urls: [URL], move: Bool) async throws -> Book {
         let prints = try urls.map(fingerprint(of:))
-        if let twin = await library.books().first(where: { $0.files.contains { prints.contains($0.fingerprint) } }) { return try await giveBack(urls, prints: prints, to: twin, move: move) }
+        if let twin = await library.books().first(where: { $0.files.contains { prints.contains($0.fingerprint) } }) { throw ImportError.alreadyHere(twin.id) }
         var founds: [Found] = []
         for url in urls {
             let found = try await reader.read(url)
@@ -95,34 +95,47 @@ public struct Importer: Sendable {
         return book
     }
 
-    /// A book that is listed without its audio, as after the phone was restored from a backup, gets its files back, and stays as it is known.
-    /// Throws `alreadyHere` when they are all here, or not all its own.
-    private func giveBack(_ urls: [URL], prints: [String], to book: Book, move: Bool) async throws -> Book {
-        let folder = library.folder(for: book.id), files = FileManager.default
-        var missing: [(from: URL, to: URL)] = []
-        for (url, print) in zip(urls, prints) {
-            guard let file = book.files.first(where: { $0.fingerprint == print }) else { throw ImportError.alreadyHere(book.id) }
-            let home = folder.appending(path: file.name)
-            if !file.name.isEmpty, !files.fileExists(atPath: home.path) { missing.append((url, home)) }
-        }
+    /// Books that are listed without their audio, as after the phone was restored from a backup, get their files back, each file to its
+    /// own book, and stay as they are known. `left` are the files that no book misses, or that could not be copied: they are still there.
+    @concurrent public func giveBack(_ urls: [URL], move: Bool) async -> (books: [Book], left: [URL]) {
+        let files = FileManager.default
         // One in a folder, a cloud or on a server is fetched from there.
-        guard book.link == nil, !missing.isEmpty else { throw ImportError.alreadyHere(book.id) }
-        try files.createDirectory(at: folder, withIntermediateDirectories: true)
-        for (from, to) in missing {
+        let lacking = await library.books().filter { $0.link == nil && !library.hasAudio($0) }
+        guard !lacking.isEmpty else { return ([], urls) }
+        let owners = Dictionary(lacking.flatMap { book in book.files.map { ($0.fingerprint, (book, $0.name)) } }) { first, _ in first }
+        var books: [Book] = [], left: [URL] = []
+        for url in urls {
+            guard let print = try? fingerprint(of: url), let (book, name) = owners[print], !name.isEmpty else { left.append(url); continue }
+            let folder = library.folder(for: book.id), home = folder.appending(path: name)
             // Under another name until it is whole, so half a file is never taken for the book's.
             let half = folder.appending(path: "coming-" + UUID().uuidString)
             do {
-                try files.copyItem(at: from, to: half)
-                try files.moveItem(at: half, to: to)
+                try files.createDirectory(at: folder, withIntermediateDirectories: true)
+                if !books.contains(book) {
+                    for old in try files.contentsOfDirectory(atPath: folder.path) where old.hasPrefix("coming-") { try? files.removeItem(at: folder.appending(path: old)) }
+                }
+                if !files.fileExists(atPath: home.path) {
+                    try files.copyItem(at: url, to: half)
+                    try files.moveItem(at: half, to: home)
+                }
             } catch {
                 try? files.removeItem(at: half)
-                throw error
+                left.append(url)
+                continue
             }
+            let picture = folder.appending(path: "cover.jpg")
+            if book.hasCover, !files.fileExists(atPath: picture.path), let cover = try? await reader.read(url).cover { try? cover.write(to: picture, options: .atomic) }
+            if move { try? files.removeItem(at: url) }
+            if !books.contains(book) { books.append(book) }
         }
-        let picture = folder.appending(path: "cover.jpg")
-        if book.hasCover, !files.fileExists(atPath: picture.path), let cover = try? await reader.read(urls[0]).cover { try? cover.write(to: picture, options: .atomic) }
-        if move { for url in urls { try? files.removeItem(at: url) } }
-        return book
+        return (books, left)
+    }
+
+    /// Takes away files that are in the library already, as part of this book. Not when its own are missing: then these are no copies.
+    @concurrent public func clearCopies(_ urls: [URL], of id: UUID) async {
+        guard let book = await library.book(id), library.hasAudio(book) else { return }
+        let prints = Set(book.files.map(\.fingerprint))
+        for url in urls where (try? fingerprint(of: url)).map(prints.contains) == true { try? FileManager.default.removeItem(at: url) }
     }
 
     private static func chapters(names: [String], founds: [Found], title: String) -> [Chapter] {

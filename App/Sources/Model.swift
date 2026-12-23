@@ -165,6 +165,8 @@ import UIKit
     @ObservationIgnored var syncing = false
     /// The book the listener last asked for, so a slow fetch does not open over a later choice.
     @ObservationIgnored private var asked: UUID?
+    /// Files that could not be added for want of room.
+    @ObservationIgnored private var noRoom: Set<URL> = []
     /// False on a phone, or for a language, that cannot turn speech into words.
     var canTranscribe = false
     /// The speed a book plays at: the open book's as it is now, any other's as it was left.
@@ -262,11 +264,11 @@ import UIKit
             await log.write("launched")
             await refresh()
             await takeInDocuments()
-            if let book = await library.latest(), library.hasAudio(book) {
+            // Not over one the listener asked for meanwhile.
+            if let book = await library.latest(), library.hasAudio(book), asked == nil, player.book == nil {
                 launchOpen = book.id
-                await player.open(book)
-                // Another was asked for meanwhile, and that one is the listener's doing.
-                if player.book?.id != book.id { launchOpen = nil }
+                // Cut short by one they asked for, or open already: that is their doing.
+                if await !player.open(book) { launchOpen = nil }
             }
             launched = true
             // Beside the rest: with many books it takes a while.
@@ -367,25 +369,26 @@ import UIKit
 
     /// Opens a book on the cover screen, without starting it.
     func open(_ book: Book) async {
+        if asked != book.id { player.playsNoMore() }
         asked = book.id
         guard let book = await ready(book), asked == book.id else { return }
         if justFinished != book.id { justFinished = nil }
         await player.open(book)
         await refreshMarks()
+        // Removed, or another chosen, while it was opened.
+        guard player.book?.id == book.id else { return }
         showingCover = true
         await tidyCopies()
     }
 
     /// Starts a book from the library without opening it.
     func play(_ book: Book) async {
+        if asked != book.id { player.playsNoMore() }
         asked = book.id
         guard let book = await ready(book), asked == book.id else { return }
         justFinished = nil
-        await player.open(book)
+        await player.open(book, play: true)
         await refreshMarks()
-        // Another was asked for meanwhile: that one is not started by this.
-        guard player.book?.id == book.id, asked == book.id else { return }
-        player.play()
         await tidyCopies()
     }
 
@@ -399,7 +402,7 @@ import UIKit
             justFinished = nil
             await player.open(here)
             await refreshMarks()
-            guard asked == book.id else { return }
+            guard asked == book.id, player.book?.id == book.id else { return }
             previously.play(self, here, range)
         }
     }
@@ -424,7 +427,7 @@ import UIKit
     }
 
     func remove(_ book: Book) async {
-        if player.book?.id == book.id { await player.close() }
+        await player.close(book.id)
         // Its newest words are kept with its map.
         await WordsFromAudio.shared.letGo(self, book.id)
         do {
@@ -561,7 +564,12 @@ import UIKit
         func refuse(_ why: (title: String, message: String)) { refusal = why; if !quietly { importProblem = why } }
         let open = urls.filter { $0.startAccessingSecurityScopedResource() }
         defer { for url in open { url.stopAccessingSecurityScopedResource() } }
-        for group in await books(in: urls) {
+        let back = await Importer(library: library, reader: AVBookReader()).giveBack(urls, move: move)
+        for book in back.books {
+            forgetCover(book.id)
+            await log.write("audio given back", ["files": String(book.files.count), "whole": String(library.hasAudio(book))])
+        }
+        for group in await books(in: back.left) {
             let name = group.count == 1 ? group[0].lastPathComponent : "\(group[0].lastPathComponent) and \(group.count - 1) more"
             do {
                 let book = group.count == 1 ? try await Importer(library: library, reader: AVBookReader()).add(group[0], move: move)
@@ -576,13 +584,10 @@ import UIKit
             } catch ImportError.alreadyHere(let id) {
                 refusal = ("Already in your library", "")
                 await log.write("book refused", ["why": "already here"])
-                // Only a file that is in the library in truth is a copy too many.
-                if move, let twin = await library.book(id), library.hasAudio(twin) {
-                    let prints = Set(twin.files.map(\.fingerprint))
-                    for url in group where (try? fingerprint(of: url)).map(prints.contains) == true { try? FileManager.default.removeItem(at: url) }
-                }
+                if move { await Importer(library: library, reader: AVBookReader()).clearCopies(group, of: id) }
             } catch {
                 refuse(("This file could not be added", "\u{201C}\(name)\u{201D}: \(error.localizedDescription)"))
+                if (error as? CocoaError)?.code == .fileWriteOutOfSpace { noRoom.formUnion(group) }
                 await log.write("book refused", ["why": "\(error)"])
             }
         }
@@ -626,8 +631,10 @@ import UIKit
             ready.append(url)
         }
         guard !ready.isEmpty else { return }
+        noRoom = []
         await add(ready, move: true)
-        for url in ready where files.fileExists(atPath: url.path) {
+        // One there was no room for is tried again the next time.
+        for url in ready where !noRoom.contains(url) && files.fileExists(atPath: url.path) {
             let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             refused.insert("\(url.lastPathComponent)|\(size)")
         }
