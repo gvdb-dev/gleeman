@@ -506,4 +506,49 @@ import Testing
         #expect(HeardWords.read(heard)?.done == [2])
         #expect(await library.chapterMoves() == [id])
     }
+
+    /// A press of play waits for the book it was meant for.
+    @Test func playWaitsForItsOwnBook() {
+        let a = UUID(), b = UUID(), now = Date.now
+        var wish = PlayWish()
+        func plays(_ id: UUID) -> Bool { wish.taken(id) }
+        wish.ask(b, now: now)
+        wish.begins(b, now: now + 60)
+        #expect(plays(b), "however long it took")
+        #expect(!plays(b), "once")
+        wish.ask(a, now: now)
+        wish.chosen(a)
+        #expect(plays(a), "looking at the same book takes nothing back")
+        wish.ask(a, now: now)
+        wish.begins(b, now: now)
+        #expect(!plays(b), "another opened only to be looked at does not start")
+        wish.ask(nil, now: now)
+        wish.begins(a, now: now + 10)
+        #expect(plays(a), "the headphones, before any book was open")
+        wish.ask(nil, now: now)
+        wish.begins(a, now: now + 16)
+        #expect(!plays(a), "but not long after")
+        wish.ask(b, now: now)
+        wish.clear()
+        wish.begins(b, now: now)
+        #expect(!plays(b), "paused while it waited its turn")
+    }
+
+    /// No room, or a folder that cannot be written: it is said, and the file is not taken for one that is here already.
+    @Test func aFileThatCannotBeGivenBackSaysWhy() async throws {
+        let library = try Library(folder: try emptyFolder()), (book, urls) = try await added(library), folder = library.folder(for: book.id)
+        try FileManager.default.removeItem(at: folder.appending(path: "01.mp3"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        let back = await importer(library).giveBack(urls, move: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        #expect(back.books.isEmpty && back.left.isEmpty && back.failed.map(\.url) == urls)
+        #expect(FileManager.default.fileExists(atPath: urls[0].path))
+    }
+
+    @Test func aNewFileAmongKnownOnesIsFound() async throws {
+        let library = try Library(folder: try emptyFolder()), (_, urls) = try await added(library, files: 3), other = urls[0].deletingLastPathComponent().appending(path: "04.mp3")
+        try Data("audio 4".utf8).write(to: other)
+        #expect(await importer(library).new(urls + [other]) == [other])
+        #expect(await importer(library).new(urls).isEmpty)
+    }
 }

@@ -165,7 +165,7 @@ import UIKit
     @ObservationIgnored var syncing = false
     /// The book the listener last asked for, so a slow fetch does not open over a later choice.
     @ObservationIgnored private var asked: UUID?
-    /// Files that could not be added for want of room.
+    /// Files that could not be added for now, as for want of room.
     @ObservationIgnored private var noRoom: Set<URL> = []
     /// False on a phone, or for a language, that cannot turn speech into words.
     var canTranscribe = false
@@ -371,7 +371,7 @@ import UIKit
 
     /// Opens a book on the cover screen, without starting it.
     func open(_ book: Book) async {
-        if asked != book.id { player.playsNoMore() }
+        player.chosen(book.id)
         asked = book.id
         guard let book = await ready(book), asked == book.id else { return }
         if justFinished != book.id { justFinished = nil }
@@ -385,7 +385,7 @@ import UIKit
 
     /// Starts a book from the library without opening it.
     func play(_ book: Book) async {
-        if asked != book.id { player.playsNoMore() }
+        player.chosen(book.id)
         asked = book.id
         guard let book = await ready(book), asked == book.id else { return }
         justFinished = nil
@@ -571,7 +571,13 @@ import UIKit
             forgetCover(book.id)
             await log.write("audio given back", ["files": String(book.files.count), "whole": String(library.hasAudio(book))])
         }
-        for group in await books(in: back.left) {
+        for (url, why) in back.failed {
+            noRoom.insert(url)
+            refuse(("This file could not be added", "\u{201C}\(url.lastPathComponent)\u{201D}: \(why.localizedDescription)"))
+            await log.write("audio not given back", ["why": "\(why)"])
+        }
+        var groups = await books(in: back.left)[...]
+        while let group = groups.popFirst() {
             let name = group.count == 1 ? group[0].lastPathComponent : "\(group[0].lastPathComponent) and \(group.count - 1) more"
             do {
                 let book = group.count == 1 ? try await Importer(library: library, reader: AVBookReader()).add(group[0], move: move)
@@ -584,8 +590,10 @@ import UIKit
                 refuse(("This file could not be added", "\u{201C}\(name)\u{201D} is not an audio file Gleeman can play."))
                 await log.write("book refused", ["why": "not audio"])
             } catch ImportError.alreadyHere(let id) {
-                refusal = ("Already in your library", "")
                 await log.write("book refused", ["why": "already here"])
+                // New ones among them are added by themselves.
+                let new = await Importer(library: library, reader: AVBookReader()).new(group)
+                if new.isEmpty { refusal = ("Already in your library", "") } else if new.count < group.count { groups.append(new) }
                 if move { await Importer(library: library, reader: AVBookReader()).clearCopies(group, of: id) }
             } catch {
                 refuse(("This file could not be added", "\u{201C}\(name)\u{201D}: \(error.localizedDescription)"))

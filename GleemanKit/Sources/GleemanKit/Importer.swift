@@ -96,18 +96,19 @@ public struct Importer: Sendable {
     }
 
     /// Books that are listed without their audio, as after the phone was restored from a backup, get their files back, each file to its
-    /// own book, and stay as they are known. `left` are the files that no book misses, or that could not be copied: they are still there.
-    @concurrent public func giveBack(_ urls: [URL], move: Bool) async -> (books: [Book], left: [URL]) {
+    /// own book, and stay as they are known. `left` are the files that no book misses, and `failed` those that could not be copied:
+    /// both are still there.
+    @concurrent public func giveBack(_ urls: [URL], move: Bool) async -> (books: [Book], left: [URL], failed: [(url: URL, why: any Error)]) {
         let files = FileManager.default
         // One in a folder, a cloud or on a server is fetched from there.
         let lacking = await library.books().filter { $0.link == nil && !library.hasAudio($0) }
-        guard !lacking.isEmpty else { return ([], urls) }
+        guard !lacking.isEmpty else { return ([], urls, []) }
         // The same file can be in a book twice.
         let owners = Dictionary(grouping: lacking.flatMap { book in book.files.filter { !$0.name.isEmpty }.map { (print: $0.fingerprint, book: book, name: $0.name) } }, by: \.print)
-        var books: [Book] = [], left: [URL] = []
+        var books: [Book] = [], left: [URL] = [], failed: [(url: URL, why: any Error)] = []
         for url in urls {
             guard let print = try? fingerprint(of: url), let homes = owners[print] else { left.append(url); continue }
-            var all = true
+            var problem: (any Error)?
             for (_, book, name) in homes {
                 let folder = library.folder(for: book.id), home = folder.appending(path: name)
                 // Under another name until it is whole, so half a file is never taken for the book's.
@@ -123,16 +124,22 @@ public struct Importer: Sendable {
                     }
                 } catch {
                     try? files.removeItem(at: half)
-                    all = false
+                    problem = error
                     continue
                 }
                 let picture = folder.appending(path: "cover.jpg")
                 if book.hasCover, !files.fileExists(atPath: picture.path), let cover = try? await reader.read(url).cover { try? cover.write(to: picture, options: .atomic) }
                 if !books.contains(book) { books.append(book) }
             }
-            if !all { left.append(url) } else if move { try? files.removeItem(at: url) }
+            if let problem { failed.append((url, problem)) } else if move { try? files.removeItem(at: url) }
         }
-        return (books, left)
+        return (books, left, failed)
+    }
+
+    /// The files that are in no book of the library.
+    @concurrent public func new(_ urls: [URL]) async -> [URL] {
+        let known = Set(await library.books().flatMap { $0.files.map(\.fingerprint) })
+        return urls.filter { (try? fingerprint(of: $0)).map(known.contains) != true }
     }
 
     /// Takes away files that are in the library already, as part of this book. Not when its own are missing: then these are no copies.

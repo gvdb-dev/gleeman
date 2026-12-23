@@ -531,7 +531,7 @@ import SwiftUI
                   let kept = await load(model, book.id) else { return nil }
             try Task.checkCancellation()
             // Every word of the book is sorted and its chapters looked at again: off the main thread.
-            var (added, seconds) = await Self.add(words, stretch, to: kept, of: book)
+            var (added, seconds) = await Self.add(words, stretch, to: kept, of: fresh)
             // A pause or an ask made while that was worked out is kept.
             if let now = held[book.id] {
                 added.paused = now.paused

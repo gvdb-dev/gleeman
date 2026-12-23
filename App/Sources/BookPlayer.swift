@@ -18,7 +18,7 @@ enum SleepLength: Equatable {
     /// so it is not drawn again twice a second as `place` moves.
     private(set) var chapterNow = 0
     /// When Play was asked for before a book was open. It is kept only briefly, for the book the app opens as it starts.
-    @ObservationIgnored private var playWhenOpen: Date?
+    @ObservationIgnored private var wish = PlayWish()
     private func keepChapter() {
         let now = chapter
         if now != chapterNow { chapterNow = now }
@@ -154,28 +154,35 @@ enum SleepLength: Equatable {
     /// With `play` it plays once it is open, unless it is paused before that. Says whether it was opened now, and `onOpen` told.
     @discardableResult func open(_ book: Book, play: Bool = false) async -> Bool {
         var opened = false
-        await openings.run(book.id) { [self] in opened = await bring(book, play: play) }
+        // Noted now, so a pause while it waits its turn is heeded.
+        if play { wish.ask(book.id, now: .now) }
+        await openings.run(book.id) { [self] in opened = await bring(book) }
         return opened
     }
 
     /// Stops and lets go of a book that is removed or changed, also when it is only being opened. Says whether it was.
     @discardableResult func close(_ id: UUID) async -> Bool {
-        await openings.close(id) { [self] in await letGo() }
+        await openings.close(id) { [self] in
+            wish.clear()
+            await letGo()
+        }
     }
 
     /// Another book is chosen, and may have to be fetched first: one still being opened no longer plays by itself.
-    func playsNoMore() { if book != nil { playWhenOpen = nil } }
+    func chosen(_ id: UUID) { wish.chosen(id) }
 
-    private func bring(_ book: Book, play playing: Bool) async -> Bool {
+    /// Whether a book is open or being opened, so its files must stay.
+    func holds(_ id: UUID) -> Bool { book?.id == id || openings.isWanted(id) }
+
+    private func bring(_ book: Book) async -> Bool {
         if self.book?.id == book.id, loaded == book.id {
-            if playing { play() }
+            if wish.taken(book.id) { play() }
             return false
         }
-        // With no book open there is nothing to stop, and a Play waiting for this book must not be taken back.
-        if self.book != nil { pause() }
+        if self.book != nil { halt() }
         // From here a Play is for the new book: it waits, and never starts the one before again.
         loaded = nil
-        if playing { playWhenOpen = .distantFuture }
+        wish.begins(book.id, now: .now)
         playLog.stopped(at: place, now: .now)
         endStretch()
         await save()
@@ -220,7 +227,7 @@ enum SleepLength: Equatable {
         speed = book.speed ?? Settings.defaultSpeed
         sleep(nil)
         artwork = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path).map(Self.artwork)
-        guard let item = await item(for: book) else { playWhenOpen = nil; onOpen(book); return true }
+        guard let item = await item(for: book) else { wish.clear(); onOpen(book); return true }
         item.audioTimePitchAlgorithm = .timeDomain
         sound = Settings.sounds.sound(for: book)
         soundScope = Settings.sounds.scope(for: book)
@@ -235,10 +242,7 @@ enum SleepLength: Equatable {
         showNowPlaying()
         await log.write("book opened", ["place": String(Int(place))])
         onOpen(book)
-        if let asked = playWhenOpen {
-            playWhenOpen = nil
-            if Date.now.timeIntervalSince(asked) < 15 { play() }
-        }
+        if wish.taken(book.id) { play() }
         return true
     }
 
@@ -336,7 +340,7 @@ enum SleepLength: Equatable {
         // Play asked for before any book is open (the car or headphones, as the app starts again), or while its files are put together:
         // it plays once one is. Asked for with a book on the screen it is waited for, however long that takes.
         guard let book, loaded == book.id else {
-            playWhenOpen = book == nil ? .now : .distantFuture
+            wish.ask(openings.wanted ?? book?.id, now: .now)
             Task { await log.write("play waits for the book") }
             return
         }
@@ -369,21 +373,21 @@ enum SleepLength: Equatable {
     }
 
     func pause() {
+        wish.clear()
+        halt()
+    }
+
+    /// Stops what is heard. A press of play for a book that is still to open is not taken back.
+    private func halt() {
         onWillPause()
         wantsToPlay = false
-        playWhenOpen = nil
         player.pause()
     }
 
     func toggle() { isPlaying ? pause() : play() }
 
-    /// Stops and lets go of the book, as when it is removed.
-    func close() async {
-        await openings.close { [self] in await letGo() }
-    }
-
     private func letGo() async {
-        pause()
+        halt()
         playLog.stopped(at: place, now: .now)
         endStretch()
         await save()

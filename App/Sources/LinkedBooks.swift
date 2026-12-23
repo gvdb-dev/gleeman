@@ -142,7 +142,7 @@ extension Model {
                 guard mine.count == book.files.count, mine.allSatisfy({ $0.size >= 0 }) else { continue }
                 sizes[book.id] = mine.reduce(0) { $0 + $1.size }
                 // The open book is left alone while it is open: its files are in use.
-                if Linking.changed(book, found: found), library.hasAudio(book), book.id != player.book?.id { stale.append(book) }
+                if Linking.changed(book, found: found), library.hasAudio(book), !player.holds(book.id) { stale.append(book) }
             }
         }
         if added > 0 { await log.write("linked books listed", ["new": String(added)]) }
@@ -156,6 +156,9 @@ extension Model {
     func ready(_ book: Book) async -> Book? {
         if library.hasAudio(book) { return book }
         guard book.link != nil else {
+            // The sample's is in the app.
+            if book.sample == true, let audio = Bundle.main.url(forResource: "Walden sample", withExtension: "m4a"),
+               !(await Importer(library: library, reader: AVBookReader()).giveBack([audio], move: false).books.isEmpty) { return book }
             // As after the phone was restored from a backup, which leaves the audio out.
             importProblem = ("The audio of this book is not on this iPhone", "Add the file of \u{201C}\(book.title)\u{201D} again. Your place and your marks are still here.")
             await log.write("book without audio")
@@ -259,11 +262,11 @@ extension Model {
     /// Frees the copy of every linked book that should no longer be on this phone.
     func tidyCopies() async {
         await refresh()
-        let keeps = Settings.keepStarted, frees = Settings.freeFinished, open = player.book?.id
+        let keeps = Settings.keepStarted, frees = Settings.freeFinished
         let ahead = extensions.ahead.reduce(into: Set<UUID>()) { $0.formUnion($1(self)) }
         var freed = 0
         for book in books where book.link != nil && !fetching.contains(book.id) && library.hasAudio(book) {
-            if Keeping.wants(book, started: (progress[book.id] ?? 0) > 0, open: book.id == open, keepsStarted: keeps, freesFinished: frees, ahead: ahead.contains(book.id)) { continue }
+            if Keeping.wants(book, started: (progress[book.id] ?? 0) > 0, open: player.holds(book.id), keepsStarted: keeps, freesFinished: frees, ahead: ahead.contains(book.id)) { continue }
             library.free(book)
             freed += 1
         }

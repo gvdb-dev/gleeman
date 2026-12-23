@@ -3,7 +3,8 @@ import Foundation
 /// Opens books one at a time. Of several asked for close together only the last is opened: one under way is told to stop (`isWanted`),
 /// and those between are never begun. So nothing of one book can land on another.
 @MainActor public final class Openings {
-    private var wanted: UUID?
+    /// The book asked for last: open, or being opened.
+    public private(set) var wanted: UUID?
     private var running: Task<Void, Never>?
 
     public init() {}
@@ -18,7 +19,7 @@ import Foundation
     }
 
     /// Lets go of the open book, and of one being opened. Always done, also when another is asked for meanwhile.
-    public func close(_ work: @escaping @MainActor () async -> Void) async {
+    func close(_ work: @escaping @MainActor () async -> Void) async {
         wanted = nil
         await after(work)
     }
