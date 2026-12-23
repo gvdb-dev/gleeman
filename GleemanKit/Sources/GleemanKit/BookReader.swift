@@ -70,17 +70,8 @@ public struct AVBookReader: BookReader {
             // Audiobook files usually keep the narrator in the composer field.
             found.narrator = try await text(all, .iTunesMetadataComposer)
             if found.narrator == nil { found.narrator = try await text(all, .id3MetadataComposer) }
-            var tags: [String: String] = [:]
-            var own: [String: String] = [:]
-            for item in all {
-                // An MP3 keeps all tags of this kind under one name, and says which it is beside the value.
-                if item.identifier?.rawValue.hasSuffix("/TXXX") == true, let extra = try? await item.load(.extraAttributes), let name = extra[.info] as? String {
-                    own[name.uppercased()] = try? await item.load(.stringValue)
-                }
-                guard let name = Self.shortName(item.identifier?.rawValue), tags[name] == nil, let value = try? await item.load(.stringValue) else { continue }
-                tags[name] = value
-            }
-            (found.series, found.seriesNumber) = seriesTags(tags)
+            let (tags, own) = await Self.tags(all)
+            (found.series, found.seriesNumber) = Self.series(tags, own)
             // "com.gleeman.eq" is read by its last part, as the other tags of this kind are.
             found.sound = tags["eq"].flatMap(Sound.suggestion(fromTag:))
             found.numbers = BookNumbers(isbn: tags["ISBN"] ?? own["ISBN"], asin: tags["ASIN"] ?? own["ASIN"])
@@ -104,6 +95,53 @@ public struct AVBookReader: BookReader {
         var name = raw.removingPercentEncoding ?? raw
         if name.hasPrefix("com."), let dot = name.lastIndex(of: ".") { name = String(name[name.index(after: dot)...]) }
         return ["MVNM": "©mvn", "MVIN": "©mvi", "TIT1": "©grp", "GRP1": "©grp", "grup": "©grp"][name] ?? (name.isEmpty ? nil : name)
+    }
+
+    /// Only the series a file names, which is quicker than reading all of it.
+    public func series(of url: URL) async throws -> (name: String?, number: Double?) {
+        let (tags, own) = await Self.tags(try await AVURLAsset(url: url).load(.metadata))
+        return Self.series(tags, own)
+    }
+
+    /// What the tags say, by their short names, and by name what an MP3 says in tags of its own.
+    private static func tags(_ items: [AVMetadataItem]) async -> (tags: [String: String], own: [String: String]) {
+        var tags: [String: String] = [:], own: [String: String] = [:]
+        for item in items {
+            let identifier = item.identifier?.rawValue ?? ""
+            // An MP3 keeps all tags of this kind under one name, and says which it is beside the value.
+            if identifier.hasSuffix("/TXXX"), let extra = try? await item.load(.extraAttributes), let name = extra[.info] as? String {
+                own[name.uppercased()] = try? await item.load(.stringValue)
+            }
+            guard let name = shortName(identifier) else { continue }
+            // Of two groupings, the one with a number is the series.
+            if let known = tags[name], name != "©grp" || known.contains("#") { continue }
+            var value = try? await item.load(.stringValue)
+            // The system gives these as they are in the file.
+            if value == nil, ["id3/MVNM", "id3/MVIN", "id3/GRP1"].contains(identifier) { value = (try? await item.load(.dataValue)).flatMap(frameText) }
+            // "3/9" is the third of nine.
+            if identifier == "id3/MVIN" { value = value?.split(separator: "/").first.map(String.init) }
+            guard let value, tags[name] == nil || value.contains("#") else { continue }
+            tags[name] = value
+        }
+        return (tags, own)
+    }
+
+    private static func series(_ tags: [String: String], _ own: [String: String]) -> (name: String?, number: Double?) {
+        seriesTags(tags.merging(own.filter { ["SERIES", "SERIES-PART", "PART"].contains($0.key) }) { first, _ in first })
+    }
+
+    /// The text of an MP3's frame: a byte for how it is written, then the letters, up to a nought.
+    static func frameText(_ frame: Data) -> String? {
+        guard let kind = frame.first else { return nil }
+        let letters = frame.dropFirst()
+        let text: String? = switch kind {
+        case 0: String(data: letters, encoding: .isoLatin1)
+        case 1: letters.count < 4 ? nil : String(data: letters, encoding: .utf16)
+        case 2: String(data: letters, encoding: .utf16BigEndian)
+        case 3: String(data: letters, encoding: .utf8)
+        default: nil
+        }
+        return text?.split(separator: "\0", omittingEmptySubsequences: false).first.flatMap { $0.isEmpty ? nil : String($0) }
     }
 
     /// The track number: "3/24" in an MP3, eight bytes in an M4A.
