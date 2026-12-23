@@ -18,8 +18,16 @@ public struct ChapterFinder: Sendable {
         var changed: Set<UUID> = [], answers: [UUID: Answer] = [:]
         func note() async {
             let waits = await busy(Set(answers.keys))
-            changed.formUnion((try? await library.note(chapters: answers.filter { !waits.contains($0.key) })) ?? [])
+            let found = (try? await library.note(chapters: answers.filter { !waits.contains($0.key) })) ?? []
+            changed.formUnion(found)
             answers = [:]
+            await library.finishMoves(of: Array(found))
+        }
+        // Those that could not be finished the last time.
+        let left = await library.chapterMoves()
+        if !left.isEmpty {
+            let waits = await busy(Set(left))
+            await library.finishMoves(of: left.filter { !waits.contains($0) })
         }
         for book in await library.booksToAskForChapters() {
             guard let answer = await ask(book) else { continue }
@@ -33,8 +41,8 @@ public struct ChapterFinder: Sendable {
 
     /// The same for one book, as it is about to be opened. Returns it as the library has it now.
     public func fill(_ book: Book) async -> Book {
-        guard await library.asksForChapters(book.id), let now = await library.book(book.id), let answer = await ask(now) else { return await library.book(book.id) ?? book }
-        _ = try? await library.note(chapters: [book.id: answer])
+        if await library.asksForChapters(book.id), let now = await library.book(book.id), let answer = await ask(now) { _ = try? await library.note(chapters: [book.id: answer]) }
+        await library.finishMoves(of: [book.id])
         return await library.book(book.id) ?? book
     }
 

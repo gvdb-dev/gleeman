@@ -229,11 +229,14 @@ import UIKit
         MarkIntent.run = { [weak self] source, pressed in await self?.marking.mark(from: source, pressed: pressed) ?? true }
         player.onWillPlay = { [weak self] in self?.previously.stop() }
         player.onWillPause = { [weak self] in self?.previously.stop() }
-        player.onRemotePlay = { [weak self] in
+        let stopReplay = { [weak self] in
             guard let previously = self?.previously, previously.playing || previously.preparing else { return false }
             previously.stop()
             return true
         }
+        player.onRemotePlay = stopReplay
+        player.onWillSkip = stopReplay
+        player.onWillJump = { [weak self] in self?.previously.stop() }
         previously.onFinish = { [weak self] book, range in self?.comeback.replayed(book, range) }
         player.onPlay = { [weak self] in
             self?.justFinished = nil
@@ -262,6 +265,8 @@ import UIKit
             if let book = await library.latest(), library.hasAudio(book) {
                 launchOpen = book.id
                 await player.open(book)
+                // Another was asked for meanwhile, and that one is the listener's doing.
+                if player.book?.id != book.id { launchOpen = nil }
             }
             launched = true
             // Beside the rest: with many books it takes a while.
@@ -378,6 +383,8 @@ import UIKit
         justFinished = nil
         await player.open(book)
         await refreshMarks()
+        // Another was asked for meanwhile: that one is not started by this.
+        guard player.book?.id == book.id, asked == book.id else { return }
         player.play()
         await tidyCopies()
     }
@@ -566,10 +573,14 @@ import UIKit
             } catch ImportError.notAudio {
                 refuse(("This file could not be added", "\u{201C}\(name)\u{201D} is not an audio file Gleeman can play."))
                 await log.write("book refused", ["why": "not audio"])
-            } catch ImportError.alreadyHere {
+            } catch ImportError.alreadyHere(let id) {
                 refusal = ("Already in your library", "")
                 await log.write("book refused", ["why": "already here"])
-                if move { for url in group { try? FileManager.default.removeItem(at: url) } }
+                // Only a file that is in the library in truth is a copy too many.
+                if move, let twin = await library.book(id), library.hasAudio(twin) {
+                    let prints = Set(twin.files.map(\.fingerprint))
+                    for url in group where (try? fingerprint(of: url)).map(prints.contains) == true { try? FileManager.default.removeItem(at: url) }
+                }
             } catch {
                 refuse(("This file could not be added", "\u{201C}\(name)\u{201D}: \(error.localizedDescription)"))
                 await log.write("book refused", ["why": "\(error)"])

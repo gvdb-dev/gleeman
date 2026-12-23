@@ -18,6 +18,8 @@ public struct HeardWords: Codable, Equatable, Sendable {
     public var from: String?
     /// The stretches heard so far, one for each piece finished, whether or not it held a word. Nil in a file from before they were kept.
     public private(set) var heard: [ClosedRange<Double>]?
+    /// Where the chapters that `done` counts begin, noted when the book got others. Nil when it never did.
+    var numbered: [Double]?
 
     public init(words: [TimedWord] = [], done: Set<Int> = [], paused: Bool = false) {
         self.words = words.sorted { $0.start < $1.start }
@@ -95,6 +97,18 @@ public struct HeardWords: Codable, Equatable, Sendable {
         out.from = from
         out.close(chapters: chapters, duration: range.upperBound - range.lowerBound)
         return out
+    }
+
+    /// The book has other chapters now: those done are noted by their new numbers. False when it is to be tried again.
+    static func move(_ url: URL, from old: [Chapter], to new: [Chapter], duration: Double) -> Bool {
+        let files = FileManager.default, starts = new.map(\.start)
+        guard files.fileExists(atPath: url.path) || files.fileExists(atPath: url.path + RemovedKeep.packed) else { return true }
+        guard let data = (try? Data(contentsOf: url)) ?? RemovedKeep.unpacked(url) else { return false }
+        // One that makes no sense never will.
+        guard let heard = try? JSONDecoder().decode(HeardWords.self, from: data), heard.numbered != starts,
+              var moved = joined([(heard, ChapterNumbers.chapters(heard.numbered, else: old), duration)], chapters: new, duration: duration) else { return true }
+        moved.numbered = starts
+        return (try? moved.write(to: url)) != nil
     }
 
     public static func read(_ url: URL) -> HeardWords? {

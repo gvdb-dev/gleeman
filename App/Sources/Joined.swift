@@ -22,6 +22,8 @@ extension Model {
         var all: [(listened: Listened, words: HeardWords?)] = []
         for book in books {
             await WordsFromAudio.shared.letGo(self, book.id)
+            // Read by the numbers of the chapters it has now.
+            await library.finishMoves(of: [book.id])
             let folder = library.folder(for: book.id), place = await places.place(for: book.id).seconds
             all.append(await Task.detached {
                 // One from before this was kept: what is before its place was heard.

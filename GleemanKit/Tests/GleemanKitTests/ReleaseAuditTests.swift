@@ -135,4 +135,212 @@ import Testing
         let scenes = [Scene(start: 0, end: 1, people: [1, 2, 3], lastLine: "", lastLineStart: -1), Scene(start: 5, end: 6, people: [1, 3], lastLine: "", lastLineStart: -1)]
         #expect(Story.links(scenes) == [Link(a: 1, b: 3, scenes: [0, 5])])
     }
+
+    // MARK: - Opening books
+
+    /// Two asked for at once: the first is let go of, and what it does never runs beside the second.
+    @MainActor @Test func theLastBookAskedForIsTheOneOpened() async {
+        let openings = Openings(), a = UUID(), b = UUID(), c = UUID()
+        var said: [String] = [], inside = 0
+        func open(_ id: UUID, _ name: String) async {
+            await openings.run(id) {
+                inside += 1
+                #expect(inside == 1, "never two at once")
+                said.append("begin " + name)
+                for _ in 0..<20 { await Task.yield() }
+                if openings.isWanted(id) { said.append("play " + name) }
+                inside -= 1
+            }
+        }
+        let first = Task { await open(a, "a") }
+        while said.isEmpty { await Task.yield() }
+        let second = Task { await open(b, "b") }
+        await Task.yield()
+        let third = Task { await open(c, "c") }
+        for one in [first, second, third] { await one.value }
+        #expect(said == ["begin a", "begin c", "play c"], "one asked for in between is never begun")
+        await open(c, "c")
+        #expect(said.count == 5, "the same one can be asked for again")
+    }
+
+    /// Closing waits for an opening under way, and is done whatever is asked for next.
+    @MainActor @Test func closingIsNeverPassedOver() async {
+        let openings = Openings(), a = UUID(), b = UUID()
+        var said: [String] = []
+        let opening = Task { await openings.run(a) { said.append("a"); for _ in 0..<20 { await Task.yield() }; said.append(openings.isWanted(a) ? "a stays" : "a goes") } }
+        while said.isEmpty { await Task.yield() }
+        let closing = Task { await openings.close { said.append("closed") } }
+        await Task.yield()
+        let next = Task { await openings.run(b) { said.append("b") } }
+        for one in [opening, closing, next] { await one.value }
+        #expect(said == ["a", "a goes", "closed", "b"])
+    }
+
+    // MARK: - After a restore from a backup, which has no audio in it
+
+    private func added(_ library: Library, files: Int = 1) async throws -> (book: Book, urls: [URL]) {
+        let from = try emptyFolder(), reader = FakeReader(found: Found(duration: 600, cover: Data("cover".utf8)))
+        let urls = try (1...files).map { n in
+            let url = from.appending(path: "0\(n).mp3")
+            try Data("audio \(n)".utf8).write(to: url)
+            return url
+        }
+        let importer = Importer(library: library, reader: reader)
+        let book = files == 1 ? try await importer.add(urls[0], move: false) : try await importer.add(together: urls, move: false)
+        try await library.update(book.id) { $0.speed = 1.5; $0.title = "Mine" }
+        return (try #require(await library.book(book.id)), urls)
+    }
+
+    @Test func aBookWithoutItsAudioTakesItsFileBack() async throws {
+        let library = try Library(folder: try emptyFolder()), (book, urls) = try await added(library)
+        try FileManager.default.removeItem(at: library.folder(for: book.id))
+        let importer = Importer(library: library, reader: FakeReader(found: Found(duration: 600, cover: Data("cover".utf8))))
+        // Under another name, as from another place.
+        let again = urls[0].deletingLastPathComponent().appending(path: "copy.mp3")
+        try FileManager.default.moveItem(at: urls[0], to: again)
+        #expect(try await importer.add(again, move: true) == book, "with all that was known of it")
+        #expect(library.hasAudio(book) && !FileManager.default.fileExists(atPath: again.path))
+        #expect(FileManager.default.fileExists(atPath: library.folder(for: book.id).appending(path: "cover.jpg").path))
+        #expect(await library.books() == [book])
+        try Data("audio 1".utf8).write(to: again)
+        await #expect(throws: ImportError.alreadyHere(book.id)) { try await importer.add(again, move: true) }
+        #expect(FileManager.default.fileExists(atPath: again.path))
+    }
+
+    @Test func aBookOfManyFilesTakesThemBackTogetherOrOneByOne() async throws {
+        let library = try Library(folder: try emptyFolder()), (book, urls) = try await added(library, files: 3), importer = Importer(library: library, reader: FakeReader())
+        try FileManager.default.removeItem(at: library.folder(for: book.id))
+        _ = try await importer.add(urls[1], move: false)
+        #expect(!library.hasAudio(book))
+        #expect(try await importer.add(together: urls, move: true) == book)
+        #expect(library.hasAudio(book) && urls.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+        #expect(await library.books() == [book])
+        #expect(try Data(contentsOf: library.folder(for: book.id).appending(path: "03.mp3")) == Data("audio 3".utf8))
+    }
+
+    /// Some of the files are another book's, or nobody's: nothing is guessed at, and nothing is lost.
+    @Test func filesOfMoreThanThatBookAreRefused() async throws {
+        let library = try Library(folder: try emptyFolder()), (book, urls) = try await added(library), other = urls[0].deletingLastPathComponent().appending(path: "other.mp3")
+        try Data("other".utf8).write(to: other)
+        try FileManager.default.removeItem(at: library.folder(for: book.id))
+        await #expect(throws: ImportError.alreadyHere(book.id)) { try await Importer(library: library, reader: FakeReader()).add(together: urls + [other], move: true) }
+        #expect((urls + [other]).allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+    }
+
+    // MARK: - Chapters found, and what is kept by their numbers
+
+    private let words = (0..<24).map { TimedWord(text: "w\($0)", start: Double($0), end: Double($0) + 0.5) }
+
+    /// Three files of eight seconds with two chapters each, the third heard and lined up.
+    private func threeParts(_ library: Library) async throws -> (id: UUID, heard: URL, lined: URL) {
+        let book = Book(title: "a", author: "", narrator: "", files: (1...3).map { BookFile(name: "0\($0).mp3", duration: 8, fingerprint: "\($0)") },
+                        chapters: (0..<3).map { Chapter(title: "P\($0)", start: Double($0) * 8) }, hasCover: false)
+        try await library.add(book)
+        let folder = library.folder(for: book.id)
+        for i in 1...3 { try makeChapteredMP3(["a", "b"], in: folder, name: "0\(i).mp3") }
+        try HeardWords(words: words.filter { $0.start >= 16 }, done: [2]).write(to: folder.appending(path: HeardWords.fileName))
+        try await ReadAlongStore { library.folder(for: $0) }.keep(TextMap(), chapter: 2, of: book.id)
+        return (book.id, folder.appending(path: HeardWords.fileName), folder.appending(path: "read-along.json"))
+    }
+    private func finder(_ library: Library) -> ChapterFinder { ChapterFinder(library: library) { try await AVBookReader().chapters(of: $0) } }
+    private func done(_ lined: URL) throws -> [Int] {
+        (try #require((try JSONSerialization.jsonObject(with: Data(contentsOf: lined)) as? [String: Any])?["done"] as? [Int])).sorted()
+    }
+
+    /// The numbers could not be written: they are put right the next time, however often it is tried.
+    @Test func numbersLeftBehindAreMovedLater() async throws {
+        let root = try emptyFolder(), library = try Library(folder: root), (id, heard, lined) = try await threeParts(library), folder = library.folder(for: id)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        _ = await finder(library).run()
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        #expect(await library.book(id)?.chapters.count == 6)
+        for _ in 0..<3 {
+            _ = await finder(try Library(folder: root)).run()
+            #expect(HeardWords.read(heard)?.done == [4, 5])
+            #expect(try done(lined) == [4, 5])
+        }
+    }
+
+    /// Stopped after one of the two was written, and before the library knew: it is not moved a second time.
+    @Test func numbersMovedOnceAreNotMovedAgain() async throws {
+        let root = try emptyFolder(), library = try Library(folder: root), (id, heard, lined) = try await threeParts(library), before = try Data(contentsOf: lined)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: lined.path)
+        let old = try #require(await library.book(id))
+        _ = try await library.note(chapters: [id: ChapterFinder.Answer(had: old.chapters, chapters: (0..<6).map { Chapter(title: "\($0)", start: Double($0) * 4) })])
+        #expect(HeardWords.read(heard)?.done == [2], "nothing is moved while everything else waits for the library")
+        let kept = try Data(contentsOf: root.appending(path: "library.json"))
+        #expect(await finder(library).fill(old).chapters.count == 6)
+        #expect(HeardWords.read(heard)?.done == [4, 5])
+        // As if the app had stopped before that was noted, with only the words written.
+        try kept.write(to: root.appending(path: "library.json"))
+        try? FileManager.default.removeItem(at: lined)
+        try before.write(to: lined)
+        _ = await finder(try Library(folder: root)).run()
+        #expect(HeardWords.read(heard)?.done == [4, 5])
+        #expect(try done(lined) == [4, 5])
+        #expect(await (try Library(folder: root)).chapterMoves().isEmpty)
+    }
+
+    /// The first launch goes through many long books, and one is opened meanwhile.
+    @Test func theLibraryAnswersWhileNumbersAreMoved() async throws {
+        let root = try emptyFolder(), library = try Library(folder: root), many = (0..<390_000).map { TimedWord(text: "word", start: Double($0) / 3, end: Double($0) / 3 + 0.2) }
+        let starts = (0..<50).map { Chapter(title: "P\($0)", start: Double($0) * 3_000) }, finer = (0..<100).map { Chapter(title: "C\($0)", start: Double($0) * 1_500) }
+        var answers: [UUID: ChapterFinder.Answer] = [:]
+        for n in 0..<3 {
+            let book = Book(title: "b\(n)", author: "", narrator: "", files: [BookFile(name: "a.mp3", duration: 150_000, fingerprint: "\(n)")], chapters: starts, hasCover: false)
+            try await library.add(book)
+            try FileManager.default.createDirectory(at: library.folder(for: book.id), withIntermediateDirectories: true)
+            try HeardWords(words: many, done: Set(0..<44)).write(to: library.folder(for: book.id).appending(path: HeardWords.fileName))
+            answers[book.id] = ChapterFinder.Answer(had: starts, chapters: finer)
+        }
+        let clock = ContinuousClock.now
+        let changed = try await library.note(chapters: answers)
+        #expect(changed.count == 3 && ContinuousClock.now - clock < .seconds(0.5))
+        let moving = Task { await ChapterFinder(library: library) { _ in [] }.run() }
+        var longest = Duration.zero, asked = 0
+        while await !library.chapterMoves().isEmpty, asked < 5_000 {
+            let began = ContinuousClock.now
+            _ = await library.books()
+            longest = max(longest, ContinuousClock.now - began)
+            asked += 1
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        _ = await moving.value
+        #expect(longest < .seconds(0.5))
+        #expect(HeardWords.read(library.folder(for: try #require(changed.first)).appending(path: HeardWords.fileName))?.done == Set(0..<88))
+    }
+
+    // MARK: - In step
+
+    /// Disconnecting parts the marks from books that are not on the phone. Connecting again without it keeps them.
+    @Test func aMacThatForgotThisPhoneIsConnectedAgainWithoutDisconnecting() {
+        let said = Step.trouble(mac: true, problem: .refused)
+        #expect(said == "VoxCarrel no longer knows this iPhone. Add it there again, then connect with the new code. Do not disconnect first: books that are not on this iPhone would lose their marks.")
+    }
+
+    @Test func descriptionsAreTidiedOnlyWhenTheyAreNew() async throws {
+        let folder = try emptyFolder(), text = String(repeating: "<p>A fine book &amp; a long one, told well.</p> ", count: 32)
+        let items = (0..<5_000).map { #"{"id":"\#($0)","media":{"numTracks":1,"duration":10,"metadata":{"title":"x","description":"\#(text) \#($0)"}}}"# }.joined(separator: ",")
+        let data = Data("{\"results\":[\(items)]}".utf8), listed = try await Shelf.listed(data)
+        #expect(listed == (try Shelf.books(inList: data)))
+        let all = listed.prefix(300).map { (folder: folder.appending(path: $0.id), said: $0.descriptions) }
+        let before = BookAbout.tidied
+        #expect(await BookAbout.note(all) == 300)
+        #expect(BookAbout.tidied - before <= 300)
+        let after = BookAbout.tidied
+        #expect(await BookAbout.note(all) == 0)
+        #expect(BookAbout.tidied == after, "the same words again are not looked at")
+        #expect(BookAbout.read(all[7].folder) == .text(try #require(listed[7].about)))
+        try FileManager.default.removeItem(at: all[7].folder)
+        #expect(await BookAbout.note([all[7], (all[8].folder, ["<b>New</b>"])]) == 2, "unless they went, or are others")
+        #expect(BookAbout.read(all[8].folder) == .text("New"))
+    }
+
+    @Test func listingFiveThousandBooksTidiesNothing() throws {
+        let text = String(repeating: "<p>A fine book &amp; a long one, told well.</p> ", count: 32)
+        let items = (0..<5_000).map { #"{"id":"\#($0)","media":{"numTracks":1,"duration":10,"metadata":{"title":"x","description":"\#(text)"}}}"# }.joined(separator: ",")
+        let data = Data("{\"results\":[\(items)]}".utf8), before = ContinuousClock.now
+        _ = try Shelf.books(inList: data)
+        #expect(ContinuousClock.now - before < .seconds(2))
+    }
 }

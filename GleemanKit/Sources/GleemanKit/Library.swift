@@ -26,6 +26,8 @@ public actor Library {
         var askedSeries: Set<UUID>?
         /// The same for all its chapters.
         var askedChapters: Set<UUID>?
+        /// Books that got other chapters, with those they had, until what is kept by their numbers is right too (`ChapterNumbers`).
+        var chapterMoves: [UUID: [Chapter]]?
     }
 
     /// Throws `.unreadable` if there is a library file that cannot be read. It is left as it is.
@@ -157,7 +159,7 @@ public actor Library {
     func asksForChapters(_ id: UUID) -> Bool { kept.askedChapters?.contains(id) != true && book(id)?.sample != true }
 
     /// Notes the chapters found in the files of many books, with one save. A book whose chapters changed meanwhile, or that was asked by
-    /// another, is left as it is. Returns the books that got more.
+    /// another, is left as it is. Returns the books that got more: what is kept by the numbers of theirs is still to be moved (`finishMoves`).
     func note(chapters answers: [UUID: ChapterFinder.Answer]) throws -> Set<UUID> {
         var next = kept, asked = kept.askedChapters ?? [], old: [Book] = []
         for index in next.books.indices {
@@ -167,13 +169,45 @@ public actor Library {
             guard answer.chapters != book.chapters else { continue }
             old.append(book)
             next.books[index].chapters = answer.chapters
+            renumber(book, in: &next)
         }
         asked.formIntersection(next.books.map(\.id))
         guard asked != kept.askedChapters else { return [] }
         next.askedChapters = asked
         try save(next)
-        for book in old { ChapterNumbers.move(in: folder(for: book.id), from: book.chapters, to: answers[book.id]?.chapters ?? [], duration: book.duration) }
         return Set(old.map(\.id))
+    }
+
+    /// Notes, with the change itself, that a book's chapters are others than what is kept by their numbers goes by.
+    private func renumber(_ was: Book, in next: inout Kept) {
+        guard next.chapterMoves?[was.id] == nil, ChapterNumbers.has(in: folder(for: was.id)) else { return }
+        next.chapterMoves = (next.chapterMoves ?? [:]).merging([was.id: was.chapters]) { old, _ in old }
+    }
+
+    /// The books with numbers still to move.
+    func chapterMoves() -> [UUID] { kept.chapterMoves.map { Array($0.keys) } ?? [] }
+
+    func chapterMove(_ id: UUID) -> (old: [Chapter], book: Book)? {
+        guard let old = kept.chapterMoves?[id], let book = book(id) else { return nil }
+        return (old, book)
+    }
+
+    func moved(_ done: [UUID: [Chapter]]) throws {
+        guard let waiting = kept.chapterMoves else { return }
+        let left = waiting.filter { done[$0.key] != $0.value }
+        guard left.count < waiting.count else { return }
+        var next = kept
+        next.chapterMoves = left.isEmpty ? nil : left
+        try save(next)
+    }
+
+    /// Changes a book, which may give it other chapters.
+    func refill(_ id: UUID, _ change: @Sendable (inout Book) -> Void) throws {
+        guard let index = kept.books.firstIndex(where: { $0.id == id }) else { return }
+        var next = kept
+        change(&next.books[index])
+        if next.books[index].chapters.map(\.start) != kept.books[index].chapters.map(\.start) { renumber(kept.books[index], in: &next) }
+        try save(next)
     }
 
     /// Notes the numbers of many books with one save, and none when nothing is new.
@@ -192,6 +226,8 @@ public actor Library {
 
     /// Keeps what a book going away leaves behind. Throws when not even what was heard could be kept; false without the room for its words.
     private func keep(_ book: Book) throws -> Bool {
+        // It is kept with the chapters it has now.
+        if let old = kept.chapterMoves?[book.id] { ChapterNumbers.move(in: folder(for: book.id), from: old, to: book.chapters, duration: book.duration) }
         let place = (try? Data(contentsOf: root.appending(path: "Places").appending(path: "\(book.id.uuidString).json"))).flatMap { try? JSONDecoder().decode(Place.self, from: $0) }
         return try RemovedKeep.keep(book, from: folder(for: book.id), to: maps(for: book.id), place: place?.seconds ?? 0, marks: MarkStore.count(book.id, in: root))
     }
@@ -263,6 +299,7 @@ public actor Library {
         let whole = try keep(book)
         var next = kept
         next.books.removeAll { $0.id == id }
+        next.chapterMoves?[id] = nil
         remember(book, in: &next)
         if book.link != nil { next.hidden = (kept.hidden ?? []) + book.files.map(\.fingerprint) }
         try save(next)
@@ -288,7 +325,7 @@ public actor Library {
         var whole: [UUID: Bool] = [:]
         for book in gone { whole[book.id] = try keep(book) }
         next.books.removeAll { $0.link?.folder == id }
-        for book in gone { remember(book, in: &next) }
+        for book in gone { remember(book, in: &next); next.chapterMoves?[book.id] = nil }
         next.folders = (kept.folders ?? []).filter { $0.id != id }
         try save(next)
         return gone.map { clear($0, whole: whole[$0.id] ?? true) }.allSatisfy(\.self)
@@ -314,6 +351,8 @@ public actor Library {
         next.books += new
         // One of several may have files that were never asked.
         next.askedChapters?.subtract(new.map(\.id))
+        // What they keep by the numbers of their chapters was made anew with them.
+        next.chapterMoves = next.chapterMoves?.filter { !old.contains($0.key) && !new.map(\.id).contains($0.key) }
         try save(next)
     }
 

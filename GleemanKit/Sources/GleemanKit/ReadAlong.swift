@@ -27,6 +27,8 @@ public actor ReadAlongStore {
         var done: Set<Int> = []
         /// 2 since every matched word has its own moment. An older map is too coarse to show the spoken word, so it is made again.
         var version: Int? = ReadAlongStore.version
+        /// Where the chapters that `done` counts begin, noted when the book got others.
+        var numbered: [Double]?
     }
 
     static let version = 2
@@ -36,18 +38,21 @@ public actor ReadAlongStore {
 
     public init(folder: @escaping @Sendable (UUID) -> URL) { self.folder = folder }
 
-    private static let fileName = "read-along.json"
+    static let fileName = "read-along.json"
     private func file(_ book: UUID) -> URL { folder(book).appending(path: Self.fileName) }
 
     /// Reads a book's file again when it is next asked for: its chapters may have changed since.
     public func reread(_ book: UUID) { open[book] = nil }
 
-    /// The book has other chapters now: those done are noted by their new numbers.
-    static func move(in folder: URL, from old: [Chapter], to new: [Chapter], duration: Double) {
-        let file = folder.appending(path: fileName)
-        guard let data = try? Data(contentsOf: file), var kept = try? JSONDecoder().decode(Kept.self, from: data) else { return }
-        kept.done = ChapterNumbers.moved(kept.done, from: old, to: new, duration: duration)
-        try? JSONEncoder().encode(kept).write(to: file, options: .atomic)
+    /// The book has other chapters now: those done are noted by their new numbers. False when it is to be tried again.
+    static func move(in folder: URL, from old: [Chapter], to new: [Chapter], duration: Double) -> Bool {
+        let file = folder.appending(path: fileName), starts = new.map(\.start)
+        guard FileManager.default.fileExists(atPath: file.path) else { return true }
+        guard let data = try? Data(contentsOf: file) else { return false }
+        guard var kept = try? JSONDecoder().decode(Kept.self, from: data), kept.numbered != starts else { return true }
+        kept.done = ChapterNumbers.moved(kept.done, from: ChapterNumbers.chapters(kept.numbered, else: old), to: new, duration: duration)
+        kept.numbered = starts
+        return (try? JSONEncoder().encode(kept).write(to: file, options: .atomic)) != nil
     }
 
     private func kept(_ book: UUID) -> Kept? {

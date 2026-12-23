@@ -177,8 +177,10 @@ public struct ShelfBook: Equatable, Sendable {
     public var chapters: [Chapter] = []
     public var place: RemotePlace?
     public var numbers: BookNumbers?
-    /// What the book is about, in plain words.
-    public var about: String?
+    /// What the book is about, as the server says it, the plainest first. Not tidied yet: that takes seconds for a large library.
+    public var descriptions: [String] = []
+    /// The same in plain words.
+    public var about: String? { BookAbout.tidy(all: descriptions) }
 }
 
 public enum ShelfError: Error, Equatable { case notUnderstood }
@@ -219,7 +221,7 @@ public enum Shelf {
         return ShelfBook(id: id, title: text(metadata["title"]), author: author, narrator: narrator, series: series, seriesNumber: number,
                          duration: Shelf.number(media["duration"]) ?? 0, size: Shelf.number(media["size"]).map { Int64($0) },
                          numbers: BookNumbers(isbn: metadata["isbn"] as? String, asin: metadata["asin"] as? String),
-                         about: BookAbout.tidy(metadata["descriptionPlain"] as? String) ?? BookAbout.tidy(metadata["description"] as? String))
+                         descriptions: ["descriptionPlain", "description"].compactMap { metadata[$0] as? String })
     }
 
     /// The audiobooks in a library's list. Books with no audio are left out.
@@ -230,6 +232,9 @@ public enum Shelf {
             return book(item)
         }
     }
+
+    /// The same, off the main thread: a large library's list takes a while to read.
+    @concurrent public static func listed(_ data: Data) async throws -> [ShelfBook] { try books(inList: data) }
 
     /// One book in full: its files in order, its chapters, and where the listener is if the server says.
     public static func book(inItem data: Data) throws -> ShelfBook {
@@ -438,7 +443,7 @@ public enum Step {
     public static func trouble(mac: Bool, problem: StepTrouble, at address: URL? = nil) -> String {
         guard mac else { return problem == .refused ? "The server has signed Gleeman out. Add it again\(address.map { " as \($0.absoluteString)" } ?? ""): nothing here is lost." : "The server cannot be reached just now." }
         switch problem {
-        case .refused: return "VoxCarrel no longer knows this iPhone. Disconnect, then connect again."
+        case .refused: return "VoxCarrel no longer knows this iPhone. Add it there again, then connect with the new code. Do not disconnect first: books that are not on this iPhone would lose their marks."
         case .notServing: return "VoxCarrel on your Mac is not serving players just now."
         case .noLibrary: return "No library is open in VoxCarrel on your Mac."
         case .unreachable: return "Your Mac cannot be reached just now."

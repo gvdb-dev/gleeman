@@ -22,7 +22,7 @@ public struct Importer: Sendable {
     /// Copies the file in, or moves it. If anything fails, no book is added and nothing is left behind.
     public func add(_ url: URL, move: Bool) async throws -> Book {
         let print = try fingerprint(of: url)
-        if let twin = await library.books().first(where: { $0.files.contains { $0.fingerprint == print } }) { throw ImportError.alreadyHere(twin.id) }
+        if let twin = await library.books().first(where: { $0.files.contains { $0.fingerprint == print } }) { return try await giveBack([url], prints: [print], to: twin, move: move) }
         let found = try await reader.read(url)
         if found.isProtected { throw ImportError.protected }
         guard found.duration > 0 else { throw ImportError.notAudio }
@@ -57,7 +57,7 @@ public struct Importer: Sendable {
     /// Adds files, already in order, as one book: each file a chapter. All of them, or none.
     public func add(together urls: [URL], move: Bool) async throws -> Book {
         let prints = try urls.map(fingerprint(of:))
-        if let twin = await library.books().first(where: { $0.files.contains { prints.contains($0.fingerprint) } }) { throw ImportError.alreadyHere(twin.id) }
+        if let twin = await library.books().first(where: { $0.files.contains { prints.contains($0.fingerprint) } }) { return try await giveBack(urls, prints: prints, to: twin, move: move) }
         var founds: [Found] = []
         for url in urls {
             let found = try await reader.read(url)
@@ -95,6 +95,36 @@ public struct Importer: Sendable {
         return book
     }
 
+    /// A book that is listed without its audio, as after the phone was restored from a backup, gets its files back, and stays as it is known.
+    /// Throws `alreadyHere` when they are all here, or not all its own.
+    private func giveBack(_ urls: [URL], prints: [String], to book: Book, move: Bool) async throws -> Book {
+        let folder = library.folder(for: book.id), files = FileManager.default
+        var missing: [(from: URL, to: URL)] = []
+        for (url, print) in zip(urls, prints) {
+            guard let file = book.files.first(where: { $0.fingerprint == print }) else { throw ImportError.alreadyHere(book.id) }
+            let home = folder.appending(path: file.name)
+            if !file.name.isEmpty, !files.fileExists(atPath: home.path) { missing.append((url, home)) }
+        }
+        // One in a folder, a cloud or on a server is fetched from there.
+        guard book.link == nil, !missing.isEmpty else { throw ImportError.alreadyHere(book.id) }
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (from, to) in missing {
+            // Under another name until it is whole, so half a file is never taken for the book's.
+            let half = folder.appending(path: "coming-" + UUID().uuidString)
+            do {
+                try files.copyItem(at: from, to: half)
+                try files.moveItem(at: half, to: to)
+            } catch {
+                try? files.removeItem(at: half)
+                throw error
+            }
+        }
+        let picture = folder.appending(path: "cover.jpg")
+        if book.hasCover, !files.fileExists(atPath: picture.path), let cover = try? await reader.read(urls[0]).cover { try? cover.write(to: picture, options: .atomic) }
+        if move { for url in urls { try? files.removeItem(at: url) } }
+        return book
+    }
+
     private static func chapters(names: [String], founds: [Found], title: String) -> [Chapter] {
         Parts.chapters(zip(names, founds).enumerated().map { index, pair in
             (Parts.chapterTitle(fileName: pair.0, title: pair.1.part, album: title, number: index + 1), pair.1.duration, pair.1.chapters)
@@ -121,7 +151,7 @@ public struct Importer: Sendable {
             let series = founds.compactMap(\.series).first, number = founds.compactMap(\.seriesNumber).first
             let suggested = founds.compactMap(\.sound).first
             let numbers = BookNumbers.shared(founds.map(\.numbers))
-            try await library.update(id) {
+            try await library.refill(id) {
                 $0.suggested = suggested ?? $0.suggested
                 $0.numbers = $0.numbers ?? numbers
                 $0.title = title
@@ -135,7 +165,7 @@ public struct Importer: Sendable {
                 $0.link?.size = size
                 $0.link?.modified = modified
             }
-            ChapterNumbers.move(in: folder, from: book.chapters, to: chapters, duration: lengths.reduce(0, +))
+            await library.finishMoves(of: [id])
         } catch {
             library.free(book)
             throw error
