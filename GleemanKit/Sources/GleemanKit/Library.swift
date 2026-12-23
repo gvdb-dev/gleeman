@@ -11,6 +11,8 @@ public actor Library {
     public nonisolated let root: URL
     private let file: URL
     private var kept: Kept
+    /// How many times the file was written, for the tests.
+    private(set) var saves = 0
 
     private struct Kept: Codable {
         var books: [Book] = []
@@ -20,6 +22,8 @@ public actor Library {
         var folders: [LinkedFolder]?
         /// Linked books the listener removed, by fingerprint, so they are not listed again.
         var hidden: [String]?
+        /// Books whose file was asked for its series, so each is read once.
+        var askedSeries: Set<UUID>?
     }
 
     /// Throws `.unreadable` if there is a library file that cannot be read. It is left as it is.
@@ -125,6 +129,24 @@ public actor Library {
         var next = kept
         change(&next.books[index])
         try save(next)
+    }
+
+    /// The books with no series whose file was not asked for one.
+    func booksToAskForSeries() -> [Book] {
+        kept.books.filter { !$0.hasSeries && kept.askedSeries?.contains($0.id) != true }
+    }
+
+    /// Notes what the files of many books say of their series, with one save. A series that is there stays. Returns how many books got one.
+    func note(series answers: [UUID: SeriesFinder.Answer]) throws -> Int {
+        var next = kept, found = 0
+        for index in next.books.indices {
+            guard !next.books[index].hasSeries, let name = answers[next.books[index].id]?.name else { continue }
+            (next.books[index].series, next.books[index].seriesNumber) = (name, answers[next.books[index].id]?.number)
+            found += 1
+        }
+        next.askedSeries = (kept.askedSeries ?? []).union(answers.keys).intersection(next.books.map(\.id))
+        try save(next)
+        return found
     }
 
     /// Notes the numbers of many books with one save, and none when nothing is new.
@@ -283,6 +305,7 @@ public actor Library {
 
     private func save(_ next: Kept) throws {
         try Self.encoder.encode(next).write(to: file, options: .atomic)
+        saves += 1
         kept = next
     }
 

@@ -258,12 +258,13 @@ import UIKit
             await log.write("launched")
             await refresh()
             await takeInDocuments()
-            await readSeries()
             if let book = await library.latest(), library.hasAudio(book) {
                 launchOpen = book.id
                 await player.open(book)
             }
             launched = true
+            // Beside the rest: with many books it takes a while.
+            Task(priority: .utility) { await findSeries() }
             // Early, as the open book's words and the charger wait on it.
             await marking.checkTranscriber()
             await syncFolders()
@@ -297,19 +298,14 @@ import UIKit
         await stats.refresh(books: all, marks: marks)
     }
 
-    /// Books added before series were read are asked once what series they belong to.
-    func readSeries() async {
-        var asked = Set(UserDefaults.standard.stringArray(forKey: "seriesAsked") ?? [])
-        var changed = false
-        for book in await library.books() where !asked.contains(book.id.uuidString) {
-            asked.insert(book.id.uuidString)
-            guard book.series == nil, let file = book.files.first, library.hasAudio(book),
-                  let found = try? await AVBookReader().read(library.folder(for: book.id).appending(path: file.name)), let name = found.series else { continue }
-            try? await library.update(book.id) { $0.series = name; $0.seriesNumber = found.seriesNumber }
-            changed = true
-        }
-        UserDefaults.standard.set(Array(asked), forKey: "seriesAsked")
-        if changed { await refresh() }
+    /// Books added before their series could be read are asked once what series they belong to.
+    private func findSeries() async {
+        let found = await SeriesFinder(library: library) { try await AVBookReader().series(of: $0) }.run()
+        // Kept here before, by a Gleeman that did not see the series of an MP3.
+        UserDefaults.standard.removeObject(forKey: "seriesAsked")
+        guard found > 0 else { return }
+        await log.write("series found", ["books": String(found)])
+        await refresh()
     }
 
     /// "Book 2 · Sherlock Holmes", for a book that says its series.

@@ -96,6 +96,8 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
 
     public var duration: Double { files.reduce(0) { $0 + $1.duration } }
 
+    var hasSeries: Bool { series.map { !seriesKey($0).isEmpty } ?? false }
+
     /// A linked book whose file has never been fetched, so only its file name is known.
     public var isWaiting: Bool { link != nil && duration == 0 }
 

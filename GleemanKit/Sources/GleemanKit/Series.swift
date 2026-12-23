@@ -7,10 +7,12 @@ public func seriesTags(_ tags: [String: String]) -> (name: String?, number: Doub
         guard let value = tags[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
         return value
     }
-    func number(_ key: String) -> Double? { clean(key).flatMap { Double($0.replacingOccurrences(of: ",", with: ".")) } }
+    // "nan" and "inf" are numbers to Swift, and cannot be kept in the library's file.
+    func number(in text: String) -> Double? { Double(text).flatMap { abs($0) < 1e9 ? $0 : nil } }
+    func number(_ key: String) -> Double? { clean(key).flatMap { number(in: $0.replacingOccurrences(of: ",", with: ".")) } }
     if let name = clean("SERIES") { return (name, number("SERIES-PART") ?? number("PART") ?? number("©mvi")) }
     if let name = clean("©mvn") { return (name, number("©mvi")) }
-    if let group = clean("©grp"), let hash = group.lastIndex(of: "#"), let part = Double(group[group.index(after: hash)...].trimmingCharacters(in: .whitespaces)) {
+    if let group = clean("©grp"), let hash = group.lastIndex(of: "#"), let part = number(in: group[group.index(after: hash)...].trimmingCharacters(in: .whitespaces)) {
         let name = group[..<hash].trimmingCharacters(in: .whitespacesAndNewlines)
         if !name.isEmpty { return (name, part) }
     }
