@@ -226,7 +226,7 @@ import UIKit
     func start() {
         // Before any screen can offer one of them.
         clearOutbox()
-        MarkIntent.run = { [weak self] source, pressed in await self?.marking.mark(from: source, pressed: pressed) }
+        MarkIntent.run = { [weak self] source, pressed in await self?.marking.mark(from: source, pressed: pressed) ?? true }
         player.onWillPlay = { [weak self] in self?.previously.stop() }
         player.onWillPause = { [weak self] in self?.previously.stop() }
         player.onRemotePlay = { [weak self] in

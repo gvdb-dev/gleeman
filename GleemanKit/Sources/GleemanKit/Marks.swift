@@ -184,3 +184,9 @@ public struct BookMarksPage: Sendable {
         new = marks.filter { !$0.reviewed }.count
     }
 }
+
+/// Whether a press makes a mark. Away from the app (the lock screen, headphones, Siri, the Action Button, the car)
+/// a press while the book is paused is a slip, so it marks nothing.
+public enum MarkPress {
+    public static func allowed(inApp: Bool, playing: Bool) -> Bool { inApp || playing }
+}

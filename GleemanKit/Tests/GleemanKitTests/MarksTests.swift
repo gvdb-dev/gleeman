@@ -206,3 +206,15 @@ struct MarkWordsTests {
         #expect(try await store.marks(for: other).count == 1)
     }
 }
+
+struct MarkWhilePausedTests {
+    @Test func aPressFromOutsideTheAppNeedsTheBookPlaying() {
+        #expect(MarkPress.allowed(inApp: false, playing: true))
+        #expect(!MarkPress.allowed(inApp: false, playing: false))
+    }
+
+    @Test func theAppsOwnButtonMarksWhilePaused() {
+        // The book is in front of the listener, so a paused mark there is meant.
+        #expect(MarkPress.allowed(inApp: true, playing: false))
+    }
+}
