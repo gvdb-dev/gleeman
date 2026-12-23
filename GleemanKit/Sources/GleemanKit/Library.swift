@@ -24,6 +24,8 @@ public actor Library {
         var hidden: [String]?
         /// Books whose file was asked for its series, so each is read once.
         var askedSeries: Set<UUID>?
+        /// The same for all its chapters.
+        var askedChapters: Set<UUID>?
     }
 
     /// Throws `.unreadable` if there is a library file that cannot be read. It is left as it is.
@@ -147,6 +149,31 @@ public actor Library {
         next.askedSeries = (kept.askedSeries ?? []).union(answers.keys).intersection(next.books.map(\.id))
         try save(next)
         return found
+    }
+
+    /// The books whose files were not asked for all their chapters. The sample has the one it was given.
+    func booksToAskForChapters() -> [Book] { kept.books.filter { $0.sample != true && kept.askedChapters?.contains($0.id) != true } }
+
+    func asksForChapters(_ id: UUID) -> Bool { kept.askedChapters?.contains(id) != true && book(id)?.sample != true }
+
+    /// Notes the chapters found in the files of many books, with one save. A book whose chapters changed meanwhile, or that was asked by
+    /// another, is left as it is. Returns the books that got more.
+    func note(chapters answers: [UUID: ChapterFinder.Answer]) throws -> Set<UUID> {
+        var next = kept, asked = kept.askedChapters ?? [], old: [Book] = []
+        for index in next.books.indices {
+            let book = next.books[index]
+            guard let answer = answers[book.id], !asked.contains(book.id), answer.had == book.chapters else { continue }
+            asked.insert(book.id)
+            guard answer.chapters != book.chapters else { continue }
+            old.append(book)
+            next.books[index].chapters = answer.chapters
+        }
+        asked.formIntersection(next.books.map(\.id))
+        guard asked != kept.askedChapters else { return [] }
+        next.askedChapters = asked
+        try save(next)
+        for book in old { ChapterNumbers.move(in: folder(for: book.id), from: book.chapters, to: answers[book.id]?.chapters ?? [], duration: book.duration) }
+        return Set(old.map(\.id))
     }
 
     /// Notes the numbers of many books with one save, and none when nothing is new.
@@ -285,6 +312,8 @@ public actor Library {
         for book in kept.books where old.contains(book.id) { for file in book.files { next.removed[file.fingerprint] = book.id } }
         next.books.removeAll { old.contains($0.id) || new.map(\.id).contains($0.id) }
         next.books += new
+        // One of several may have files that were never asked.
+        next.askedChapters?.subtract(new.map(\.id))
         try save(next)
     }
 

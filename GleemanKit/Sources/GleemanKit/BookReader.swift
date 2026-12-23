@@ -78,9 +78,7 @@ public struct AVBookReader: BookReader {
             if let art = AVMetadataItem.metadataItems(from: common, filteredByIdentifier: .commonIdentifierArtwork).first {
                 found.cover = try? await art.load(.dataValue)
             }
-            for group in (try? await asset.loadChapterMetadataGroups(bestMatchingPreferredLanguages: Locale.preferredLanguages)) ?? [] {
-                found.chapters.append(RawChapter(title: try await text(group.items, .commonIdentifierTitle), start: group.timeRange.start.seconds))
-            }
+            found.chapters = (try? await FileChapters.read(asset)) ?? []
             return found
         } catch {
             throw ImportError.notAudio
@@ -101,6 +99,11 @@ public struct AVBookReader: BookReader {
     public func series(of url: URL) async throws -> (name: String?, number: Double?) {
         let (tags, own) = await Self.tags(try await AVURLAsset(url: url).load(.metadata))
         return Self.series(tags, own)
+    }
+
+    /// Only the chapters a file has, none when it has none. Throws for one that cannot be read.
+    public func chapters(of url: URL) async throws -> [RawChapter] {
+        try await FileChapters.read(AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: precise]))
     }
 
     /// What the tags say, by their short names, and by name what an MP3 says in tags of its own.

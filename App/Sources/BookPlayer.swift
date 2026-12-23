@@ -66,6 +66,8 @@ enum SleepLength: Equatable {
     @ObservationIgnored var onChange: () -> Void = {}
     /// A book's item has been made and is about to be given to the player.
     @ObservationIgnored var onItem: (AVPlayerItem, Book) async -> Void = { _, _ in }
+    /// A book is about to be opened. Returns it as it should be opened: with all its chapters, if they were not read before.
+    @ObservationIgnored var onWillOpen: (Book) async -> Book = { $0 }
     /// A book was opened, or the open one was let go of.
     @ObservationIgnored var onOpen: (Book?) -> Void = { _ in }
     /// A book played to its end.
@@ -149,6 +151,7 @@ enum SleepLength: Equatable {
         await save()
         // Everything the new book needs is read before any of the player's state changes. A save that runs during these
         // waits (a pause's, or the periodic one) then finds the old book with its own records and writes them to its own folder.
+        let book = await onWillOpen(book)
         let saved = await places.placeToOpen(for: book.id)
         var kept = await playLogs.log(for: book.id)
         // A stretch left open when the app was last stopped ends where it was last seen.

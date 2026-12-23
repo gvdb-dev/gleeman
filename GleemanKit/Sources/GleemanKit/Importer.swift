@@ -135,6 +135,7 @@ public struct Importer: Sendable {
                 $0.link?.size = size
                 $0.link?.modified = modified
             }
+            ChapterNumbers.move(in: folder, from: book.chapters, to: chapters, duration: lengths.reduce(0, +))
         } catch {
             library.free(book)
             throw error

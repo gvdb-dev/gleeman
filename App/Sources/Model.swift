@@ -253,6 +253,7 @@ import UIKit
             self?.rating.heardOut(book)
             self?.stats.flush()
         }
+        player.onWillOpen = { [weak self] book in await self?.withChapters(book) ?? book }
         player.onOpen = { [weak self] book in Task { await self?.readAlong.opened(book) } }
         Task {
             await log.write("launched")
@@ -264,7 +265,10 @@ import UIKit
             }
             launched = true
             // Beside the rest: with many books it takes a while.
-            Task(priority: .utility) { await findSeries() }
+            Task(priority: .utility) {
+                await findSeries()
+                await findChapters()
+            }
             // Early, as the open book's words and the charger wait on it.
             await marking.checkTranscriber()
             await syncFolders()
@@ -306,6 +310,28 @@ import UIKit
         guard found > 0 else { return }
         await log.write("series found", ["books": String(found)])
         await refresh()
+    }
+
+    private var chapterFinder: ChapterFinder { ChapterFinder(library: library) { try await AVBookReader().chapters(of: $0) } }
+
+    /// Books added before all chapters could be read are asked once for theirs. The open book, and one whose words are held, are left
+    /// for when they are next opened.
+    private func findChapters() async {
+        let found = await chapterFinder.run { [weak self] ids in
+            await MainActor.run { ids.filter { self?.player.book?.id == $0 || WordsFromAudio.shared.held($0) != nil } }
+        }
+        guard !found.isEmpty else { return }
+        await log.write("chapters found", ["books": String(found.count)])
+        await refresh()
+    }
+
+    /// A book about to be opened, or to have its words made: with all its chapters, so that nothing is counted by the old ones.
+    func withChapters(_ book: Book) async -> Book {
+        let now = await chapterFinder.fill(book)
+        guard now.chapters.count != book.chapters.count else { return book }
+        await log.write("chapters found", ["books": "1", "chapters": String(now.chapters.count)])
+        await refresh()
+        return now
     }
 
     /// "Book 2 · Sherlock Holmes", for a book that says its series.

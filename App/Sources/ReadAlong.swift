@@ -215,6 +215,7 @@ import UIKit
         guard open == book.id, let read else { return }
         text = read
         textStamp += 1
+        await store.reread(book.id)
         map = await store.map(book.id)
         done = await store.chaptersDone(book.id)
         lineUp()

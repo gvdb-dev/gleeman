@@ -36,7 +36,19 @@ public actor ReadAlongStore {
 
     public init(folder: @escaping @Sendable (UUID) -> URL) { self.folder = folder }
 
-    private func file(_ book: UUID) -> URL { folder(book).appending(path: "read-along.json") }
+    private static let fileName = "read-along.json"
+    private func file(_ book: UUID) -> URL { folder(book).appending(path: Self.fileName) }
+
+    /// Reads a book's file again when it is next asked for: its chapters may have changed since.
+    public func reread(_ book: UUID) { open[book] = nil }
+
+    /// The book has other chapters now: those done are noted by their new numbers.
+    static func move(in folder: URL, from old: [Chapter], to new: [Chapter], duration: Double) {
+        let file = folder.appending(path: fileName)
+        guard let data = try? Data(contentsOf: file), var kept = try? JSONDecoder().decode(Kept.self, from: data) else { return }
+        kept.done = ChapterNumbers.moved(kept.done, from: old, to: new, duration: duration)
+        try? JSONEncoder().encode(kept).write(to: file, options: .atomic)
+    }
 
     private func kept(_ book: UUID) -> Kept? {
         if let known = open[book] { return known }
