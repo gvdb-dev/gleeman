@@ -11,9 +11,18 @@ enum SleepLength: Equatable {
 
 /// Plays one book, keeps its place, and answers the lock screen, headphones and calls.
 @MainActor @Observable final class BookPlayer {
-    private(set) var book: Book?
+    private(set) var book: Book? { didSet { keepChapter() } }
     private(set) var isPlaying = false
-    private(set) var place = 0.0
+    private(set) var place = 0.0 { didSet { keepChapter() } }
+    /// The chapter playing, changed only when it changes. What shows chapters but not the place (the car) watches this,
+    /// so it is not drawn again twice a second as `place` moves.
+    private(set) var chapterNow = 0
+    /// When Play was asked for before a book was open. It is kept only briefly, for the book the app opens as it starts.
+    @ObservationIgnored private var playWhenOpen: Date?
+    private func keepChapter() {
+        let now = chapter
+        if now != chapterNow { chapterNow = now }
+    }
     /// The place to the moment, for following the voice word by word. `place` only moves twice a second.
     var placeNow: Double {
         let seconds = player.currentTime().seconds
@@ -28,6 +37,14 @@ enum SleepLength: Equatable {
     private(set) var soundScope = SoundScope.all
     /// The place before the last big jump, while it is still on offer.
     private(set) var wayBack: WayBack?
+    /// Where the open book has been played, and its big jumps, for the last 30 days.
+    private(set) var playLog = PlayLog()
+    /// The stretches of the open book that were played, never including what a jump or skip passed over.
+    private(set) var listened = Listened()
+    /// The book `playLog`, `listened`, the place and `heard` belong to, set with them.
+    @ObservationIgnored private var recordsFor: UUID?
+    /// Where the stretch being played now began, or was last counted to.
+    @ObservationIgnored private var stretch = ListeningStretch()
 
     @ObservationIgnored var onPlay: () -> Void = {}
     @ObservationIgnored var onPause: () -> Void = {}
@@ -43,6 +60,7 @@ enum SleepLength: Equatable {
 
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let places: PlaceStore
+    @ObservationIgnored private let playLogs: PlayLogStore
     @ObservationIgnored private let log: EventLog
     @ObservationIgnored private let player = AVPlayer()
     @ObservationIgnored private var watching: NSKeyValueObservation?
@@ -90,9 +108,10 @@ enum SleepLength: Equatable {
         return AVPlayerItem(asset: whole)
     }
 
-    init(library: Library, places: PlaceStore, log: EventLog) {
+    init(library: Library, places: PlaceStore, playLogs: PlayLogStore, log: EventLog) {
         self.library = library
         self.places = places
+        self.playLogs = playLogs
         self.log = log
         Self.current = self
         player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 2), queue: .main) { time in
@@ -104,23 +123,47 @@ enum SleepLength: Equatable {
             Task { @MainActor in Self.current?.statusChanged() }
         }
         listenToTheSystem()
+        DetailedLog.shared.attach(player: player, log: log)
     }
 
     func open(_ book: Book) async {
         if self.book?.id == book.id { return }
-        pause()
+        // With no book open there is nothing to stop, and a Play waiting for this book must not be taken back.
+        if self.book != nil { pause() }
+        playLog.stopped(at: place, now: .now)
+        endStretch()
         await save()
-        let saved = await places.place(for: book.id)
+        // Everything the new book needs is read before any of the player's state changes. A save that runs during these
+        // waits (a pause's, or the periodic one) then finds the old book with its own records and writes them to its own folder.
+        let saved = await places.placeToOpen(for: book.id)
+        var kept = await playLogs.log(for: book.id)
+        // A stretch left open when the app was last stopped ends where it was last seen.
+        if let open = kept.open { kept.stopped(at: open.to, now: open.ended) }
+        kept.prune(now: .now)
+        let start = min(saved.seconds, max(0, book.duration - 1))
+        let record: Listened
+        if let read = Listened.read(library.folder(for: book.id).appending(path: Listened.fileName)) {
+            record = read
+        } else {
+            var first = Listened()
+            first.firstOpen(at: start)
+            record = first
+        }
+        // From here nothing waits until the book, its place and its records are all the new book's.
         self.book = book
-        jumps.forget()
-        offerChanged()
-        place = min(saved.seconds, max(0, book.duration - 1))
+        place = start
         heard = saved.heard
         pausedAt = saved.saved
+        playLog = kept
+        listened = record
+        recordsFor = book.id
+        jumps.forget()
+        offerChanged()
+        stretch = ListeningStretch()
         speed = book.speed ?? Settings.defaultSpeed
         sleep(nil)
         artwork = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path).map(Self.artwork)
-        guard let item = await item(for: book) else { onOpen(book); return }
+        guard let item = await item(for: book) else { playWhenOpen = nil; onOpen(book); return }
         item.audioTimePitchAlgorithm = .timeDomain
         sound = Settings.sounds.sound(for: book)
         soundScope = Settings.sounds.scope(for: book)
@@ -131,6 +174,10 @@ enum SleepLength: Equatable {
         showNowPlaying()
         await log.write("book opened", ["place": String(Int(place))])
         onOpen(book)
+        if let asked = playWhenOpen {
+            playWhenOpen = nil
+            if Date.now.timeIntervalSince(asked) < 15 { play() }
+        }
     }
 
     /// iOS asks for the picture from a queue of its own, so this must not be tied to the main actor.
@@ -186,8 +233,14 @@ enum SleepLength: Equatable {
     }
 
     /// The open book's text was added, taken away, or opened and closed on the playing screen.
-    func setText(_ file: BookTextFile?, readsAlong: Bool?) {
+    /// `why` names what asked, for the detailed log in development builds.
+    func setText(_ file: BookTextFile?, readsAlong: Bool?, why: String = "text changed") {
         guard var book else { return }
+        // Each time the words open or close in development builds, with what did it, since they have been found open after a lock.
+        if DetailedLog.on.load(ordering: .relaxed), (book.readsAlong == true) != (readsAlong == true) {
+            let fields = ["why": why, "place": String(format: "%.1f", place), "playing": isPlaying ? "yes" : "no"]
+            Task { await log.write(readsAlong == true ? "words opened" : "words closed", fields) }
+        }
         book.text = file
         book.readsAlong = readsAlong
         self.book = book
@@ -211,7 +264,12 @@ enum SleepLength: Equatable {
     }
 
     func play() {
-        guard let book else { return }
+        // Play asked for before any book is open (the car or headphones, as the app starts again): it plays once one is.
+        guard let book else {
+            playWhenOpen = .now
+            Task { await log.write("play waits for the book") }
+            return
+        }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try AVAudioSession.sharedInstance().setActive(true)
@@ -221,11 +279,11 @@ enum SleepLength: Equatable {
         if !isPlaying, !wantsToPlay {
             if Settings.restartEarlier {
                 let back = restartPlace(from: place, pausedFor: Date.now.timeIntervalSince(pausedAt), chapters: book.chapters)
-                if back < place { move(to: back) }
+                if back < place { move(to: back, why: "restart earlier") }
             }
             // Pressing play soon after the sleep timer stopped the book starts the same timer again.
             if let lastSleep, Date.now.timeIntervalSince(sleepStopped) < 120 { sleep(lastSleep) }
-            if place >= book.duration - 1 { move(to: 0) }
+            if place >= book.duration - 1 { move(to: 0, why: "from the start") }
         }
         wantsToPlay = true
         player.volume = 1
@@ -238,6 +296,7 @@ enum SleepLength: Equatable {
 
     func pause() {
         wantsToPlay = false
+        playWhenOpen = nil
         player.pause()
     }
 
@@ -246,6 +305,8 @@ enum SleepLength: Equatable {
     /// Stops and lets go of the book, as when it is removed.
     func close() async {
         pause()
+        playLog.stopped(at: place, now: .now)
+        endStretch()
         await save()
         book = nil
         place = 0
@@ -262,16 +323,20 @@ enum SleepLength: Equatable {
     }
 
     /// The short skips never leave a way back, whatever their length.
-    func skip(_ seconds: Double) { seek(to: place + seconds, remember: false) }
+    func skip(_ seconds: Double, why: String = "skip") { seek(to: place + seconds, remember: false, why: why) }
 
-    func seek(to seconds: Double, remember: Bool = true) {
+    /// `why` names what asked for the jump, for the detailed log.
+    func seek(to seconds: Double, remember: Bool = true, why: String = "unknown") {
         guard let book else { return }
         let target = min(max(0, seconds), max(0, book.duration - 1))
         if remember {
             jumps.moved(from: place, to: target, at: .now)
             offerChanged()
+            playLog.jumped(from: place, to: target, now: .now, playing: isPlaying, car: inCar)
         }
-        move(to: target)
+        move(to: target, why: why)
+        // After the move, so a stretch left playing on is gone back to from where it was last touched.
+        touched()
         Task { await save() }
     }
 
@@ -279,9 +344,29 @@ enum SleepLength: Equatable {
     func takeWayBack() {
         guard let target = jumps.take(from: place, at: .now) else { return offerChanged() }
         offerChanged()
-        move(to: target)
+        playLog.jumped(from: place, to: target, now: .now, playing: isPlaying, car: inCar)
+        move(to: target, why: "way back")
+        touched()
         Task { await save() }
     }
+
+    /// Goes back to a place from the log. The move is logged too, and the way forward is offered for ten seconds.
+    func go(to visit: Visit) {
+        guard let book else { return }
+        let target = min(max(0, visit.target), max(0, book.duration - 1))
+        playLog.jumped(from: place, to: target, now: .now, playing: isPlaying, car: inCar)
+        jumps.went(from: place, to: target, at: .now)
+        offerChanged()
+        move(to: target, why: "where you've been")
+        touched()
+        Task { await save() }
+    }
+
+    /// The listener did something while the book played, so it was not left playing on its own.
+    func touched() { playLog.touched(at: place, now: .now) }
+
+    /// Playing through the car.
+    private var inCar: Bool { AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .carAudio } }
 
     private func offerChanged() {
         wayBack = jumps.offer(at: .now)
@@ -296,18 +381,19 @@ enum SleepLength: Equatable {
 
     func nextChapter() {
         guard let book, chapter + 1 < book.chapters.count else { return }
-        seek(to: book.chapters[chapter + 1].start)
+        seek(to: book.chapters[chapter + 1].start, why: "next chapter")
     }
 
     func previousChapter() {
         guard let book else { return }
         // Within the first seconds of a chapter, go to the one before.
-        seek(to: place - chapterStart < 3 && chapter > 0 ? book.chapters[chapter - 1].start : chapterStart)
+        seek(to: place - chapterStart < 3 && chapter > 0 ? book.chapters[chapter - 1].start : chapterStart, why: "previous chapter")
     }
 
     func setSpeed(_ new: Double, forAllBooks: Bool) {
         guard let book else { return }
         speed = min(3.5, max(0.5, (new * 20).rounded() / 20))
+        touched()
         if isPlaying { player.rate = Float(speed) }
         if forAllBooks { Settings.defaultSpeed = speed }
         let speed = speed
@@ -320,6 +406,7 @@ enum SleepLength: Equatable {
 
     func sleep(_ length: SleepLength?) {
         sleepLength = length
+        touched()
         player.volume = 1
         switch length {
         case .minutes(let minutes): sleepEnds = .now.addingTimeInterval(Double(minutes) * 60)
@@ -338,12 +425,32 @@ enum SleepLength: Equatable {
     }
 
     func save() async {
-        guard let book else { return }
+        // Only the records that are this book's: never another book's, should a save come between a book and its records.
+        guard let book, recordsFor == book.id else { return }
+        // Taken before the first wait, so a book opened meanwhile never gets this one's log.
+        playLog.prune(now: .now)
+        let kept = playLog
+        let record = listened
+        let listenedFile = library.folder(for: book.id).appending(path: Listened.fileName)
+        try? record.write(to: listenedFile)
         try? await places.save(Place(seconds: place, heard: heard, saved: isPlaying ? .now : pausedAt), for: book.id)
+        try? await playLogs.save(kept, for: book.id)
     }
 
-    private func move(to seconds: Double) {
+    /// Counts the stretch played so far and ends it. A jump or skip ends one; what it passes over is never added.
+    private func endStretch() {
+        if let span = stretch.end(at: place, speed: speed) { listened.add(from: span.lowerBound, to: span.upperBound) }
+    }
+
+    private func move(to seconds: Double, why: String) {
+        // Every jump in development builds, with what asked for it, so a lost place can always be explained.
+        if DetailedLog.on.load(ordering: .relaxed) {
+            let fields = ["from": String(format: "%.1f", place), "to": String(format: "%.1f", seconds), "why": why, "playing": isPlaying ? "yes" : "no"]
+            Task { await log.write("jumped", fields) }
+        }
+        endStretch()
         place = seconds
+        if isPlaying { stretch.begin(at: seconds) }
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         showNowPlaying()
     }
@@ -353,6 +460,8 @@ enum SleepLength: Equatable {
         let chapterBefore = chapter
         place = seconds
         hear(seconds, in: &heard)
+        playLog.reached(seconds, now: .now)
+        if let span = stretch.reached(seconds, speed: speed) { listened.add(from: span.lowerBound, to: span.upperBound) }
         if Int(seconds * 2) % 10 == 0 { Task { await save() } }
         if chapter != chapterBefore {
             // The chapter-end timer stops at the join, not a moment into the next chapter.
@@ -390,9 +499,14 @@ enum SleepLength: Equatable {
         let now = player.timeControlStatus != .paused
         guard now != isPlaying else { return }
         isPlaying = now
-        if !now {
+        if now {
+            playLog.started(at: place, now: .now, car: inCar)
+            stretch.begin(at: place)
+        } else {
             stopped = .now
             pausedAt = .now
+            playLog.stopped(at: place, now: .now)
+            endStretch()
         }
         showNowPlaying()
         Task {
@@ -441,20 +555,20 @@ enum SleepLength: Equatable {
         on(remote.togglePlayPauseCommand, "toggle") { player, _ in player.toggle() }
         on(remote.nextTrackCommand, "next") { $0.onNextTrack($1) }
         on(remote.previousTrackCommand, "previous") { player, _ in player.previousChapter() }
-        on(remote.skipForwardCommand, "forward") { player, _ in player.skip(Settings.skipForward) }
-        on(remote.skipBackwardCommand, "back") { player, _ in player.skip(-Settings.skipBack) }
+        on(remote.skipForwardCommand, "forward") { player, _ in player.skip(Settings.skipForward, why: "remote forward") }
+        on(remote.skipBackwardCommand, "back") { player, _ in player.skip(-Settings.skipBack, why: "remote back") }
         remote.skipForwardCommand.preferredIntervals = [NSNumber(value: UserDefaults.standard.double(forKey: "skipForward"))]
         remote.skipBackwardCommand.preferredIntervals = [NSNumber(value: UserDefaults.standard.double(forKey: "skipBack"))]
+        // A bar dragged on the phone's lock screen once moved a paused book hours back without the listener knowing.
+        // iOS sends the car's bar and the lock screen's the same way, so dragging is allowed only while CarPlay is connected.
         remote.changePlaybackPositionCommand.addTarget { @Sendable event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let position = event.positionTime
             Task { @MainActor in
-                if let player = Self.current { player.seek(to: player.chapterStart + position) }
+                if let player = Self.current { player.seek(to: player.chapterStart + position, why: "car bar") }
             }
             return .success
         }
-        // A bar dragged on the phone's lock screen once moved a paused book hours back without the listener knowing.
-        // iOS sends the car's bar and the lock screen's the same way, so dragging is allowed only while CarPlay is connected.
         // The car may have connected before the player was made.
         remote.changePlaybackPositionCommand.isEnabled = Self.carIsConnected
 

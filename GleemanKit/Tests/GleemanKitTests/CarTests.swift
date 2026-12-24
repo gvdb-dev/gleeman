@@ -50,6 +50,8 @@ private func book(_ title: String, played: Double? = nil, finished: Bool = false
 
     @Test func theLastChapterRunsToTheEndOfTheBook() {
         #expect(continueLine(book("Walden"), place: 1800) == "Solitude · 10 min left in chapter")
+        // Time left is the listener's time, at the book's speed, as on the player.
+        #expect(continueLine(book("Walden"), place: 1800, speed: 2) == "Solitude · 5 min left in chapter")
     }
 
     @Test func aBookOfOneChapterSaysTheTimeLeftAlone() {

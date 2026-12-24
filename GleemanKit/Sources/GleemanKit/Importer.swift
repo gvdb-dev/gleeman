@@ -33,6 +33,7 @@ public struct Importer: Sendable {
                         files: [BookFile(name: name, duration: found.duration, fingerprint: print)],
                         chapters: tidy(found.chapters, duration: found.duration, bookTitle: title), hasCover: found.cover != nil)
         book.suggested = found.sound
+        book.numbers = found.numbers
         do {
             try? files.removeItem(at: folder)
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -72,6 +73,7 @@ public struct Importer: Sendable {
                         files: zip(names, zip(founds, prints)).map { BookFile(name: $0, duration: $1.0.duration, fingerprint: $1.1) },
                         chapters: Self.chapters(names: names, founds: founds, title: title), hasCover: cover != nil)
         book.suggested = founds.compactMap(\.sound).first
+        book.numbers = BookNumbers.shared(founds.map(\.numbers))
         do {
             try? files.removeItem(at: folder)
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -114,8 +116,10 @@ public struct Importer: Sendable {
             let author = founds.compactMap(\.author).first, narrator = founds.compactMap(\.narrator).first
             let series = founds.compactMap(\.series).first, number = founds.compactMap(\.seriesNumber).first
             let suggested = founds.compactMap(\.sound).first
+            let numbers = BookNumbers.shared(founds.map(\.numbers))
             try await library.update(id) {
                 $0.suggested = suggested ?? $0.suggested
+                $0.numbers = $0.numbers ?? numbers
                 $0.title = title
                 $0.author = author ?? $0.author
                 $0.narrator = narrator ?? $0.narrator

@@ -13,7 +13,7 @@ settings:
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "6.0"
     TARGETED_DEVICE_FAMILY: "1"
-    MARKETING_VERSION: "1.0.1"
+    MARKETING_VERSION: "1.1"
     CURRENT_PROJECT_VERSION: "1"
 packages:
   GleemanKit:
@@ -22,7 +22,8 @@ targets:
   Gleeman:
     type: application
     platform: iOS
-    sources: [Sources, Shared]
+    # Sample: the Walden sample offered on an empty library (LibriVox, public domain), with its words made once.
+    sources: [Sources, Shared, Sample]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.gvdb.Gleeman
@@ -42,7 +43,8 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIRequiresFullScreen: true
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, processing]
+        BGTaskSchedulerPermittedIdentifiers: [app.gvdb.Gleeman.words]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
           UISceneConfigurations:
@@ -54,6 +56,7 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
+        NSLocalNetworkUsageDescription: Lets a computer on your Wi-Fi send books to Gleeman.
         NSSpeechRecognitionUsageDescription: Turns the passages you mark into words, on this iPhone.
         CFBundleDocumentTypes:
           - CFBundleTypeName: Audiobook

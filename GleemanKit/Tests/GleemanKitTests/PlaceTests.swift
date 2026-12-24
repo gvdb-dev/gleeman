@@ -46,12 +46,12 @@ struct RulesTests {
     }
 
     @Test func aLongerPauseGoesFurtherBack() {
-        #expect([59, 60, 3599, 3600, 86399, 86400].map { restartBack(pausedFor: $0) } == [0, 3, 3, 10, 10, 20])
+        #expect([59, 60, 3599, 3600, 86399, 86400].map { restartBack(pausedFor: $0) } == [0, 3, 3, 10, 10, 30])
     }
 
     @Test func restartNeverLeavesTheChapter() {
         #expect(restartPlace(from: 101, pausedFor: 86400, chapters: chapters) == 100)
-        #expect(restartPlace(from: 200, pausedFor: 86400, chapters: chapters) == 180)
+        #expect(restartPlace(from: 200, pausedFor: 86400, chapters: chapters) == 170)
         #expect(restartPlace(from: 5, pausedFor: 3600, chapters: chapters) == 0)
         #expect(restartPlace(from: 200, pausedFor: 10, chapters: chapters) == 200)
     }

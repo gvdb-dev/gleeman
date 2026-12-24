@@ -27,6 +27,7 @@ public struct Found: Equatable, Sendable {
     public var track: Int?
     /// A sound suggested for the book, from a tag VoxCarrel wrote.
     public var sound: Sound?
+    public var numbers: BookNumbers?
 
     public init(title: String? = nil, author: String? = nil, narrator: String? = nil, series: String? = nil, seriesNumber: Double? = nil,
                 chapters: [RawChapter] = [], duration: Double, cover: Data? = nil, isProtected: Bool = false, part: String? = nil, track: Int? = nil) {
@@ -70,13 +71,19 @@ public struct AVBookReader: BookReader {
             found.narrator = try await text(all, .iTunesMetadataComposer)
             if found.narrator == nil { found.narrator = try await text(all, .id3MetadataComposer) }
             var tags: [String: String] = [:]
+            var own: [String: String] = [:]
             for item in all {
+                // An MP3 keeps all tags of this kind under one name, and says which it is beside the value.
+                if item.identifier?.rawValue.hasSuffix("/TXXX") == true, let extra = try? await item.load(.extraAttributes), let name = extra[.info] as? String {
+                    own[name.uppercased()] = try? await item.load(.stringValue)
+                }
                 guard let name = Self.shortName(item.identifier?.rawValue), tags[name] == nil, let value = try? await item.load(.stringValue) else { continue }
                 tags[name] = value
             }
             (found.series, found.seriesNumber) = seriesTags(tags)
             // "com.gleeman.eq" is read by its last part, as the other tags of this kind are.
             found.sound = tags["eq"].flatMap(Sound.suggestion(fromTag:))
+            found.numbers = BookNumbers(isbn: tags["ISBN"] ?? own["ISBN"], asin: tags["ASIN"] ?? own["ASIN"])
             if let art = AVMetadataItem.metadataItems(from: common, filteredByIdentifier: .commonIdentifierArtwork).first {
                 found.cover = try? await art.load(.dataValue)
             }

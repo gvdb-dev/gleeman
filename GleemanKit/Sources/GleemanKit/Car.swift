@@ -20,12 +20,16 @@ public func inProgress(_ books: [Book]) -> [Book] {
 }
 
 /// "Sounds · 2 min left in chapter". A book of one chapter says the time left alone.
-public func continueLine(_ book: Book, place: Double) -> String {
-    guard book.chapters.count > 1 else { return "\(lengthWords(book.duration - place)) left" }
+/// The time is the listener's own, at the book's speed, as the player says it.
+public func continueLine(_ book: Book, place: Double, speed: Double = 1) -> String {
+    guard book.chapters.count > 1 else { return "\(lengthWords(listenersTime(book.duration - place, speed: speed))) left" }
     let index = chapterIndex(at: place, in: book.chapters)
     let end = index + 1 < book.chapters.count ? book.chapters[index + 1].start : book.duration
-    return "\(book.chapters[index].title) · \(lengthWords(end - place)) left in chapter"
+    return "\(book.chapters[index].title) · \(lengthWords(listenersTime(end - place, speed: speed))) left in chapter"
 }
+
+/// Seconds of book as seconds of the listener's time at this speed.
+public func listenersTime(_ seconds: Double, speed: Double) -> Double { seconds / max(0.5, speed) }
 
 /// One line of the car's chapter list.
 public struct ChapterRow: Equatable, Sendable {

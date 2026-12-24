@@ -7,7 +7,7 @@ import UIKit
     private static let saved = UserDefaults.standard
 
     static func register() {
-        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "sleepDefault": 30, "evenVolume": false, "louder": false, "markButton": "large", "keepStarted": true, "freeFinished": true,
+        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "lockScreenMark": true, "sleepDefault": 30, "evenVolume": false, "louder": false, "markButton": "large", "keepStarted": true, "freeFinished": true,
                                     "weekGoalHours": 7.0, "yearGoalBooks": 30, "showGoals": true, "showBadges": true, "goalNote": false,
                                     "listeningCard": true, "quill": true, "quillName": "Quill"])
     }
@@ -22,6 +22,17 @@ import UIKit
     static var markLength: Double { saved.double(forKey: "markLength") }
     static var markSound: Bool { saved.bool(forKey: "markSound") }
     static var nextTrackMarks: Bool { saved.bool(forKey: "nextTrackMarks") }
+    /// Gleeman's panel, with Mark, on the lock screen and in the Dynamic Island.
+    static var lockScreenMark: Bool { saved.bool(forKey: "lockScreenMark") }
+    /// The detailed log: on in development builds unless switched off, and never in an App Store build.
+    #if DEBUG
+    static var detailedLog: Bool {
+        get { !saved.bool(forKey: "detailedLogOff") }
+        set { saved.set(!newValue, forKey: "detailedLogOff") }
+    }
+    #else
+    static let detailedLog = false
+    #endif
     static var sleepDefault: Int { saved.integer(forKey: "sleepDefault") }
     static var evenVolume: Bool { saved.bool(forKey: "evenVolume") }
     static var louder: Bool { saved.bool(forKey: "louder") }
@@ -46,6 +57,7 @@ import UIKit
 
     let library: Library
     let places: PlaceStore
+    let playLogs: PlayLogStore
     let marks: MarkStore
     let log: EventLog
     let player: BookPlayer
@@ -86,6 +98,12 @@ import UIKit
     var textSheet: UUID?
     /// Whether the cover screen is up.
     var showingCover = false
+    /// A first mark whose sheet is still to show, once its words are in and the app is open.
+    var firstMark: UUID?
+    /// True once the app has opened the last book played for itself at launch.
+    private(set) var launched = false
+    /// The book the app opens for itself at launch, until that opening has been told of: it is not the listener's doing.
+    @ObservationIgnored var launchOpen: UUID?
     /// Seconds into each book, for the library's rings and shelf.
     private(set) var progress: [UUID: Double] = [:]
     /// The folders the listener linked.
@@ -105,6 +123,8 @@ import UIKit
     @ObservationIgnored var fetchTasks: [UUID: Task<Void, Never>] = [:]
     /// Books that could not be fetched just now, with why, and when to try again.
     @ObservationIgnored var fetchWaits: [UUID: (why: String, until: Date)] = [:]
+    /// How many times running a book could not be reached, so each wait before trying again is longer.
+    @ObservationIgnored var fetchTries: [UUID: Int] = [:]
     @ObservationIgnored var retrying: Task<Void, Never>?
     /// Books being fetched without having been asked for, which say nothing if they fail.
     @ObservationIgnored var quietFetches: Set<UUID> = []
@@ -115,6 +135,40 @@ import UIKit
     @ObservationIgnored private var asked: UUID?
     /// False on a phone, or for a language, that cannot turn speech into words.
     var canTranscribe = false
+    /// The speed a book plays at: the open book's as it is now, any other's as it was left.
+    func speed(of book: Book) -> Double { player.book?.id == book.id ? player.speed : book.speed ?? Settings.defaultSpeed }
+
+    /// Books that do not sound like English. Speech is turned into text in English only for now, so none is made for them.
+    /// Two pieces of the book in a row must sound unlike English: one can be music, credits or a quotation.
+    private(set) var notEnglish: Set<UUID> = Set((UserDefaults.standard.stringArray(forKey: "notEnglish") ?? []).compactMap(UUID.init))
+    @ObservationIgnored private var notEnglishDoubts: Set<UUID> = Set((UserDefaults.standard.stringArray(forKey: "notEnglishDoubts") ?? []).compactMap(UUID.init))
+    /// What a piece of the book sounded like: English clears any doubt, not English twice in a row leaves the book.
+    func heard(english: Bool?, in book: UUID) {
+        guard let english else { return }
+        if english { notEnglishDoubts.remove(book) }
+        else if notEnglishDoubts.contains(book) { notEnglishDoubts.remove(book); notEnglish.insert(book) }
+        else { notEnglishDoubts.insert(book) }
+        keepEnglish()
+    }
+    /// The listener says to try the book again.
+    func tryEnglishAgain(_ book: UUID) {
+        notEnglish.remove(book)
+        notEnglishDoubts.remove(book)
+        keepEnglish()
+    }
+    private func keepEnglish() {
+        UserDefaults.standard.set(notEnglish.map(\.uuidString), forKey: "notEnglish")
+        UserDefaults.standard.set(notEnglishDoubts.map(\.uuidString), forKey: "notEnglishDoubts")
+    }
+    /// True once the phone has said whether it can, at launch. Until then `canTranscribe` is false only for want of an answer.
+    private(set) var transcriberKnown = false
+
+    /// The phone has said whether it can turn speech into words: what was waiting on that begins.
+    func transcriberChecked() {
+        guard !transcriberKnown else { return }
+        transcriberKnown = true
+        WordsFromAudio.shared.transcriberKnown(self)
+    }
     @ObservationIgnored private var covers: [UUID: UIImage] = [:]
     @ObservationIgnored private var looks: [UUID: Look] = [:]
     @ObservationIgnored private var edges: [UUID: UIImage] = [:]
@@ -128,7 +182,8 @@ import UIKit
         places = PlaceStore(folder: root)
         marks = MarkStore(folder: root)
         log = EventLog(file: root.appending(path: "events.jsonl")) { await phoneState() }
-        player = BookPlayer(library: library, places: places, log: log)
+        playLogs = PlayLogStore(folder: root)
+        player = BookPlayer(library: library, places: places, playLogs: playLogs, log: log)
         stats = Stats(folder: root)
         marking = Marking(model: self)
         readAlong = ReadAlong(model: self)
@@ -141,6 +196,7 @@ import UIKit
         player.onPlay = { [weak self] in
             self?.justFinished = nil
             if let book = self?.player.book { self?.stats.started(book.id) }
+            if let self { WordsFromAudio.shared.played(self) }
             Task { await self?.activity.show(why: "play") }
         }
         player.onPause = { [weak self] in self?.stats.stopped(); Task { await self?.activity.paused() } }
@@ -159,9 +215,16 @@ import UIKit
             await refresh()
             await takeInDocuments()
             await readSeries()
-            if let book = await library.latest(), library.hasAudio(book) { await player.open(book) }
+            if let book = await library.latest(), library.hasAudio(book) {
+                launchOpen = book.id
+                await player.open(book)
+            }
+            launched = true
+            // Early, as the open book's words and the charger wait on it.
+            await marking.checkTranscriber()
             await syncFolders()
             await refreshMarks()
+            settleTips()
             stats.celebrateIfDue(playing: player.isPlaying, covered: showingCover)
             try? await marks.emptyBin(now: .now)
             for start in extensions.onStart { start(self) }
@@ -256,7 +319,7 @@ import UIKit
 
     func setFinished(_ book: Book, _ finished: Bool) async {
         if !finished {
-            if player.book?.id == book.id { player.pause(); player.seek(to: 0) }
+            if player.book?.id == book.id { player.pause(); player.seek(to: 0, why: "marked not finished") }
             try? await places.save(Place(), for: book.id)
         }
         try? await library.update(book.id) { $0.setFinished(finished) }
@@ -304,8 +367,11 @@ import UIKit
         return (library.folder(for: book.id).appending(path: book.files[index].name), book.offset(ofFile: index))
     }
 
-    /// Adds files to the library. Files that are parts of one book become one book. Says plainly why one was refused.
-    func add(_ urls: [URL], move: Bool) async {
+    /// Adds files to the library. Files that are parts of one book become one book. Says plainly why one was refused,
+    /// in an alert unless `quietly`, when the last refusal is only answered.
+    @discardableResult func add(_ urls: [URL], move: Bool, quietly: Bool = false) async -> (title: String, message: String)? {
+        var refusal: (title: String, message: String)?
+        func refuse(_ why: (title: String, message: String)) { refusal = why; if !quietly { importProblem = why } }
         let open = urls.filter { $0.startAccessingSecurityScopedResource() }
         defer { for url in open { url.stopAccessingSecurityScopedResource() } }
         for group in await books(in: urls) {
@@ -315,20 +381,22 @@ import UIKit
                     : try await Importer(library: library, reader: AVBookReader(precise: true)).add(together: group, move: move)
                 await log.write("book added", ["chapters": String(book.chapters.count), "files": String(book.files.count), "hours": String(format: "%.1f", book.duration / 3600)])
             } catch ImportError.protected {
-                importProblem = ("This file is protected", "\u{201C}\(name)\u{201D} has copy protection, so Gleeman cannot play it. Gleeman plays files without it, such as M4B and MP3.")
+                refuse(("This file is protected", "\u{201C}\(name)\u{201D} has copy protection, so Gleeman cannot play it. Gleeman plays files without it, such as M4B and MP3."))
                 await log.write("book refused", ["why": "protected"])
             } catch ImportError.notAudio {
-                importProblem = ("This file could not be added", "\u{201C}\(name)\u{201D} is not an audio file Gleeman can play.")
+                refuse(("This file could not be added", "\u{201C}\(name)\u{201D} is not an audio file Gleeman can play."))
                 await log.write("book refused", ["why": "not audio"])
             } catch ImportError.alreadyHere {
+                refusal = ("Already in your library", "")
                 await log.write("book refused", ["why": "already here"])
                 if move { for url in group { try? FileManager.default.removeItem(at: url) } }
             } catch {
-                importProblem = ("This file could not be added", "\u{201C}\(name)\u{201D}: \(error.localizedDescription)")
+                refuse(("This file could not be added", "\u{201C}\(name)\u{201D}: \(error.localizedDescription)"))
                 await log.write("book refused", ["why": "\(error)"])
             }
         }
         await refresh()
+        return refusal
     }
 
     /// Sorts files into books: files in one folder that are numbered parts of the same thing are one book, in order.

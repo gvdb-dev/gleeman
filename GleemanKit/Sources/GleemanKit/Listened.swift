@@ -1,0 +1,87 @@
+import Foundation
+
+/// The stretches of a book that were actually listened to, kept in the book's folder and never pruned.
+/// A jump or a skip leaves what it passed over out, so this is what makes "never past what was heard" possible.
+public struct Listened: Codable, Equatable, Sendable {
+    public static let fileName = "listened.json"
+    /// Merged and sorted, in book seconds.
+    public private(set) var stretches: [ClosedRange<Double>]
+    /// True once what came before the first opening has been counted.
+    private var opened: Bool
+
+    public init() {
+        stretches = []
+        opened = false
+    }
+
+    /// Adds a stretch that was played from `from` to `to`. It joins any it touches.
+    public mutating func add(from: Double, to: Double) {
+        guard from.isFinite, to.isFinite, to > from else { return }
+        var merged = from...to
+        var kept: [ClosedRange<Double>] = []
+        for stretch in stretches {
+            if stretch.upperBound < merged.lowerBound || stretch.lowerBound > merged.upperBound {
+                kept.append(stretch)
+            } else {
+                merged = min(stretch.lowerBound, merged.lowerBound)...max(stretch.upperBound, merged.upperBound)
+            }
+        }
+        kept.append(merged)
+        stretches = kept.sorted { $0.lowerBound < $1.lowerBound }
+    }
+
+    public func contains(_ t: Double) -> Bool { stretches.contains { $0.contains(t) } }
+
+    /// What was listened to up to `place`: stretches cut at the place, and any that start after it left out.
+    public func upTo(_ place: Double) -> [ClosedRange<Double>] {
+        stretches.compactMap { stretch in
+            stretch.lowerBound <= place ? stretch.lowerBound...min(stretch.upperBound, place) : nil
+        }
+    }
+
+    /// Counts everything before `place` as listened, the first time a book is opened with no record. Later calls do nothing.
+    public mutating func firstOpen(at place: Double) {
+        guard !opened else { return }
+        opened = true
+        add(from: 0, to: place)
+    }
+
+    public static func read(_ url: URL) -> Listened? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(Listened.self, from: data)
+    }
+
+    public func write(to url: URL) throws {
+        try JSONEncoder().encode(self).write(to: url, options: .atomic)
+    }
+}
+
+/// Follows one run of playing and says which spans were really played.
+/// A time that is not one step on from the last is a jump, or a stale time from before one: it restarts the run and adds nothing.
+public struct ListeningStretch: Equatable, Sendable {
+    /// The most book seconds one tick may move, per second of playing speed.
+    public static let stepPerSpeed = 1.5
+
+    /// Where the run began or was last counted to; nil when no run is going.
+    public private(set) var last: Double?
+
+    public init() {}
+
+    /// A run begins at `place`.
+    public mutating func begin(at place: Double) { last = place }
+
+    /// The player reached `time`. Returns the span just played, or nil when there is none to add.
+    public mutating func reached(_ time: Double, speed: Double) -> ClosedRange<Double>? {
+        guard let from = last else { return nil }
+        last = time
+        guard time.isFinite, from.isFinite, time > from, time - from <= Self.stepPerSpeed * max(speed, 1) else { return nil }
+        return from...time
+    }
+
+    /// The run ends at `place`. Returns the span not yet counted, or nil.
+    public mutating func end(at place: Double, speed: Double) -> ClosedRange<Double>? {
+        let span = reached(place, speed: speed)
+        last = nil
+        return span
+    }
+}

@@ -22,6 +22,8 @@ struct AllMarkAction {
 struct ReadyToSend: Equatable {
     var file: URL?
     var note: URL?
+    /// The marks as a spreadsheet, one row a mark.
+    var sheet: URL?
     var text = ""
     var count = 0
 }
@@ -52,7 +54,8 @@ extension Model {
         guard !out.isEmpty else { return ReadyToSend() }
         let file = (try? Sending.data(Sending.file([(book, all)], now: .now))).flatMap { write($0, as: Sending.fileName(titles: [book.title])) }
         let note = write(Data(Sending.markdown(book, all).utf8), as: Sending.noteName(book.title))
-        return ReadyToSend(file: file, note: note, text: Sending.text(book, all), count: out.count)
+        let sheet = write(Data(Sending.spreadsheet([(book, all)]).utf8), as: Sending.spreadsheetName(titles: [book.title]))
+        return ReadyToSend(file: file, note: note, sheet: sheet, text: Sending.text(book, all), count: out.count)
     }
 
     /// Every book's marks as one file.
@@ -70,7 +73,8 @@ extension Model {
         let file = (try? Sending.data(Sending.file(out, now: .now))).flatMap { write($0, as: Sending.fileName(titles: titles)) }
         let name = titles.count == 1 ? Sending.noteName(titles[0]) : "Gleeman marks, \(titles.count) books.md"
         let note = write(Data((titles.count == 1 ? Sending.markdown(out[0].book, out[0].marks) : Sending.markdown(all: out)).utf8), as: name)
-        return ReadyToSend(file: file, note: note, text: Sending.text(all: out), count: out.reduce(0) { $0 + Sending.marks($1.marks).count })
+        let sheet = write(Data(Sending.spreadsheet(out).utf8), as: Sending.spreadsheetName(titles: titles))
+        return ReadyToSend(file: file, note: note, sheet: sheet, text: Sending.text(all: out), count: out.reduce(0) { $0 + Sending.marks($1.marks).count })
     }
 
     /// Tells whatever sends marks by itself that marks of this book were kept.

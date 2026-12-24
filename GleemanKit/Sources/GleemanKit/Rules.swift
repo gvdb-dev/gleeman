@@ -11,7 +11,7 @@ public func restartBack(pausedFor seconds: Double) -> Double {
     case ..<60: 0
     case ..<3600: 3
     case ..<86400: 10
-    default: 20
+    default: 30
     }
 }
 

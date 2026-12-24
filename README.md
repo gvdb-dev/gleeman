@@ -2,7 +2,7 @@
 
 An iPhone audiobook player for files you own, built around one thing other players leave out: highlighting what you hear.
 
-> **Status:** version 1.1 is on the [App Store](https://apps.apple.com/app/gleeman/id6845535564), free, for iPhones with iOS 26 or later. It also builds and runs from source: the 1.1 code is on the [`next`](https://github.com/gvdb-dev/gleeman/tree/next) branch, and `main` holds 1.0.1.
+> **Status:** on the [App Store](https://apps.apple.com/app/gleeman/id6845535564), free, for iPhones with iOS 26 or later. It also builds and runs from source: `main` holds the version in the App Store, and [`next`](https://github.com/gvdb-dev/gleeman/tree/next) the one being built.
 
 <p>
   <img src="docs/screenshots/library.png" width="250" alt="The library: a book to continue, and a grid of covers with a series shown as a stack">

@@ -15,7 +15,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var phase
 
-    init() { Model.shared?.start() }
+    init() {
+        guard let model = Model.shared else { return }
+        WordsFromAudio.install(into: model.extensions)
+        WordsOnCharger.shared.install(into: model.extensions)
+        model.start()
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -33,15 +38,26 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
         .onChange(of: phase) {
             guard let model = Model.shared else { return }
+            // In development builds, so a change made just before a lock shows in the log beside it.
+            if DetailedLog.on.load(ordering: .relaxed) {
+                let name = phase == .active ? "active" : phase == .inactive ? "inactive" : "background"
+                Task { await model.log.write("app now", ["phase": name]) }
+            }
             Task {
                 if phase == .active {
                     model.stats.celebrateIfDue(playing: model.player.isPlaying, covered: model.showingCover)
                     await model.takeInDocuments()
                     await model.syncFolders()
+                    WordsOnCharger.shared.runWhileOpen(model)
                 }
                 if phase == .background {
                     model.stats.flush()
                     await model.player.save()
+                    // The heard words held in memory are written before the app is suspended, with time asked for to finish.
+                    let time = UIApplication.shared.beginBackgroundTask(withName: "words")
+                    await WordsFromAudio.shared.flushAll(model)
+                    if time != .invalid { UIApplication.shared.endBackgroundTask(time) }
+                    WordsOnCharger.shared.schedule()
                 }
             }
         }
@@ -79,6 +95,7 @@ struct Root: View {
                 // Clear behind, so the library shows while the player is pulled down.
                 .presentationBackground(.clear)
         }
+            .modifier(FirstMarkSheet(model: model, here: !model.showingCover) { model.stats.path.append(.marks) })
             .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
             .tint(.primary)
     }

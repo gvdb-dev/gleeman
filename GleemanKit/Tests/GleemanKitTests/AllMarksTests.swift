@@ -10,9 +10,9 @@ private func book(_ title: String, _ author: String) -> Book {
          chapters: [Chapter(title: "One", start: 0), Chapter(title: "Two", start: 7_000)], hasCover: false, added: now)
 }
 
-private func mark(_ book: Book, at pressed: Double, _ text: String, note: String = "", made: Date = now, kept: Bool = true) -> Mark {
+private func mark(_ book: Book, at pressed: Double, _ text: String, note: String = "", made: Date = now, kept: Bool = true, binned: Bool = false) -> Mark {
     Mark(id: UUID(), book: book.id, start: pressed - 30, end: pressed, pressed: pressed, text: text, textFrom: .phone, note: note,
-         made: made, changed: made, reviewed: kept, binned: nil)
+         made: made, changed: made, reviewed: kept, binned: binned ? made : nil)
 }
 
 struct AllMarksTests {
@@ -72,11 +72,11 @@ struct AllMarksTests {
 
     @Test func allBooksMakeOneNoteWithAHeadingForEach() {
         let walden = book("Walden", "Henry David Thoreau"), emma = book("Emma", "Jane Austen")
-        let note = Sending.markdown(all: [(walden, [mark(walden, at: 100, "Simplify, simplify."), mark(walden, at: 200, "Not kept.", kept: false)]), (emma, [mark(emma, at: 8_000, "Silly things.", note: "Ha.")])], zone: utc.timeZone)
+        let note = Sending.markdown(all: [(walden, [mark(walden, at: 100, "Simplify, simplify."), mark(walden, at: 200, "Binned.", binned: true)]), (emma, [mark(emma, at: 8_000, "Silly things.", note: "Ha.")])], zone: utc.timeZone)
         #expect(note.hasPrefix("---\ntitle: \"Gleeman marks\"\nbooks: 2\nhighlights: 2\n---\n"))
         #expect(note.contains("\n# Walden\n\nHenry David Thoreau\n\n## One\n\n> Simplify, simplify.\n"))
         #expect(note.contains("\n# Emma\n\nJane Austen\n\n## Two\n\n> Silly things.\n\n**Note:** Ha.\n"))
-        #expect(!note.contains("Not kept."))
+        #expect(!note.contains("Binned."))
         #expect(note.range(of: "# Walden")!.lowerBound < note.range(of: "# Emma")!.lowerBound)
     }
 
@@ -84,5 +84,18 @@ struct AllMarksTests {
         let walden = book("Walden", "Henry David Thoreau"), emma = book("Emma", "Jane Austen")
         let w = [mark(walden, at: 100, "Simplify.")], e = [mark(emma, at: 100, "Silly.")]
         #expect(Sending.text(all: [(walden, w), (emma, e), (book("Empty", ""), [])]) == Sending.text(walden, w) + "\n" + Sending.text(emma, e))
+    }
+
+    @Test func aBooksPageShowsTheNewestMarkFirst() {
+        let walden = book("Walden", "Thoreau")
+        let early = mark(walden, at: 9_000, "Late in the book, made first.", made: now.addingTimeInterval(-600), kept: false)
+        let late = mark(walden, at: 100, "Early in the book, made last.", made: now, kept: false)
+        let keptOld = mark(walden, at: 200, "Kept long ago.", made: now.addingTimeInterval(-9_000))
+        let keptTwo = mark(walden, at: 8_000, "Kept in chapter two.", made: now.addingTimeInterval(-5_000))
+        let keptOne = mark(walden, at: 300, "Kept in chapter one, recently.", made: now.addingTimeInterval(-1_000))
+        let page = BookMarksPage([early, late, keptOld, keptTwo, keptOne], chapters: walden.chapters)
+        // One list, by when each was made, kept or new: looking at a mark never moves it.
+        #expect(page.marks.map(\.id) == [late.id, early.id, keptOne.id, keptTwo.id, keptOld.id])
+        #expect(page.new == 2)
     }
 }

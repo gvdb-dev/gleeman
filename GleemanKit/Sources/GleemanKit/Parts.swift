@@ -131,6 +131,7 @@ public enum Joining {
                           hasCover: books.contains(where: \.hasCover), added: books.map(\.added).min() ?? .now, lastPlayed: books.compactMap(\.lastPlayed).max(),
                           finished: books.allSatisfy(\.finished), speed: books.compactMap(\.speed).first, sound: books.compactMap(\.sound).first)
         joined.keep = books.compactMap(\.keep).first
+        joined.numbers = BookNumbers.shared(books.map(\.numbers))
         if var link = first.link {
             let sizes = books.compactMap { $0.link?.size }
             link.size = sizes.count == books.count ? sizes.reduce(0, +) : nil

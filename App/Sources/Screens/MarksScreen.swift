@@ -65,6 +65,11 @@ import SwiftUI
 
 /// A book's marks: new ones first, the rest by chapter. The open book's unless another is given.
 struct MarksScreen: View {
+    /// How much a mark keeps, in words: "half minute" for the usual 30 s.
+    static var length: String {
+        switch Int(Settings.markLength) { case 30: "half minute"; case 60: "minute"; case let s: "\(s) seconds" }
+    }
+
     @Bindable var model: Model
     /// A book other than the open one, from the list of all marks.
     var other: Book? = nil
@@ -73,19 +78,45 @@ struct MarksScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var replay = MarkPlayer()
     @State private var binned: [Mark] = []
+    /// Marks just binned: gone from the list in the same moment as the swipe, before the bin is written, so the list
+    /// never sees its rows change in two steps (which brings the app down).
+    @State private var going: Set<UUID> = []
     @State private var undo: Mark?
     @State private var showBinned = false
     @State private var ready = ReadyToSend()
     @State private var notes: [Int: String] = [:]
     @State private var copied = false
     @State private var trimming: Mark?
+    @State private var choosingButton = false
+    @State private var tipping = false
+    @State private var sendingAll = false
+    @AppStorage("sendShown") private var sendShown = false
 
     /// The size of the Mark button for this book. The chosen size is dark: yellow is for marks only.
     private var shown: Book? { other.flatMap { $0.id == model.player.book?.id ? nil : $0 } }
 
-    private func size(_ book: Book) -> some View {
+    /// Once a book has marks the Mark button choice is set: it folds to one quiet line, and opens in place when tapped.
+    @ViewBuilder private func size(_ book: Book, folds: Bool) -> some View {
         let chosen = shown == nil ? model.player.markButton : ownButton ?? book.markButton(app: Settings.markButton)
-        return VStack(alignment: .leading, spacing: 0) {
+        if folds && !choosingButton {
+            Button { withAnimation(.snappy(duration: 0.2)) { choosingButton = true } } label: {
+                HStack(spacing: 6) {
+                    Text("Mark button").foregroundStyle(.secondary)
+                    Text(chosen.name).fontWeight(.semibold)
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 14.5)).padding(.vertical, 6).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Mark button in this book, \(chosen.name)")
+        } else {
+            card(book, chosen: chosen)
+        }
+    }
+
+    private func card(_ book: Book, chosen: MarkButton) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             Text("Mark button in this book").font(.system(size: 16, weight: .semibold))
             HStack(spacing: 0) {
                 ForEach(MarkButton.allCases, id: \.self) { each in
@@ -109,6 +140,7 @@ struct MarksScreen: View {
 
     /// The open book's button changes through the player; another book's is written to the library.
     private func choose(_ size: MarkButton, for book: Book) {
+        withAnimation(.snappy(duration: 0.2)) { choosingButton = false }
         guard shown != nil else { model.player.setMarkButton(size); return }
         ownButton = size
         Task { try? await model.library.update(book.id) { $0.markButton = size }; await model.refresh() }
@@ -116,8 +148,7 @@ struct MarksScreen: View {
 
     var body: some View {
         if let book = shown ?? model.player.book {
-            let marks = shown == nil ? model.openMarks : ownMarks, new = marks.filter { !$0.reviewed }, kept = marks.filter(\.reviewed)
-            let chapters = Dictionary(grouping: kept) { chapterIndex(at: $0.pressed, in: book.chapters) }
+            let marks = shown == nil ? model.openMarks : ownMarks, page = BookMarksPage(marks, chapters: book.chapters)
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     CoverView(book: book, model: model).frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 7))
@@ -125,37 +156,46 @@ struct MarksScreen: View {
                         Text("Marks").font(.system(size: 28, weight: .bold)).tracking(-0.5)
                         HStack(spacing: 4) {
                             Text(book.title).lineLimit(1)
-                            Text("· \(marks.isEmpty ? "No marks yet" : "\(marks.count) \(marks.count == 1 ? "mark" : "marks")")").fixedSize().monospacedDigit()
+                            Text("· \(marks.isEmpty ? "No marks yet" : "\(marks.count) \(marks.count == 1 ? "mark" : "marks")")\(page.new > 0 && !marks.isEmpty ? " · \(page.new) new" : "")").fixedSize().monospacedDigit()
                         }
                         .font(.system(size: 14)).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if ready.count > 0 { send(book) }
+                    if ready.count > 0 {
+                        if sendShown { send(book) } else {
+                            // The first send says every way marks can go, then opens the same choices as all marks do.
+                            Button { tipping = true } label: {
+                                Image(systemName: "square.and.arrow.up").font(.system(size: 16, weight: .semibold)).offset(y: -1).frame(width: 44, height: 44).background(Theme.field, in: .circle).foregroundStyle(Color.primary)
+                            }
+                            .accessibilityLabel("Send marks")
+                        }
+                    }
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.down").font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44).background(Theme.field, in: .circle).foregroundStyle(Color.primary)
                     }
                     .accessibilityLabel("Close")
                 }
                 .padding(.horizontal, 24).padding(.top, 26).padding(.bottom, 14)
-                size(book).padding(.horizontal, 24).padding(.bottom, 10)
+                // On the header, which stays while the send button changes from the first-time one to the menu.
+                .sheet(isPresented: $tipping) { SendTip { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { sendingAll = true } } }
+                .sheet(isPresented: $sendingAll) {
+                    SendAllSheet(model: model, all: model.allMarks.filter { $0.book == book.id }, shown: nil).presentationDetents([.medium, .large])
+                }
+                size(book, folds: !(marks.isEmpty && binned.isEmpty)).padding(.horizontal, 24).padding(.bottom, 10)
                 if marks.isEmpty && binned.isEmpty {
-                    VStack(spacing: 12) {
-                        Text("Nothing marked yet.").font(.system(size: 26, design: .serif))
-                        Text("Press Mark while you listen and the last half minute is kept here, in the book\u{2019}s own words.")
-                            .font(.system(size: 17)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            Text("Nothing marked yet.").font(.system(size: 26, design: .serif))
+                            Text("When you hear a line worth keeping, mark it. The last \(Self.length) is kept here, in the book\u{2019}s own words.")
+                                .font(.system(size: 16)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 14)
+                        }
+                        .padding(.top, 34).padding(.bottom, 22)
+                        WaysToMark(model: model).padding(.bottom, 110)
                     }
-                    .padding(.horizontal, 44).padding(.top, 110)
-                    Spacer()
+                    .padding(.horizontal, 22)
                 } else {
                     List {
-                        if !new.isEmpty {
-                            title("New", action: "Keep all") { Task { await keepAll(new, in: book) } }
-                            ForEach(new) { row($0, book) }
-                        }
-                        ForEach(chapters.keys.sorted(), id: \.self) { index in
-                            title(book.chapters[index].title)
-                            ForEach(chapters[index] ?? []) { row($0, book) }
-                        }
+                        Section { ForEach(page.marks.filter { !going.contains($0.id) }) { row($0, book) } }
                         if !binned.isEmpty { bin(book) }
                     }
                     .listStyle(.plain).scrollContentBackground(.hidden).scrollDismissesKeyboard(.interactively)
@@ -187,18 +227,8 @@ struct MarksScreen: View {
         }
     }
 
-    private func title(_ text: String, action: String? = nil, _ run: @escaping () -> Void = {}) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(text.uppercased()).font(.system(size: 13, weight: .semibold)).kerning(1).foregroundStyle(.secondary).lineLimit(1)
-            Spacer()
-            if let action { Button(action, action: run).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Color.primary).buttonStyle(.borderless) }
-        }
-        .listRowSeparator(.hidden).listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: 12, leading: 24, bottom: 2, trailing: 24))
-    }
-
     private func row(_ mark: Mark, _ book: Book) -> some View {
-        MarkRow(mark: mark, book: book, model: model, replay: replay) {
+        MarkRow(mark: mark, book: book, model: model, replay: replay, seen: { Task { await seen(mark, in: book) } }) {
             // A mark is trimmed against its audio, so a book whose copy has been freed waits.
             guard model.library.hasAudio(book), model.file(of: book, at: max(0, mark.pressed - 0.001)) != nil else { return }
             replay.stop()
@@ -209,7 +239,10 @@ struct MarksScreen: View {
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 10, leading: 24, bottom: 0, trailing: 24))
             .swipeActions(edge: .trailing) {
-                Button(role: .destructive) { Task { await bin(mark, in: book) } } label: { Label("Bin", systemImage: "trash") }
+                Button(role: .destructive) {
+                    withAnimation { _ = going.insert(mark.id) }
+                    Task { await bin(mark, in: book) }
+                } label: { Label("Bin", systemImage: "trash") }
             }
     }
 
@@ -247,7 +280,7 @@ struct MarksScreen: View {
         for (index, action) in model.extensions.markActions.enumerated() { notes[index] = await action.note(model, book) }
     }
 
-    /// Where this book's kept marks can go. VoxCarrel first.
+    /// Where this book's marks can go. VoxCarrel first.
     private func send(_ book: Book) -> some View {
         Menu {
             if let file = ready.file {
@@ -268,6 +301,12 @@ struct MarksScreen: View {
                     Text("For Obsidian or any notes app.")
                 }
             }
+            if let sheet = ready.sheet {
+                ShareLink(item: sheet) {
+                    Text("Spreadsheet")
+                    Text("CSV, one row a mark.")
+                }
+            }
             Divider()
             Button(copied ? "Copied" : "Copy as text") {
                 UIPasteboard.general.string = ready.text
@@ -280,10 +319,11 @@ struct MarksScreen: View {
         .accessibilityLabel("Send marks")
     }
 
-    private func keepAll(_ marks: [Mark], in book: Book) async {
-        for mark in marks { try? await model.marks.update(mark.id, in: book.id) { $0.reviewed = true } }
+    /// Playing a mark is looking at it: its new dot goes.
+    private func seen(_ mark: Mark, in book: Book) async {
+        guard !mark.reviewed else { return }
+        try? await model.marks.update(mark.id, in: book.id) { $0.reviewed = true }
         await load(book)
-        await model.kept(in: book)
     }
 
     private func bin(_ mark: Mark, in book: Book) async {
@@ -299,6 +339,7 @@ struct MarksScreen: View {
         try? await model.marks.restore(mark.id, in: book.id)
         undo = nil
         await load(book)
+        going.remove(mark.id)
     }
 }
 
@@ -307,9 +348,12 @@ private struct MarkRow: View {
     let book: Book
     let model: Model
     let replay: MarkPlayer
+    let seen: () -> Void
     let trim: () -> Void
     @State private var note = ""
     @FocusState private var writing: Bool
+    /// The note was changed and has not been sent on yet.
+    @State private var noted = false
 
     var body: some View {
         let playing = replay.playing == mark.id
@@ -318,14 +362,16 @@ private struct MarkRow: View {
             VStack(alignment: .leading, spacing: 9) {
                 if !mark.text.isEmpty {
                     Text(highlighted(mark.text)).font(.system(size: 19, design: .serif)).lineSpacing(6)
-                } else if model.canTranscribe && mark.textFrom == .none {
-                    Text("Words on the way").font(.system(size: 16)).italic().foregroundStyle(.secondary)
+                } else if let waiting = model.waiting(mark, in: book) {
+                    WordsWaiting(line: waiting)
                 }
                 HStack(spacing: 7) {
+                    // Not looked at yet.
+                    if !mark.reviewed { Circle().fill(Theme.mark).frame(width: 7, height: 7).accessibilityLabel("New") }
                     Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 11))
-                    Text(chapter).lineLimit(1).frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+                    Text(Words.clock(mark.trimmed == true ? mark.start : mark.pressed)).foregroundStyle(Color.primary)
                     Text("·")
-                    Text(Words.clock(mark.trimmed == true ? mark.start : mark.pressed))
+                    Text(chapter).lineLimit(1).frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: true, vertical: false)
                     Text("·")
                     Text("\(Int((mark.end - mark.start).rounded())) s")
                     // Words that are the book's own wording, not what was heard.
@@ -346,6 +392,7 @@ private struct MarkRow: View {
                 inFile.start = max(0, mark.start - file.start)
                 inFile.end = max(0, mark.end - file.start)
                 replay.toggle(inFile, file: file.url, book: model.player)
+                seen()
             }
             .onLongPressGesture(minimumDuration: 0.4) { trim() }
             .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
@@ -367,6 +414,20 @@ private struct MarkRow: View {
                 try? await model.marks.update(mark.id, in: book.id) { $0.note = note }
                 await model.refreshMarks()
             }
+            noted = true
+        }
+        // Once the note is written, not at every letter, it goes where the mark went.
+        .onChange(of: writing) { if !writing { send() } }
+        .onDisappear(perform: send)
+    }
+
+    private func send() {
+        guard noted else { return }
+        noted = false
+        let note = note
+        Task {
+            try? await model.marks.update(mark.id, in: book.id) { $0.note = note }
+            await model.kept(in: book)
         }
     }
 

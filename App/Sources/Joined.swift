@@ -31,6 +31,11 @@ extension Model {
             if place.seconds > 0, place.saved > (latest?.saved ?? .distantPast) { latest = (place.saved, place.seconds + offset) }
         }
         try? await places.save(Place(seconds: latest?.seconds ?? 0, heard: heard.sorted { $0.lowerBound < $1.lowerBound }, saved: latest?.saved ?? .now), for: id)
+        // Where each part was played goes with it, moved on by where the part starts in the whole.
+        var logs: [(log: PlayLog, offset: Double)] = []
+        for part in parts { logs.append((await playLogs.log(for: part.id), offsets[part.id] ?? 0)) }
+        try? await playLogs.save(PlayLog.joined(logs), for: id)
+        for part in parts where part.id != id { await playLogs.remove(for: part.id) }
         try? files.createDirectory(at: home, withIntermediateDirectories: true)
         for part in parts where part.id != id {
             let offset = offsets[part.id] ?? 0, from = library.folder(for: part.id)
@@ -39,6 +44,7 @@ extension Model {
             if !files.fileExists(atPath: home.appending(path: "cover.jpg").path) { try? files.moveItem(at: from.appending(path: "cover.jpg"), to: home.appending(path: "cover.jpg")) }
             try? files.removeItem(at: from)
         }
+        for told in extensions.onRemade { await told(self, parts.map(\.id), [joined]) }
         try? await library.replace(parts.map(\.id), with: [joined])
         for part in parts { forgetCover(part.id) }
         await log.write("books joined", ["files": String(joined.files.count)])
@@ -71,6 +77,9 @@ extension Model {
             try? await places.save(Place(seconds: here ? at.seconds : 0, heard: heard, saved: place.saved), for: ids[index])
             if here { parts[index].lastPlayed = book.lastPlayed }
         }
+        // The whole book's log is in whole-book seconds, which mean nothing in a part: each part starts afresh.
+        for part in ids { await playLogs.remove(for: part) }
+        await playLogs.remove(for: book.id)
         let whole = book, all = ids
         try? await marks.transfer(from: book.id) { Joining.moved($0, outOf: whole, to: all) }
         for (index, file) in book.files.enumerated() where index > 0 {
@@ -80,6 +89,7 @@ extension Model {
             try? files.moveItem(at: home.appending(path: file.name), to: to.appending(path: file.name))
             try? files.copyItem(at: home.appending(path: "cover.jpg"), to: to.appending(path: "cover.jpg"))
         }
+        for told in extensions.onRemade { await told(self, [book.id], parts) }
         try? await library.replace([book.id], with: parts)
         forgetCover(book.id)
         await log.write("book split", ["files": String(parts.count)])

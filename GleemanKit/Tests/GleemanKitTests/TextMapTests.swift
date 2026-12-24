@@ -11,6 +11,18 @@ func spoken(_ text: String, from start: Double = 0, step: Double = 0.5) -> [Time
 }
 
 struct TextMapTests {
+    @Test func theVoicePastTheKnownWordsIsNearestTheLastOfThem() {
+        let map = TextMap(anchors: [.init(time: 10, word: 0), .init(time: 20, word: 30), .init(time: 30, word: 60)])
+        // An hour on, long after the last word known: no word is being spoken, but the last one is the nearest.
+        #expect(map.word(atTime: 3600) == nil)
+        #expect(map.nearestWord(atTime: 3600) == 60)
+        // Before the first word known, the first one is.
+        #expect(map.nearestWord(atTime: 2) == 0)
+        // Among them, it is the word being spoken.
+        #expect(map.nearestWord(atTime: 15) == map.word(atTime: 15))
+        #expect(TextMap().nearestWord(atTime: 5) == nil)
+    }
+
     @Test func aVoiceThatSlowsAndHurriesStillHasEachWordAtItsOwnTime() {
         // Unevenly read: every fourth word is held three times as long as the others.
         var time = 0.0

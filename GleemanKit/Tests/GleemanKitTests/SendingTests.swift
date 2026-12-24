@@ -16,11 +16,11 @@ private func mark(_ book: Book, at pressed: Double, _ text: String, note: String
 }
 
 struct WhatGoesOutTests {
-    @Test func onlyKeptMarksGoOutInBookOrder() {
+    @Test func everyMarkOutOfTheBinGoesOutInBookOrderKeptOrNew() {
         let book = walden()
-        let late = mark(book, at: 8_000, "Simplify, simplify."), early = mark(book, at: 768, "Quiet desperation.")
-        let out = Sending.marks([late, mark(book, at: 900, "New, not looked at.", kept: false), mark(book, at: 950, "Binned.", binned: true), early])
-        #expect(out.map(\.id) == [early.id, late.id])
+        let late = mark(book, at: 8_000, "Simplify, simplify."), early = mark(book, at: 768, "Quiet desperation."), new = mark(book, at: 900, "New, not looked at.", kept: false)
+        let out = Sending.marks([late, new, mark(book, at: 950, "Binned.", binned: true), early])
+        #expect(out.map(\.id) == [early.id, new.id, late.id])
     }
 
     @Test func aKeptMarkWithNoWordsAndNoNoteStaysBehind() {
@@ -45,7 +45,12 @@ struct MarksFileTests {
 
     @Test func aBookWithNothingToSendIsLeftOut() {
         let book = walden()
-        #expect(Sending.file([(book, [mark(book, at: 100, "New.", kept: false)])], now: day).books.isEmpty)
+        #expect(Sending.file([(book, [mark(book, at: 100, "Binned.", binned: true), mark(book, at: 200, "")])], now: day).books.isEmpty)
+    }
+
+    @Test func aNewMarkWaitsForReadwiseOnlyUntilItHasWords() {
+        let book = walden(), waiting = mark(book, at: 100, "", kept: false), heard = mark(book, at: 200, "Heard.", kept: false)
+        #expect(Readwise.waiting([waiting, heard], sent: []).map(\.id) == [heard.id])
     }
 
     @Test func theFileIsReadBackAsItWasWritten() throws {
@@ -144,12 +149,12 @@ struct ReadwiseTests {
 
     @Test func marksWithNoWordsWaitAndMarksAlreadySentAreNotSentAgain() {
         let book = walden(), sent = mark(book, at: 100, "Sent."), fresh = mark(book, at: 200, "Fresh.")
-        let waiting = Readwise.waiting([sent, fresh, mark(book, at: 300, "", note: "No words yet."), mark(book, at: 400, "New.", kept: false)], sent: [sent.id])
+        let waiting = Readwise.waiting([sent, fresh, mark(book, at: 300, "", note: "No words yet."), mark(book, at: 400, "Binned.", binned: true)], sent: [sent.id])
         #expect(waiting.map(\.id) == [fresh.id])
     }
 
     @Test func theRequestCarriesTheTokenAndTheHighlights() throws {
-        let book = walden(), request = try Readwise.request(token: "abc", Readwise.highlights(book, [mark(book, at: 768, "Quiet desperation.")]))
+        let book = walden(), request = try Readwise.request(key: .token("abc"), Readwise.highlights(book, [mark(book, at: 768, "Quiet desperation.")]))
         #expect(request.url?.absoluteString == "https://readwise.io/api/v2/highlights/" && request.httpMethod == "POST")
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Token abc")
         #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
@@ -160,6 +165,37 @@ struct ReadwiseTests {
     @Test func aLongPassageIsCutToWhatReadwiseTakes() {
         let book = walden()
         #expect(Readwise.highlights(book, [mark(book, at: 768, String(repeating: "a", count: 9_000))]).first?.text.count == 8_191)
+    }
+}
+
+struct ChangedMarkTests {
+    private let book = walden()
+
+    @Test func aNoteAddedAfterAMarkWentIsStillToSend() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        var one = mark(book, at: 768, "Quiet desperation.")
+        let store = SentStore(folder: folder)
+        try await store.tell([one])
+        #expect(Readwise.changed([one], said: await store.told()).isEmpty)
+        one.note = "Yes."
+        #expect(Readwise.changed([one], said: await SentStore(folder: folder).told()).map(\.id) == [one.id])
+        #expect(Readwise.changed([one], said: [:]).isEmpty)
+    }
+
+    @Test func onlyWhatChangedIsSaid() throws {
+        var one = mark(book, at: 768, "Quiet desperation.", note: "Yes.")
+        let old = Readwise.Said(one)
+        one.note = ""
+        let request = try Readwise.update(key: .token("abc"), 13, from: old, to: .init(one))
+        #expect(request.url?.absoluteString == "https://readwise.io/api/v2/highlights/13/" && request.httpMethod == "PATCH")
+        #expect(try JSONDecoder().decode([String: String].self, from: #require(request.httpBody)) == ["note": ""])
+    }
+
+    @Test func theHighlightIsFoundByWhenAndWhereItWasMade() throws {
+        let one = mark(book, at: 768, "Quiet desperation."), said = Readwise.Said(one)
+        #expect(Readwise.find(key: .token("abc"), one).url?.query() == "highlighted_at__gt=2026-11-30T00:53:19Z&highlighted_at__lt=2026-11-30T00:53:21Z")
+        #expect(Readwise.found(Data(#"{"results":[{"id":12,"location":5},{"id":13,"location":738}]}"#.utf8), said: said) == 13)
+        #expect(Readwise.found(Data(#"{"results":[]}"#.utf8), said: said) == nil)
     }
 }
 
@@ -174,4 +210,40 @@ struct SentTests {
         #expect(await again.sent(to: "readwise") == [one, two])
         #expect(await again.sent(to: "notes").isEmpty)
     }
+}
+
+struct SpreadsheetTests {
+    @Test func eachKeptMarkIsOneRowUnderAHeader() {
+        let book = walden()
+        let csv = Sending.spreadsheet([(book, [mark(book, at: 7_100, "I went to the woods.", note: "For the talk."), mark(book, at: 90, "", kept: false)])], zone: utc)
+        let lines = csv.split(separator: "\r\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(lines[0] == "Book,Author,Chapter,Time,Words,Note,Made")
+        #expect(lines[1] == "Walden,Henry David Thoreau,\"Where I Lived, and What I Lived For\",1:58:20,I went to the woods.,For the talk.,2026-11-30")
+        #expect(lines.count == 3 && lines[2].isEmpty)
+    }
+
+    @Test func aCommaQuoteOrLineBreakIsQuotedSoTheRowStaysWhole() {
+        let book = walden()
+        let csv = Sending.spreadsheet([(book, [mark(book, at: 60, "He said \"go\",\nthen left.")])], zone: utc)
+        #expect(csv.contains(",\"He said \"\"go\"\",\nthen left.\","))
+    }
+
+    @Test func severalBooksFollowEachOtherInOneFile() {
+        let one = walden(), two = Book(title: "Emma", author: "Jane Austen", narrator: "", files: [BookFile(name: "Emma.m4b", duration: 900, fingerprint: "e")], chapters: [], hasCover: false, added: day)
+        let csv = Sending.spreadsheet([(one, [mark(one, at: 60, "A.")]), (two, [mark(two, at: 61, "B.")])], zone: utc)
+        #expect(csv.split(separator: "\r\n").map { $0.split(separator: ",").first.map(String.init) ?? "" } == ["Book", "Walden", "Emma"])
+        #expect(Sending.spreadsheetName(titles: ["Walden"]) == "Walden marks.csv")
+        #expect(Sending.spreadsheetName(titles: ["Walden", "Emma"]) == "Gleeman marks, 2 books.csv")
+    }
+
+struct NoteOnDiskTests {
+    @Test func aNoteThatCannotBeReadIsNotWrittenOver() {
+        #expect(Sending.note("new marks\n", over: .unreadable) == nil)
+    }
+
+    @Test func aNoteThatWasReadKeepsWhatWasWrittenBelowTheLine() {
+        #expect(Sending.note("new marks\n", over: .text("old\n\(Sending.line)\nMine.\n")) == "new marks\n\(Sending.line)\nMine.\n")
+        #expect(Sending.note("new marks\n", over: .none) == "new marks\n\(Sending.line)\n")
+    }
+}
 }

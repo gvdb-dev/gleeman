@@ -219,7 +219,10 @@ extension Model {
             // A fetch that was stopped says nothing.
             let stopped = Task.isCancelled || error is CancellationError
             if waits, let wait, !stopped {
-                fetchWaits[book.id] = (wait, Date.now.addingTimeInterval(20))
+                // 20 seconds, then a minute, two, and five, so a phone away from the Mac is not knocking all the time.
+                let tries = (fetchTries[book.id] ?? 0) + 1
+                fetchTries[book.id] = tries
+                fetchWaits[book.id] = (wait, Date.now.addingTimeInterval([20, 60, 120, 300][min(tries, 4) - 1]))
             } else if !quiet, !stopped { importProblem = (title, message) }
             await refresh()
             return nil

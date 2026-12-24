@@ -138,6 +138,13 @@ public actor MarkStore {
         ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).compactMap { UUID(uuidString: String($0.dropLast(5))) }
     }
 
+    /// Takes every mark of a book away, for good: only for the sample, whose marks were practice.
+    public func forget(_ book: UUID) throws {
+        if lastPress?.book == book { lastPress = nil }
+        guard FileManager.default.fileExists(atPath: file(book).path) else { return }
+        try FileManager.default.removeItem(at: file(book))
+    }
+
     private func file(_ book: UUID) -> URL { folder.appending(path: "\(book.uuidString).json") }
 
     private func load(_ book: UUID) throws -> Kept {
@@ -149,5 +156,19 @@ public actor MarkStore {
     private func save(_ kept: Kept, _ book: UUID) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try JSONEncoder().encode(kept).write(to: file(book), options: .atomic)
+    }
+}
+
+/// One book's marks as its page shows them, newest made first: the new ones on top, then the kept ones under their chapters,
+/// the chapter with the newest mark first.
+/// A book's marks page: one list, newest first, kept or new alike, so looking at a mark never moves it.
+public struct BookMarksPage: Sendable {
+    public let marks: [Mark]
+    /// How many have not been looked at yet: played or trimmed.
+    public let new: Int
+
+    public init(_ marks: [Mark], chapters: [Chapter]) {
+        self.marks = marks.sorted { $0.made > $1.made }
+        new = marks.filter { !$0.reviewed }.count
     }
 }

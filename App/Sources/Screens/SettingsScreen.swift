@@ -14,11 +14,14 @@ struct SettingsScreen: View {
     @AppStorage("louder") private var louder = false
     @AppStorage("keepStarted") private var keepStarted = true
     @AppStorage("freeFinished") private var freeFinished = true
+    @AppStorage("coverDepth") private var coverDepth = true
+    @State private var tipsAgain = false
     @State private var linking = false
     @State private var unlinking: LinkedFolder?
     @AppStorage("markLength") private var markLength = 30.0
     @AppStorage("markSound") private var markSound = true
     @AppStorage("nextTrackMarks") private var nextTrackMarks = false
+    @AppStorage("lockScreenMark") private var lockScreenMark = true
     @AppStorage("markButton") private var markButton = "large"
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("listeningCard") private var listeningCard = true
@@ -27,6 +30,7 @@ struct SettingsScreen: View {
     @State private var allSound = Settings.sounds.all.preset
     @State private var query = ""
     @State private var advanced = false
+    @State private var detailedLog = Settings.detailedLog
     @State private var bytes: Int64?
     @State private var all: (file: URL?, marks: Int, books: Int) = (nil, 0, 0)
 
@@ -56,7 +60,7 @@ struct SettingsScreen: View {
                     }), "A book can have its own, chosen on the player."),
                     ("Even out the volume", AnyView(toggle($evenVolume).onChange(of: evenVolume) { model.player.soundSettingsChanged() }), "Quiet parts are turned up and loud ones down. The file is not changed."),
                     ("Louder", AnyView(toggle($louder).onChange(of: louder) { model.player.soundSettingsChanged() }), "For when full volume is not enough. The loudest moments are held back."),
-                    ("Go back a little after a pause", AnyView(toggle($restartEarlier)), "A few seconds after a break, more after a day."),
+                    ("Smart rewind", AnyView(toggle($restartEarlier)), "After a pause, start a few seconds earlier, more after a day."),
                 ])
                 group("Listening stats", [
                     ("Show the listening card", AnyView(toggle($listeningCard)), "Your time, goals and badges, at the bottom of the Library. Kept on this iPhone."),
@@ -67,12 +71,15 @@ struct SettingsScreen: View {
                     ("A mark keeps the last", AnyView(choice($markLength, [15.0, 30, 45, 60]) { "\(Int($0)) s" }), nil),
                     ("Sound when a mark is made", AnyView(toggle($markSound)), nil),
                     ("Next track on headphones makes a mark", AnyView(toggle($nextTrackMarks)), "Instead of going to the next chapter."),
+                    ("Mark button on the lock screen", AnyView(toggle($lockScreenMark).onChange(of: lockScreenMark) {
+                        Task { lockScreenMark ? await model.activity.show(why: "setting") : await model.activity.hide() }
+                    }), "Off, the lock screen shows only the system\u{2019}s player. The Action Button and headphones can still make marks."),
                 ])
                 group("Marks go to", [("VoxCarrel", AnyView(share("chevron.right")), "By AirDrop or a file. Marks join each book\u{2019}s other highlights on your Mac.")]
                       + model.extensions.marksGoTo.flatMap { $0(model) }.map { ($0.name, $0.control, $0.note) },
                       pro: Set(model.extensions.marksGoTo.flatMap { $0(model) }.filter(\.pro).map(\.name)))
                 group("Or by hand", model.extensions.marksByHand.flatMap { $0(model) }.map { ($0.name, $0.control, $0.note) }
-                      + [("Save all marks as a file", AnyView(share("square.and.arrow.up")), all.marks == 0 ? "No kept marks yet." : "\(all.marks) \(all.marks == 1 ? "mark" : "marks") in \(all.books) \(all.books == 1 ? "book" : "books"). For VoxCarrel, or to keep a copy.")])
+                      + [("Save all marks as a file", AnyView(share("square.and.arrow.up")), all.marks == 0 ? "No marks yet." : "\(all.marks) \(all.marks == 1 ? "mark" : "marks") in \(all.books) \(all.books == 1 ? "book" : "books"). For VoxCarrel, or to keep a copy.")])
                 ForEach(Array(model.extensions.settings.enumerated()), id: \.offset) { _, section in
                     let rows = section.rows(model)
                     group(section.name, rows.map { ($0.name, $0.control, $0.note) }, pro: Set(rows.filter(\.pro).map(\.name)))
@@ -92,7 +99,7 @@ struct SettingsScreen: View {
                     ("Keep the books I am listening to", AnyView(toggle($keepStarted).onChange(of: keepStarted) { tidy() }), "A linked book is copied to this iPhone when you start it."),
                     ("Free the space when I finish a book", AnyView(toggle($freeFinished).onChange(of: freeFinished) { tidy() }), "The book stays in your library and in its folder."),
                 ])
-                if shows("Advanced") || shows("Share the log") {
+                if shows("Advanced") || shows("Cover depth") || shows("Show the tips again") || shows("Share the log") || (Self.developing && shows("Detailed log")) {
                     VStack(spacing: 0) {
                         Button { withAnimation(.snappy) { advanced.toggle() } } label: {
                             HStack {
@@ -104,6 +111,41 @@ struct SettingsScreen: View {
                         }
                         .buttonStyle(.plain)
                         if advanced || !query.isEmpty {
+                            Divider().padding(.leading, 16)
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Cover depth").font(.system(size: 17))
+                                    Text("The cover moves a little as you tilt the iPhone. Off when Reduce Motion is on.").font(.system(size: 13)).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                toggle($coverDepth)
+                            }
+                            .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 52)
+                            if Self.developing {
+                                Divider().padding(.leading, 16)
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Detailed log").font(.system(size: 17))
+                                        Text(detailedLogNote).font(.system(size: 13)).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    toggle($detailedLog).onChange(of: detailedLog) { DetailedLog.shared.turn(detailedLog) }
+                                }
+                                .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 52)
+                            }
+                            Divider().padding(.leading, 16)
+                            Button { Model.showTipsAgain(); tipsAgain = true } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Show the tips again").font(.system(size: 17))
+                                        Text(tipsAgain ? "They show again the next time you mark, read along or send." : "What a first mark, Read along and sending marks do, once more.").font(.system(size: 13)).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if tipsAgain { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary) }
+                                }
+                                .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 52).contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
                             Divider().padding(.leading, 16)
                             ShareLink(item: Model.root.appending(path: "events.jsonl")) {
                                 HStack {
@@ -219,7 +261,19 @@ struct SettingsScreen: View {
         }
     }
 
-    /// Shares every book's kept marks as one file. Nothing to press until there is a mark to send.
+    /// The detailed log's switch shows only in development builds, such as the ones installed from Xcode.
+    #if DEBUG
+    private static let developing = true
+    #else
+    private static let developing = false
+    #endif
+
+    private var detailedLogNote: String {
+        detailedLog ? "On in development builds. Notes stutters, the headphones, the sound, the network and the Mac. Play as usual, then share the log."
+            : "Notes stutters, the headphones, the sound, the network and the Mac, for finding a problem."
+    }
+
+    /// Shares every book's marks as one file. Nothing to press until there is a mark to send.
     @ViewBuilder private func share(_ symbol: String) -> some View {
         if let file = all.file {
             ShareLink(item: file) { Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect) }

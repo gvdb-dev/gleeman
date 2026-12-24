@@ -37,7 +37,7 @@ struct TextSheet: View {
                     if made {
                         // Words made from the audio: how the making goes, then what they are.
                         ForEach(Array(more.enumerated()), id: \.offset) { $0.element.padding(.top, 4) }
-                        TextCard.note("Made from the audio, so names and rare words can be wrong. It is not the book\u{2019}s own text.")
+                        TextCard.note("Turned into text from the audio, so names and rare words can be wrong. It is not the book\u{2019}s own text.")
                             .padding(16).frame(maxWidth: .infinity, alignment: .leading)
                             .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.primary.opacity(0.13)) }.padding(.top, 18)
                         if book.readsAlong != true { TextCard.button("Read along", filled: true) { Task { await model.readAlong.read(book); model.textSheet = nil } }.padding(.top, 14) }
@@ -98,13 +98,6 @@ struct TextSheet: View {
                         }
                         if book.text == nil, state == nil {
                             ForEach(Array(more.enumerated()), id: \.offset) { $0.element }
-                            if more.isEmpty {
-                                // Without Pro the card says what Pro does, and starts nothing.
-                                TextCard {
-                                    TextCard.pro("Make the words from the audio")
-                                    TextCard.note("For a book with no EPUB, Gleeman Pro listens to the audiobook and writes its words down, so you can read along all the same.")
-                                }
-                            }
                         }
                     }
                     if book.text != nil, state == .same || made {

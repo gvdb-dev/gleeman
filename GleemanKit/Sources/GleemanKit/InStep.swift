@@ -169,6 +169,7 @@ public struct ShelfBook: Equatable, Sendable {
     public var files: [ShelfFile] = []
     public var chapters: [Chapter] = []
     public var place: RemotePlace?
+    public var numbers: BookNumbers?
 }
 
 public enum ShelfError: Error, Equatable { case notUnderstood }
@@ -203,7 +204,8 @@ public enum Shelf {
         var (series, number) = Shelf.series(text(metadata["seriesName"]))
         if let all = metadata["series"] as? [[String: Any]], let first = all.first, !text(first["name"]).isEmpty { (series, number) = (text(first["name"]), Shelf.number(first["sequence"])) }
         return ShelfBook(id: id, title: text(metadata["title"]), author: author, narrator: narrator, series: series, seriesNumber: number,
-                         duration: Shelf.number(media["duration"]) ?? 0, size: Shelf.number(media["size"]).map { Int64($0) })
+                         duration: Shelf.number(media["duration"]) ?? 0, size: Shelf.number(media["size"]).map { Int64($0) },
+                         numbers: BookNumbers(isbn: metadata["isbn"] as? String, asin: metadata["asin"] as? String))
     }
 
     /// The audiobooks in a library's list. Books with no audio are left out.
@@ -285,6 +287,19 @@ public enum Shelf {
         return fits.count == 1 ? fits[0] : nil
     }
 
+    /// The same for many books at once, each listed one given to one book only. The listed ones are laid out by title first, so a
+    /// large library against a large server does not compare every book with every other. Runs off the main thread.
+    @concurrent public static func twins(of books: [Book], in listed: [ShelfBook]) async -> [UUID: String] {
+        let byTitle = Dictionary(grouping: listed) { key($0.title) }
+        var taken: Set<String> = [], found: [UUID: String] = [:]
+        for book in books {
+            guard let twin = twin(of: book, in: (byTitle[key(book.title)] ?? []).filter { !taken.contains($0.id) }) else { continue }
+            found[book.id] = twin.id
+            taken.insert(twin.id)
+        }
+        return found
+    }
+
     /// Stands in for a fingerprint, which needs the file itself.
     public static func fingerprint(connection: UUID, item: String) -> String { "shelf:\(connection.uuidString)/\(item)" }
 
@@ -296,6 +311,7 @@ public enum Shelf {
                         chapters: [Chapter(title: title, start: 0)], hasCover: false)
         book.link = BookLink(folder: connection, path: listed.id)
         book.link?.size = listed.size
+        book.numbers = listed.numbers
         return book
     }
 
@@ -481,10 +497,16 @@ public struct WaitingPlace: Codable, Equatable, Sendable {
 public actor WaitingStore {
     private let file: URL
     private var waiting: [UUID: WaitingPlace]
+    /// The file was there but could not be read: it is not written over until it can be, and then what it held is kept too.
+    private var unreadable: Bool
 
     public init(folder: URL) {
         file = folder.appending(path: "waiting.json")
-        waiting = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([UUID: WaitingPlace].self, from: $0) } ?? [:]
+        switch SavedFile.read([UUID: WaitingPlace].self, from: file) {
+        case .kept(let kept): waiting = kept; unreadable = false
+        case .missing: waiting = [:]; unreadable = false
+        case .unreadable: waiting = [:]; unreadable = true
+        }
     }
     public func places() -> [WaitingPlace] { waiting.values.sorted { $0.at < $1.at } }
     public func wait(_ place: WaitingPlace) throws {
@@ -502,6 +524,13 @@ public actor WaitingStore {
         try save()
     }
     private func save() throws {
+        if unreadable {
+            switch SavedFile.read([UUID: WaitingPlace].self, from: file) {
+            case .kept(let kept): waiting = kept.merging(waiting) { $0.at > $1.at ? $0 : $1 }; unreadable = false
+            case .missing: unreadable = false
+            case .unreadable: throw SavedFileUnreadable(file)
+            }
+        }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(waiting).write(to: file, options: .atomic)
     }

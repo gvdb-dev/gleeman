@@ -169,7 +169,8 @@ import UIKit
     func read(_ book: Book) async {
         guard let book = await model.library.book(book.id), let file = book.text else { return }
         if model.player.book?.id == book.id {
-            model.player.setText(file, readsAlong: true)
+            model.player.setText(file, readsAlong: true, why: "text sheet")
+            WordsFromAudio.shared.wordsOpened(model)
             model.showingCover = true
         } else {
             try? await model.library.update(book.id) { $0.readsAlong = true }
@@ -204,7 +205,9 @@ import UIKit
         guard let book, let file = book.text else { return }
         if file.made {
             made = true
-            if let heard = HeardWords.read(model.library.folder(for: book.id).appending(path: file.name)) { await show(heard, of: book) }
+            let url = model.library.folder(for: book.id).appending(path: file.name)
+            await WordsFromAudio.shared.flush(model, book.id)
+            if let heard = await Task.detached(operation: { HeardWords.read(url) }).value { await show(heard, of: book) }
             return
         }
         let url = model.library.folder(for: book.id).appending(path: file.name)
@@ -229,6 +232,13 @@ import UIKit
     /// The sentence being read at a place in the open book. Nil where the voice is not reading the text, or is not known to be yet.
     func sentence(at place: Double) -> Int? {
         guard let text, let word = map?.word(atTime: place) else { return nil }
+        return text.sentence(atWord: word)
+    }
+
+    /// The sentence nearest the voice at a place in the open book: the one being read, else the last one known before it,
+    /// as when the words made so far have not reached the voice. Nil when no words are known.
+    func nearestSentence(at place: Double) -> Int? {
+        guard let text, let word = map?.nearestWord(atTime: place) else { return nil }
         return text.sentence(atWord: word)
     }
 
@@ -257,6 +267,9 @@ import UIKit
         guard let text, let map else { return [] }
         return text.sentences(markedBy: marks.map { $0.start...max($0.start, $0.end) }, map: map)
     }
+
+    /// A book's map between its voice and its EPUB as far as it is kept, whether or not the book is open. Nil for one with nothing lined up.
+    func savedMap(_ book: UUID) async -> TextMap? { await store.map(book) }
 
     // MARK: - Words made from the audio
 
@@ -316,6 +329,7 @@ import UIKit
     // MARK: - Lining up
 
     /// Why lining up should wait. The words a listener is looking at are worth some battery; a whole book at 5% is not.
+    /// The phone is asked each time whether it is on its charger, so a later unplugging is noticed.
     func waiting(for book: Book) -> String? {
         if !canListen { return "Waiting for the phone to be ready" }
         if !model.library.hasAudio(book) { return "Waiting for the book" }
@@ -414,7 +428,7 @@ import UIKit
                 pace = length / took
                 UserDefaults.standard.set(pace, forKey: "readAlong.pace")
             }
-            found += words.map { TimedWord(text: $0.text, start: $0.start + offset, end: $0.end + offset) }
+            found += words.map { TimedWord(text: $0.text, start: $0.start + offset, end: $0.end + offset, confidence: $0.confidence) }
         }
         return found
     }

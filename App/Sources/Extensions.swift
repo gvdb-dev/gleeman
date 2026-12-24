@@ -38,6 +38,8 @@ struct SettingsSection {
     var marksByHand: [@MainActor (Model) -> [SettingsRow]] = []
     /// Called when marks of a book have been kept, for anything that sends them on by itself.
     var onKept: [(Model, Book) async -> Void] = []
+    /// Called before books are joined into one, or one is split: the books there were, and the ones there will be.
+    var onRemade: [(Model, [UUID], [Book]) async -> Void] = []
     /// Ways to fetch a book that is in no linked folder, such as one on a server. Each is given the book and the folder its files go in,
     /// and answers nil when the book is not its own. It may fill in the book's files first; it throws a `FetchProblem` to say why it could not.
     var fetchers: [(Model, Book, URL) async throws -> (size: Int64, modified: Date?)?] = []
@@ -57,6 +59,8 @@ struct SettingsSection {
     var onLink: [@MainActor (Model, URL) -> Bool] = []
     /// Something that sits behind the whole app, to ask about what arrived from outside.
     var behind: (@MainActor (Model) -> AnyView)?
+    /// Ways in on the Add books sheet, such as VoxCarrel on a Mac or an Audiobookshelf server.
+    var addSources: [@MainActor (Model) -> [AddSource]] = []
     /// Called with each book's player item before it plays, for anything that works on the sound itself.
     var onItem: [(AVPlayerItem, Book) async -> Void] = []
 }
@@ -73,6 +77,4 @@ struct FetchProblem: Error {
 extension Feature {
     /// Choosing a sound for every book read by one narrator.
     static let narratorSound = Feature("narrator sound")
-    /// Words for a book with no EPUB, written down from its audio.
-    static let wordsFromAudio = Feature("words from audio")
 }
