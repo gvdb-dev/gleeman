@@ -80,7 +80,27 @@ struct BookmapHead: Decodable, Sendable {
         let c = try decoder.container(keyedBy: Key.self)
         guard try c.decode(String.self, forKey: .format) == BookmapFile.format, try c.decode(Int.self, forKey: .version) == BookmapFile.version else { throw CocoaError(.coderInvalidValue) }
         book = try? c.decode(JSONValue.self, forKey: .book)
-        entries = ((try? c.decode([Lossy<JSONValue>].self, forKey: .yours)) ?? []).compactMap(\.value).filter(Self.sane).prefix(Self.most).map(\.self)
+        // Each is made of everyone on the map, so there are no more of a kind, nor of all they name, than a person would make.
+        var room = Self.mostOf, parts = Self.mostParts
+        for e in ((try? c.decode([Lossy<JSONValue>].self, forKey: .yours)) ?? []).compactMap(\.value) where entries.count < Self.most && Self.sane(e) {
+            let what = e["what"]?.text ?? "", size = e["value"].map(Self.parts) ?? 0
+            guard room[what, default: 2_000] > 0, size <= parts else { continue }
+            room[what, default: 2_000] -= 1
+            parts -= size
+            entries.append(e)
+        }
+    }
+
+    private static let mostOf = ["idea": 1_000, "join": 500, "split": 500, "namedby": 500, "out": 500, "line": 500, "name": 1_000, "kind": 1_000]
+    /// The times and names in all their lists together.
+    private static let mostParts = 20_000
+
+    private static func parts(_ v: JSONValue) -> Int {
+        switch v {
+        case .array(let a): a.reduce(a.count) { $0 + parts($1) }
+        case .object(let o): o.values.reduce(0) { $0 + parts($1) }
+        default: 0
+        }
     }
 
     /// No name or word is as long as a page, and no note as long as a book.
@@ -124,7 +144,7 @@ struct MadeMap: Decodable, Sendable {
             guard !name.isEmpty, name.count <= 200, !name.hasPrefix("idea:") else { throw CocoaError(.coderInvalidValue) }
             proper = (try? c.decode(String.self, forKey: .type)) != "description"
             told = MadeMap.told(c, .from, .evidence)
-            said = ((try? c.decode([Lossy<Double>].self, forKey: .said)) ?? []).compactMap(\.value).filter { $0 >= 0 }.sorted()
+            said = ((try? c.decode([Lossy<Double>].self, forKey: .said)) ?? []).compactMap(\.value).filter { $0 >= 0 && $0 <= MadeMap.latest }.sorted()
         }
     }
     struct Thing: Decodable, Sendable {
@@ -137,7 +157,7 @@ struct MadeMap: Decodable, Sendable {
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Key.self)
             kind = try c.decode(String.self, forKey: .kind)
-            names = try c.decode([Lossy<Name>].self, forKey: .names).compactMap(\.value)
+            names = Array(try c.decode([Lossy<Name>].self, forKey: .names).compactMap(\.value).prefix(MadeMap.mostNames))
         }
     }
     struct Link: Decodable, Sendable {
@@ -174,6 +194,13 @@ struct MadeMap: Decodable, Sendable {
     struct Span: Decodable, Sendable { var from: Double, to: Double }
     struct File: Decodable, Sendable { var fingerprint: String }
 
+    /// More than any book has. A map someone sent can claim any number.
+    static let mostNames = 500, mostThings = 3_000, mostScenes = 5_000, mostLinks = 20_000
+    /// The names of all things together, and the times they are said.
+    static let mostSpellings = 10_000, mostSaid = 200_000
+    /// The last moment a book can have, in seconds: thirty years in.
+    static let latest = 1e9
+
     var things: [Thing] = []
     var links: [Link] = []
     var same: [Same] = []
@@ -195,20 +222,30 @@ struct MadeMap: Decodable, Sendable {
         guard try c.decode(String.self, forKey: .format) == BookmapFile.format, try c.decode(Int.self, forKey: .version) == BookmapFile.version else { throw CocoaError(.coderInvalidValue) }
         let made = try c.nestedContainer(keyedBy: MadeKey.self, forKey: .made)
         func list<T: Decodable & Sendable>(_ key: MadeKey) -> [T] { ((try? made.decode([Lossy<T>].self, forKey: key)) ?? []).compactMap(\.value) }
-        things = list(.things)
-        links = list(.links)
+        things = Array(list(.things).prefix(Self.mostThings))
+        // All of them together, too: a few hundred names each, said a few thousand times each, is more than any book.
+        var names = Self.mostSpellings, said = Self.mostSaid
+        for t in things.indices {
+            things[t].names = Array(things[t].names.prefix(max(0, names)))
+            names -= things[t].names.count
+            for n in things[t].names.indices {
+                things[t].names[n].said = Array(things[t].names[n].said.prefix(max(0, said)))
+                said -= things[t].names[n].said.count
+            }
+        }
+        links = Array(list(.links).prefix(Self.mostLinks))
         read = (try? made.decode(By.self, forKey: .by))?.read
-        same = list(.same)
-        scenes = list(.scenes).filter { $0.from >= 0 && $0.to >= $0.from }
+        same = Array(list(.same).prefix(Self.mostLinks))
+        scenes = Array(list(.scenes).filter { $0.from >= 0 && $0.to >= $0.from && $0.to <= Self.latest }.prefix(Self.mostScenes))
         let all = (try? c.nestedContainer(keyedBy: BookKey.self, forKey: .book).decode([Lossy<File>].self, forKey: .files)) ?? []
         // One that does not read, and which recording it is cannot be told.
         files = all.contains { $0.value == nil } ? [] : all.compactMap { $0.value?.fingerprint }
     }
 
     fileprivate static func told<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ from: K, _ evidence: K) -> Told {
-        guard let at = try? c.decode(Double.self, forKey: from), at >= 0 else { return Told() }
+        guard let at = try? c.decode(Double.self, forKey: from), at >= 0, at <= latest else { return Told() }
         guard c.contains(evidence), (try? c.decodeNil(forKey: evidence)) != true else { return Told(places: [at]) }
-        guard let more = try? c.decode([Double].self, forKey: evidence), more.allSatisfy({ $0 >= 0 }) else { return Told() }
+        guard let more = try? c.decode([Double].self, forKey: evidence), more.allSatisfy({ $0 >= 0 && $0 <= latest }) else { return Told() }
         return Told(places: more + [at])
     }
 }

@@ -96,6 +96,29 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
 
     public var duration: Double { files.reduce(0) { $0 + $1.duration } }
 
+    /// Where it opens, for the place that was kept. One whose length is not known keeps it, and is never at its end.
+    public func opening(at kept: Double) -> Double { duration > 0 ? min(kept, max(0, duration - 1)) : kept }
+
+    /// Whether Play begins it again from here.
+    public func isAtEnd(_ seconds: Double) -> Bool { duration > 0 && seconds >= duration - 1 }
+
+    static let mostChapters = 5_000
+
+    /// Without what no book has and a file or a server can claim: a million chapters, a title as long as a page, a speed of a thousand.
+    var isSane: Bool { chapters.count <= Self.mostChapters && (speed.map((0.5...3.5).contains) ?? true) && chapters.allSatisfy { $0.title.utf8.count <= 500 } }
+    var sane: Book {
+        var out = self
+        if chapters.count > Self.mostChapters { out.chapters = Array(chapters.prefix(Self.mostChapters)) }
+        for i in out.chapters.indices where out.chapters[i].title.utf8.count > 500 { out.chapters[i].title = String(out.chapters[i].title.prefix(500)) }
+        if let speed, !(0.5...3.5).contains(speed) { out.speed = speed.isFinite ? min(3.5, max(0.5, speed)) : nil }
+        return out
+    }
+
+    /// Whether this is its end.
+    public func isOver(at seconds: Double) -> Bool { duration > 0 && seconds >= duration - 0.6 }
+
+    var hasSeries: Bool { series.map { !seriesKey($0).isEmpty } ?? false }
+
     /// A linked book whose file has never been fetched, so only its file name is known.
     public var isWaiting: Bool { link != nil && duration == 0 }
 

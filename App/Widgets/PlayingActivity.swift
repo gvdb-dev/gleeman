@@ -6,14 +6,14 @@ import WidgetKit
     var body: some Widget { PlayingActivity() }
 }
 
-/// The lock screen row: the book and Mark, on one line. The chapter, play and skip are in the system's own player above it.
+/// The lock screen row: the book and Mark, on one line. While paused Mark goes, since nothing marks then. The chapter, play and skip are in the system's own player above it.
 struct PlayingActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: PlayingAttributes.self) { context in
             HStack(spacing: 13) {
                 words(context)
                 Spacer(minLength: 0)
-                MarkButton(marked: context.state.marked)
+                MarkButton(state: context.state)
             }
             .padding(.leading, 20).padding(.trailing, 10).padding(.vertical, 10)
             .activityBackgroundTint(Color(red: 0.08, green: 0.1, blue: 0.1).opacity(0.75))
@@ -25,7 +25,7 @@ struct PlayingActivity: Widget {
                     HStack(spacing: 13) {
                         words(context)
                         Spacer(minLength: 0)
-                        MarkButton(marked: context.state.marked)
+                        MarkButton(state: context.state)
                     }
                     .padding(.horizontal, 6)
                 }
@@ -48,8 +48,11 @@ struct PlayingActivity: Widget {
     }
 }
 
+/// Unseen while paused, but the panel keeps its height.
 private struct MarkButton: View {
-    let marked: Bool
+    let state: PlayingAttributes.ContentState
+    private var marked: Bool { state.marked }
+    private var shown: Bool { state.isPlaying || state.marked }
 
     var body: some View {
         Button(intent: MarkIntent(fromLiveActivity: true)) {
@@ -60,5 +63,9 @@ private struct MarkButton: View {
         .buttonBorderShape(.capsule)
         .tint(marked ? Color.white.opacity(0.2) : Color(red: 0.949, green: 0.761, blue: 0.188))
         .foregroundStyle(marked ? Color.white : Color(red: 0.165, green: 0.125, blue: 0))
+        .opacity(shown ? 1 : 0)
+        .disabled(!shown)
+        // Unseen, it keeps only its height, so the title and "Paused" have the whole row.
+        .frame(width: shown ? nil : 0)
     }
 }

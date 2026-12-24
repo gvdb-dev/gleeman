@@ -144,6 +144,10 @@ import UIKit
     private(set) var away: Set<UUID> = []
     /// Linked books being copied to this phone now.
     var fetching: Set<UUID> = []
+    /// Those of them that are here and are copied again, beside the files they play from.
+    @ObservationIgnored var refetching: Set<UUID> = []
+    /// Books that came and cannot be played. They are not fetched by themselves again, only when asked for.
+    @ObservationIgnored var unplayable: Set<UUID> = []
     /// Books asked for ahead of listening that have not arrived yet, in the order asked.
     var queue: [UUID] = []
     /// How much of a book being fetched has arrived, from 0 to 1, where that is known.
@@ -165,6 +169,16 @@ import UIKit
     @ObservationIgnored var syncing = false
     /// The book the listener last asked for, so a slow fetch does not open over a later choice.
     @ObservationIgnored private var asked: UUID?
+    /// Files that could not be added for now, as for want of room.
+    @ObservationIgnored private var noRoom: Set<URL> = []
+    /// Those the listener was told of. They are tried at every return to the app, and that is said once.
+    @ObservationIgnored private var saidNoRoom: Set<URL> = []
+
+    /// Whether the listener knows of these already. One they add themselves is always answered.
+    private func toldNoRoom(_ urls: [URL], again: Bool) -> Bool {
+        defer { saidNoRoom.formUnion(urls) }
+        return again && saidNoRoom.isSuperset(of: urls)
+    }
     /// False on a phone, or for a language, that cannot turn speech into words.
     var canTranscribe = false
     /// The speed a book plays at: the open book's as it is now, any other's as it was left.
@@ -202,6 +216,7 @@ import UIKit
         WordsFromAudio.shared.transcriberKnown(self)
     }
     @ObservationIgnored private var covers: [UUID: UIImage] = [:]
+    @ObservationIgnored private var noCover: Set<UUID> = []
     @ObservationIgnored private var looks: [UUID: Look] = [:]
     @ObservationIgnored private var edges: [UUID: UIImage] = [:]
     @ObservationIgnored private var takingIn = false
@@ -226,14 +241,17 @@ import UIKit
     func start() {
         // Before any screen can offer one of them.
         clearOutbox()
-        MarkIntent.run = { [weak self] source, pressed in await self?.marking.mark(from: source, pressed: pressed) }
+        MarkIntent.run = { [weak self] source, pressed in await self?.marking.mark(from: source, pressed: pressed) ?? true }
         player.onWillPlay = { [weak self] in self?.previously.stop() }
         player.onWillPause = { [weak self] in self?.previously.stop() }
-        player.onRemotePlay = { [weak self] in
+        let stopReplay = { [weak self] in
             guard let previously = self?.previously, previously.playing || previously.preparing else { return false }
             previously.stop()
             return true
         }
+        player.onRemotePlay = stopReplay
+        player.onWillSkip = stopReplay
+        player.onWillJump = { [weak self] in self?.previously.stop() }
         previously.onFinish = { [weak self] book, range in self?.comeback.replayed(book, range) }
         player.onPlay = { [weak self] in
             self?.justFinished = nil
@@ -253,17 +271,27 @@ import UIKit
             self?.rating.heardOut(book)
             self?.stats.flush()
         }
+        player.onWillOpen = { [weak self] book in await self?.withChapters(book) ?? book }
         player.onOpen = { [weak self] book in Task { await self?.readAlong.opened(book) } }
         Task {
             await log.write("launched")
+            // Before the Library shows, so no fetch can have begun.
+            await library.freeParts()
             await refresh()
             await takeInDocuments()
-            await readSeries()
-            if let book = await library.latest(), library.hasAudio(book) {
+            // Not over one the listener asked for meanwhile.
+            if let book = await library.latest(), library.hasAudio(book), asked == nil, player.book == nil {
                 launchOpen = book.id
-                await player.open(book)
+                // Cut short by one they asked for, or open already: that is their doing.
+                if await !player.open(book) { launchOpen = nil }
             }
             launched = true
+            // Beside the rest: with many books it takes a while.
+            Task(priority: .utility) {
+                await findSeries()
+                await findChapters()
+                await MapDoor.knowKept(in: library)
+            }
             // Early, as the open book's words and the charger wait on it.
             await marking.checkTranscriber()
             await syncFolders()
@@ -297,19 +325,38 @@ import UIKit
         await stats.refresh(books: all, marks: marks)
     }
 
-    /// Books added before series were read are asked once what series they belong to.
-    func readSeries() async {
-        var asked = Set(UserDefaults.standard.stringArray(forKey: "seriesAsked") ?? [])
-        var changed = false
-        for book in await library.books() where !asked.contains(book.id.uuidString) {
-            asked.insert(book.id.uuidString)
-            guard book.series == nil, let file = book.files.first, library.hasAudio(book),
-                  let found = try? await AVBookReader().read(library.folder(for: book.id).appending(path: file.name)), let name = found.series else { continue }
-            try? await library.update(book.id) { $0.series = name; $0.seriesNumber = found.seriesNumber }
-            changed = true
+    /// Books added before their series could be read are asked once what series they belong to.
+    private func findSeries() async {
+        let found = await SeriesFinder(library: library) { try await AVBookReader().series(of: $0) }.run()
+        // Kept here before, by a Gleeman that did not see the series of an MP3.
+        UserDefaults.standard.removeObject(forKey: "seriesAsked")
+        guard found > 0 else { return }
+        await log.write("series found", ["books": String(found)])
+        await refresh()
+    }
+
+    private var chapterFinder: ChapterFinder { ChapterFinder(library: library) { try await AVBookReader().chapters(of: $0) } }
+
+    /// Books added before all chapters could be read are asked once for theirs. The open book, and one whose words are held, are left
+    /// for when they are next opened.
+    private func findChapters() async {
+        let found = await chapterFinder.run { [weak self] ids in
+            await MainActor.run { ids.filter { self?.player.book?.id == $0 || WordsFromAudio.shared.holds($0) } }
         }
-        UserDefaults.standard.set(Array(asked), forKey: "seriesAsked")
-        if changed { await refresh() }
+        guard !found.isEmpty else { return }
+        await log.write("chapters found", ["books": String(found.count)])
+        await refresh()
+    }
+
+    /// A book about to be opened, or to have its words made: with all its chapters, so that nothing is counted by the old ones.
+    func withChapters(_ book: Book) async -> Book {
+        // What is held of it is counted by the chapters it had.
+        if await library.chaptersCanChange(book.id) { await WordsFromAudio.shared.letGo(self, book.id) }
+        let now = await chapterFinder.fill(book)
+        guard now.chapters.count != book.chapters.count else { return book }
+        await log.write("chapters found", ["books": "1", "chapters": String(now.chapters.count)])
+        await refresh()
+        return now
     }
 
     /// "Book 2 · Sherlock Holmes", for a book that says its series.
@@ -335,28 +382,32 @@ import UIKit
 
     /// Back to the beginning, for hearing a finished book again. It stays finished, so the year's count does not lose it.
     func rewind(_ book: Book) async {
+        for told in extensions.onRewind { told(self, book) }
         if player.book?.id == book.id { player.seek(to: 0, why: "listen again") } else { try? await places.save(Place(), for: book.id) }
     }
 
     /// Opens a book on the cover screen, without starting it.
     func open(_ book: Book) async {
+        player.chosen(book.id)
         asked = book.id
         guard let book = await ready(book), asked == book.id else { return }
         if justFinished != book.id { justFinished = nil }
         await player.open(book)
         await refreshMarks()
+        // Removed, or another chosen, while it was opened.
+        guard player.book?.id == book.id else { return }
         showingCover = true
         await tidyCopies()
     }
 
     /// Starts a book from the library without opening it.
     func play(_ book: Book) async {
+        player.chosen(book.id)
         asked = book.id
         guard let book = await ready(book), asked == book.id else { return }
         justFinished = nil
-        await player.open(book)
+        await player.open(book, play: true)
         await refreshMarks()
-        player.play()
         await tidyCopies()
     }
 
@@ -370,7 +421,7 @@ import UIKit
             justFinished = nil
             await player.open(here)
             await refreshMarks()
-            guard asked == book.id else { return }
+            guard asked == book.id, player.book?.id == book.id else { return }
             previously.play(self, here, range)
         }
     }
@@ -389,13 +440,14 @@ import UIKit
 
     /// A book's cover is read again after its file has been fetched.
     func forgetCover(_ id: UUID) {
+        noCover.remove(id)
         covers[id] = nil
         edges[id] = nil
         looks[id] = nil
     }
 
     func remove(_ book: Book) async {
-        if player.book?.id == book.id { await player.close() }
+        await player.close(book.id)
         // Its newest words are kept with its map.
         await WordsFromAudio.shared.letGo(self, book.id)
         do {
@@ -529,10 +581,21 @@ import UIKit
     /// in an alert unless `quietly`, when the last refusal is only answered.
     @discardableResult func add(_ urls: [URL], move: Bool, quietly: Bool = false) async -> (title: String, message: String)? {
         var refusal: (title: String, message: String)?
-        func refuse(_ why: (title: String, message: String)) { refusal = why; if !quietly { importProblem = why } }
+        func refuse(_ why: (title: String, message: String), told: Bool = false) { refusal = why; if !quietly, !told { importProblem = why } }
         let open = urls.filter { $0.startAccessingSecurityScopedResource() }
         defer { for url in open { url.stopAccessingSecurityScopedResource() } }
-        for group in await books(in: urls) {
+        let back = await Importer(library: library, reader: AVBookReader()).giveBack(urls, move: move)
+        for book in back.books {
+            forgetCover(book.id)
+            await log.write("audio given back", ["files": String(book.files.count), "whole": String(library.hasAudio(book))])
+        }
+        for (url, why) in back.failed {
+            noRoom.insert(url)
+            refuse(("This file could not be added", "\u{201C}\(url.lastPathComponent)\u{201D}: \(why.localizedDescription)"), told: toldNoRoom([url], again: move))
+            await log.write("audio not given back", ["why": "\(why)"])
+        }
+        var groups = await books(in: back.left)[...]
+        while let group = groups.popFirst() {
             let name = group.count == 1 ? group[0].lastPathComponent : "\(group[0].lastPathComponent) and \(group.count - 1) more"
             do {
                 let book = group.count == 1 ? try await Importer(library: library, reader: AVBookReader()).add(group[0], move: move)
@@ -545,11 +608,15 @@ import UIKit
                 refuse(("This file could not be added", "\u{201C}\(name)\u{201D} is not an audio file Gleeman can play."))
                 await log.write("book refused", ["why": "not audio"])
             } catch ImportError.alreadyHere {
-                refusal = ("Already in your library", "")
                 await log.write("book refused", ["why": "already here"])
-                if move { for url in group { try? FileManager.default.removeItem(at: url) } }
+                // New ones among them are added by themselves.
+                let new = await Importer(library: library, reader: AVBookReader()).new(group)
+                if new.isEmpty { refusal = ("Already in your library", "") } else if new.count < group.count { groups.append(new) }
+                if move { await Importer(library: library, reader: AVBookReader()).clearCopies(group) }
             } catch {
-                refuse(("This file could not be added", "\u{201C}\(name)\u{201D}: \(error.localizedDescription)"))
+                let full = (error as? CocoaError)?.code == .fileWriteOutOfSpace
+                if full { noRoom.formUnion(group) }
+                refuse(("This file could not be added", "\u{201C}\(name)\u{201D}: \(error.localizedDescription)"), told: full && toldNoRoom(group, again: move))
                 await log.write("book refused", ["why": "\(error)"])
             }
         }
@@ -593,8 +660,10 @@ import UIKit
             ready.append(url)
         }
         guard !ready.isEmpty else { return }
+        noRoom = []
         await add(ready, move: true)
-        for url in ready where files.fileExists(atPath: url.path) {
+        // One there was no room for is tried again the next time.
+        for url in ready where !noRoom.contains(url) && files.fileExists(atPath: url.path) {
             let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             refused.insert("\(url.lastPathComponent)|\(size)")
         }
@@ -604,8 +673,11 @@ import UIKit
     func cover(for book: Book) -> UIImage? {
         guard book.hasCover else { return nil }
         if let cover = covers[book.id] { return cover }
-        let cover = UIImage(contentsOfFile: library.home(for: book.id).appending(path: "cover.jpg").path)?.trimmed()
+        // One that could not be read is not read again at every drawing.
+        guard !noCover.contains(book.id) else { return nil }
+        let cover = CoverPicture.read(library.home(for: book.id).appending(path: "cover.jpg")).map { UIImage(cgImage: $0).trimmed() }
         covers[book.id] = cover
+        if cover == nil { noCover.insert(book.id) }
         return cover
     }
 }

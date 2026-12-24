@@ -141,7 +141,9 @@ import SwiftUI
         var pending: Task<Void, Never>?
         for id in ChargerQueue.books(model.books) {
             if stop() || Task.isCancelled { break }
-            guard let book = await model.library.book(id), id != model.player.book?.id else { continue }
+            guard var book = await model.library.book(id), id != model.player.book?.id else { continue }
+            book = await model.withChapters(book)
+            if stop() || Task.isCancelled { break }
             if let kept = await words.load(model, book.id), kept.paused { continue }
             await words.start(model, book, charging: true)
             while true {

@@ -18,7 +18,7 @@ enum SleepLength: Equatable {
     /// so it is not drawn again twice a second as `place` moves.
     private(set) var chapterNow = 0
     /// When Play was asked for before a book was open. It is kept only briefly, for the book the app opens as it starts.
-    @ObservationIgnored private var playWhenOpen: Date?
+    @ObservationIgnored private var wish = PlayWish()
     private func keepChapter() {
         let now = chapter
         if now != chapterNow { chapterNow = now }
@@ -51,6 +51,11 @@ enum SleepLength: Equatable {
     /// Play or pause was asked for, before anything is done: Previously stops.
     @ObservationIgnored var onWillPlay: () -> Void = {}
     @ObservationIgnored var onWillPause: () -> Void = {}
+    /// A skip, or the next or previous chapter, was asked for. True when it was taken (Previously stopped): the book, which was not what
+    /// was heard, stays where it is.
+    @ObservationIgnored var onWillSkip: () -> Bool = { false }
+    /// The book is about to go to a place that was chosen: Previously stops.
+    @ObservationIgnored var onWillJump: () -> Void = {}
     /// A play or play/pause press from headphones, the lock screen or the car. True when it was taken (Previously stopped),
     /// and the book is not started.
     @ObservationIgnored var onRemotePlay: () -> Bool = { false }
@@ -66,6 +71,8 @@ enum SleepLength: Equatable {
     @ObservationIgnored var onChange: () -> Void = {}
     /// A book's item has been made and is about to be given to the player.
     @ObservationIgnored var onItem: (AVPlayerItem, Book) async -> Void = { _, _ in }
+    /// A book is about to be opened. Returns it as it should be opened: with all its chapters, if they were not read before.
+    @ObservationIgnored var onWillOpen: (Book) async -> Book = { $0 }
     /// A book was opened, or the open one was let go of.
     @ObservationIgnored var onOpen: (Book?) -> Void = { _ in }
     /// A book played to its end.
@@ -76,6 +83,9 @@ enum SleepLength: Equatable {
     @ObservationIgnored private let playLogs: PlayLogStore
     @ObservationIgnored private let log: EventLog
     @ObservationIgnored private let player = AVPlayer()
+    @ObservationIgnored private let openings = Openings()
+    /// The book whose audio the player holds. Not yet the open one while its files are put together.
+    @ObservationIgnored private var loaded: UUID?
     @ObservationIgnored private var watching: NSKeyValueObservation?
     @ObservationIgnored private var heard: [ClosedRange<Double>] = []
     @ObservationIgnored private var jumps = Jumps()
@@ -140,21 +150,51 @@ enum SleepLength: Equatable {
         DetailedLog.shared.attach(player: player, log: log)
     }
 
-    func open(_ book: Book) async {
-        if self.book?.id == book.id { return }
-        // With no book open there is nothing to stop, and a Play waiting for this book must not be taken back.
-        if self.book != nil { pause() }
+    /// Opens a book, one at a time: of two asked for close together the last is opened, and nothing of the first plays or is saved under it.
+    /// With `play` it plays once it is open, unless it is paused before that. Says whether it was opened now, and `onOpen` told.
+    @discardableResult func open(_ book: Book, play: Bool = false) async -> Bool {
+        var opened = false
+        // Noted now, so a pause while it waits its turn is heeded.
+        if play { wish.ask(book.id, now: .now) }
+        await openings.run(book.id) { [self] in opened = await bring(book) }
+        return opened
+    }
+
+    /// Stops and lets go of a book that is removed or changed, also when it is only being opened. Says whether it was.
+    @discardableResult func close(_ id: UUID) async -> Bool {
+        await openings.close(id) { [self] in
+            wish.letGo(id)
+            await letGo()
+        }
+    }
+
+    /// Another book is chosen, and may have to be fetched first: one still being opened no longer plays by itself.
+    func chosen(_ id: UUID) { wish.chosen(id) }
+
+    /// Whether a book is open or being opened, so its files must stay.
+    func holds(_ id: UUID) -> Bool { book?.id == id || openings.isWanted(id) }
+
+    private func bring(_ book: Book) async -> Bool {
+        if self.book?.id == book.id, loaded == book.id {
+            if wish.taken(book.id) { play() }
+            return false
+        }
+        if self.book != nil { halt() }
+        // From here a Play is for the new book: it waits, and never starts the one before again.
+        loaded = nil
+        wish.begins(book.id, now: .now)
         playLog.stopped(at: place, now: .now)
         endStretch()
         await save()
         // Everything the new book needs is read before any of the player's state changes. A save that runs during these
         // waits (a pause's, or the periodic one) then finds the old book with its own records and writes them to its own folder.
+        let book = await onWillOpen(book)
         let saved = await places.placeToOpen(for: book.id)
         var kept = await playLogs.log(for: book.id)
         // A stretch left open when the app was last stopped ends where it was last seen.
         if let open = kept.open { kept.stopped(at: open.to, now: open.ended) }
         kept.prune(now: .now)
-        let start = min(saved.seconds, max(0, book.duration - 1))
+        let start = book.opening(at: saved.seconds)
         let record: Listened
         var writable = true
         switch SavedFile.read(Listened.self, from: library.folder(for: book.id).appending(path: Listened.fileName)) {
@@ -166,7 +206,12 @@ enum SleepLength: Equatable {
             // What may still be there is not written over.
             writable = found == .missing
         }
-        // From here nothing waits until the book, its place and its records are all the new book's.
+        guard openings.isWanted(book.id) else { return false }
+        // Nothing is heard again of the one before.
+        onWillJump()
+        // From here nothing waits until the book, its place and its records are all the new book's. The sound of the one before goes first.
+        player.pause()
+        player.replaceCurrentItem(with: nil)
         self.book = book
         place = start
         heard = saved.heard
@@ -181,22 +226,24 @@ enum SleepLength: Equatable {
         stretch = ListeningStretch()
         speed = book.speed ?? Settings.defaultSpeed
         sleep(nil)
-        artwork = UIImage(contentsOfFile: library.folder(for: book.id).appending(path: "cover.jpg").path).map(Self.artwork)
-        guard let item = await item(for: book) else { playWhenOpen = nil; onOpen(book); return }
+        artwork = CoverPicture.read(library.folder(for: book.id).appending(path: "cover.jpg")).map { Self.artwork(UIImage(cgImage: $0)) }
+        guard let item = await item(for: book) else { wish.clear(); onOpen(book); return true }
         item.audioTimePitchAlgorithm = .timeDomain
         sound = Settings.sounds.sound(for: book)
         soundScope = Settings.sounds.scope(for: book)
         await SoundTap.prepare(item, state: SoundState(sound: sound, evens: evens, louder: Settings.louder), log: log)
         await onItem(item, book)
+        // Another was asked for while the files were put together: it is opened next.
+        guard openings.isWanted(book.id) else { return false }
         player.replaceCurrentItem(with: item)
         await player.seek(to: CMTime(seconds: place, preferredTimescale: 600))
+        // Only now: until it is at its place the player says it is at the start.
+        loaded = book.id
         showNowPlaying()
         await log.write("book opened", ["place": String(Int(place))])
         onOpen(book)
-        if let asked = playWhenOpen {
-            playWhenOpen = nil
-            if Date.now.timeIntervalSince(asked) < 15 { play() }
-        }
+        if wish.taken(book.id) { play() }
+        return true
     }
 
     /// iOS asks for the picture from a queue of its own, so this must not be tied to the main actor.
@@ -290,9 +337,10 @@ enum SleepLength: Equatable {
     }
 
     func play() {
-        // Play asked for before any book is open (the car or headphones, as the app starts again): it plays once one is.
-        guard let book else {
-            playWhenOpen = .now
+        // Play asked for before any book is open (the car or headphones, as the app starts again), or while its files are put together:
+        // it plays once one is. Asked for with a book on the screen it is waited for, however long that takes.
+        guard let book, loaded == book.id else {
+            wish.ask(openings.wanted ?? book?.id, now: .now)
             Task { await log.write("play waits for the book") }
             return
         }
@@ -312,7 +360,7 @@ enum SleepLength: Equatable {
             }
             // Pressing play soon after the sleep timer stopped the book starts the same timer again.
             if let lastSleep, Date.now.timeIntervalSince(sleepStopped) < 120 { sleep(lastSleep) }
-            if place >= book.duration - 1 { move(to: 0, why: "from the start") }
+            if book.isAtEnd(place) { move(to: 0, why: "from the start") }
         }
         wantsToPlay = true
         player.volume = 1
@@ -325,21 +373,26 @@ enum SleepLength: Equatable {
     }
 
     func pause() {
+        wish.clear()
+        halt()
+    }
+
+    /// Stops what is heard. A press of play for a book that is still to open is not taken back.
+    private func halt() {
         onWillPause()
         wantsToPlay = false
-        playWhenOpen = nil
         player.pause()
     }
 
     func toggle() { isPlaying ? pause() : play() }
 
-    /// Stops and lets go of the book, as when it is removed.
-    func close() async {
-        pause()
+    private func letGo() async {
+        halt()
         playLog.stopped(at: place, now: .now)
         endStretch()
         await save()
         book = nil
+        loaded = nil
         place = 0
         onOpen(nil)
         player.replaceCurrentItem(with: nil)
@@ -354,12 +407,16 @@ enum SleepLength: Equatable {
     }
 
     /// The short skips never leave a way back, whatever their length.
-    func skip(_ seconds: Double, why: String = "skip") { seek(to: place + seconds, remember: false, why: why) }
+    func skip(_ seconds: Double, why: String = "skip") {
+        if onWillSkip() { return }
+        seek(to: place + seconds, remember: false, why: why)
+    }
 
     /// `why` names what asked for the jump, for the detailed log.
     func seek(to seconds: Double, remember: Bool = true, why: String = "unknown") {
         guard let book else { return }
-        let target = min(max(0, seconds), max(0, book.duration - 1))
+        onWillJump()
+        let target = book.opening(at: max(0, seconds))
         if remember {
             jumps.moved(from: place, to: target, at: .now)
             offerChanged()
@@ -373,6 +430,7 @@ enum SleepLength: Equatable {
 
     /// Returns to the place before the last big jump, or forward again after doing so.
     func takeWayBack() {
+        onWillJump()
         guard let target = jumps.take(from: place, at: .now) else { return offerChanged() }
         offerChanged()
         playLog.jumped(from: place, to: target, now: .now, playing: isPlaying, car: inCar)
@@ -384,7 +442,8 @@ enum SleepLength: Equatable {
     /// Goes back to a place from the log. The move is logged too, and the way forward is offered for ten seconds.
     func go(to visit: Visit) {
         guard let book else { return }
-        let target = min(max(0, visit.target), max(0, book.duration - 1))
+        onWillJump()
+        let target = book.opening(at: max(0, visit.target))
         playLog.jumped(from: place, to: target, now: .now, playing: isPlaying, car: inCar)
         jumps.went(from: place, to: target, at: .now)
         offerChanged()
@@ -411,11 +470,13 @@ enum SleepLength: Equatable {
     }
 
     func nextChapter() {
+        if onWillSkip() { return }
         guard let book, chapter + 1 < book.chapters.count else { return }
         seek(to: book.chapters[chapter + 1].start, why: "next chapter")
     }
 
     func previousChapter() {
+        if onWillSkip() { return }
         guard let book else { return }
         // Within the first seconds of a chapter, go to the one before.
         seek(to: place - chapterStart < 3 && chapter > 0 ? book.chapters[chapter - 1].start : chapterStart, why: "previous chapter")
@@ -488,7 +549,8 @@ enum SleepLength: Equatable {
     }
 
     private func reached(_ seconds: Double) {
-        guard isPlaying, seconds.isFinite, let book else { return }
+        // A last word of the book before is not a place in this one.
+        guard isPlaying, seconds.isFinite, let book, loaded == book.id else { return }
         let chapterBefore = chapter
         place = seconds
         hear(seconds, in: &heard)
@@ -504,7 +566,7 @@ enum SleepLength: Equatable {
             player.volume = Float(sleepVolume(secondsLeft: left))
             if left <= 0 { stopForSleep() }
         }
-        if seconds >= book.duration - 0.6 { finish() }
+        if book.isOver(at: seconds) { finish() }
     }
 
     private func stopForSleep() {

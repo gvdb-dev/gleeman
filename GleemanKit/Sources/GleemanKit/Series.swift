@@ -7,10 +7,12 @@ public func seriesTags(_ tags: [String: String]) -> (name: String?, number: Doub
         guard let value = tags[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
         return value
     }
-    func number(_ key: String) -> Double? { clean(key).flatMap { Double($0.replacingOccurrences(of: ",", with: ".")) } }
+    // "nan" and "inf" are numbers to Swift, and cannot be kept in the library's file.
+    func number(in text: String) -> Double? { Double(text).flatMap { abs($0) < 1e9 ? $0 : nil } }
+    func number(_ key: String) -> Double? { clean(key).flatMap { number(in: $0.replacingOccurrences(of: ",", with: ".")) } }
     if let name = clean("SERIES") { return (name, number("SERIES-PART") ?? number("PART") ?? number("©mvi")) }
     if let name = clean("©mvn") { return (name, number("©mvi")) }
-    if let group = clean("©grp"), let hash = group.lastIndex(of: "#"), let part = Double(group[group.index(after: hash)...].trimmingCharacters(in: .whitespaces)) {
+    if let group = clean("©grp"), let hash = group.lastIndex(of: "#"), let part = number(in: group[group.index(after: hash)...].trimmingCharacters(in: .whitespaces)) {
         let name = group[..<hash].trimmingCharacters(in: .whitespacesAndNewlines)
         if !name.isEmpty { return (name, part) }
     }
@@ -38,7 +40,9 @@ public struct Series: Equatable, Identifiable, Sendable {
     /// The whole numbers missing between this book and the one after it.
     public func missing(after book: Book) -> [Int] {
         guard let index = books.firstIndex(where: { $0.id == book.id }), index + 1 < books.count,
-              let here = book.seriesNumber, let there = books[index + 1].seriesNumber else { return [] }
+              let here = book.seriesNumber, let there = books[index + 1].seriesNumber,
+              // A number far out is a mistake, not a gap of thousands of books.
+              abs(here) < 1e9, abs(there) < 1e9, there - here <= 1_000 else { return [] }
         let first = Int(here.rounded(.down)) + 1, last = Int(there.rounded(.up)) - 1
         return first <= last ? Array(first...last) : []
     }
@@ -113,7 +117,7 @@ public func gapWords(_ missing: [Int]) -> String? {
 
 /// 8 for 8.0, 2.5 for 2.5.
 public func numberWords(_ number: Double) -> String {
-    number == number.rounded() ? String(Int(number)) : String(number)
+    number == number.rounded() && abs(number) < 1e15 ? String(Int(number)) : String(number)
 }
 
 /// How a book's row in a series list is marked.

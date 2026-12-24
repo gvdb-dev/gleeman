@@ -30,7 +30,7 @@ extension Model {
 
     /// Adds books to those being fetched. Ones fetched by themselves are quiet if they fail.
     func enqueue(_ ids: [UUID], byHand: Bool = false) {
-        let new = ids.filter { !queue.contains($0) && away.contains($0) }
+        let new = ids.filter { !queue.contains($0) && away.contains($0) && (byHand || !unplayable.contains($0)) }
         guard !new.isEmpty else { return }
         queue += new
         batch.total += new.count

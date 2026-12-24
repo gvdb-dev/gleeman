@@ -32,8 +32,8 @@ private func book(_ title: String, series: String? = "Harbour", number: Double? 
     }
     @Test func manyAreNotedAndOnlyTheNewOnesAreWritten() async throws {
         let a = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), b = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        #expect(await BookAbout.note([(a, "One"), (b, "Two")]) == 2)
-        #expect(await BookAbout.note([(a, "One"), (b, "Three")]) == 1)
+        #expect(await BookAbout.note([(a, ["One"]), (b, ["Two"])]) == 2)
+        #expect(await BookAbout.note([(a, ["One"]), (b, ["Three"])]) == 1)
         #expect(BookAbout.read(b) == .text("Three"))
     }
     @Test func aServersListSaysIt() throws {

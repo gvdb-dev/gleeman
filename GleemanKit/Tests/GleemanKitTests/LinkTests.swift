@@ -147,7 +147,10 @@ struct LinkedLibraryTests {
     }
 
     @Test func freeingACopyKeepsTheCoverAndTheBook() async throws {
-        let library = try Library(folder: try emptyFolder()), book = linked(), home = library.folder(for: book.id)
+        let library = try Library(folder: try emptyFolder())
+        var book = linked()
+        book.files[0].duration = 60
+        let home = library.folder(for: book.id)
         try await library.add(book)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         try Data("audio".utf8).write(to: home.appending(path: "A Book.m4b"))

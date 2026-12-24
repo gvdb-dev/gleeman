@@ -22,12 +22,15 @@ extension Model {
         var all: [(listened: Listened, words: HeardWords?)] = []
         for book in books {
             await WordsFromAudio.shared.letGo(self, book.id)
+            // Read by the numbers of the chapters it has now.
+            await library.finishMoves(of: [book.id])
             let folder = library.folder(for: book.id), place = await places.place(for: book.id).seconds
+            let words = await library.heardWords(book.id)
             all.append(await Task.detached {
                 // One from before this was kept: what is before its place was heard.
                 var first = Listened()
                 first.firstOpen(at: place)
-                return (Listened.read(folder.appending(path: Listened.fileName)) ?? first, HeardWords.read(folder.appending(path: HeardWords.fileName)))
+                return (Listened.read(folder.appending(path: Listened.fileName)) ?? first, words)
             }.value)
         }
         return all
@@ -43,8 +46,8 @@ extension Model {
             importProblem = ("These files could not be joined", "Two of them have the same file name.")
             return
         }
-        let wasOpen = player.book.map { open in found.contains { $0.id == open.id } } ?? false
-        if wasOpen { await player.close() }
+        var wasOpen = false
+        for part in found where await player.close(part.id) { wasOpen = true }
         // Files played end to end need their exact lengths.
         var parts: [Book] = []
         for var part in found {
@@ -121,8 +124,7 @@ extension Model {
     /// Makes a book for each file of a book of several. Places and marks go to the file they were in.
     func split(_ book: Book) async {
         guard let book = await library.book(book.id), book.files.count > 1 else { return }
-        let wasOpen = player.book?.id == book.id
-        if wasOpen { await player.close() }
+        let wasOpen = await player.close(book.id)
         guard let kept = await castEdits(of: [book])?.first else {
             importProblem = ("This book could not be taken apart", "Its book map could not be read. Nothing was changed.")
             if wasOpen, library.hasAudio(book) { await player.open(book) }

@@ -169,9 +169,16 @@ public struct Story: Codable, Equatable, Sendable {
         let all = people.map { (id: $0.id, times: $0.mentions.sorted()) }.sorted { $0.id < $1.id }
         return scenes.map { scene in
             var s = scene
-            s.people = all.compactMap { p in first(p.times, from: scene.start, to: scene.end) == nil ? nil : p.id }
+            s.people = Array(all.lazy.filter { first($0.times, from: scene.start, to: scene.end) != nil }.map(\.id).prefix(mostInScene))
             return s
         }
+    }
+
+    /// Where the first of these times, in order, that is not before `start` is.
+    static func index(_ times: [Double], from start: Double) -> Int {
+        var lo = 0, hi = times.count
+        while lo < hi { let mid = (lo + hi) / 2; if times[mid] < start { lo = mid + 1 } else { hi = mid } }
+        return lo
     }
 
     /// The first of these times, in order, from `start` to `end`, by halving.
@@ -181,12 +188,25 @@ public struct Story: Codable, Equatable, Sendable {
         return lo < times.count && times[lo] <= end + 0.001 ? times[lo] : nil
     }
 
+    /// More people than any scene of a real book names, and more meetings than all of its scenes hold. A map someone sent can claim
+    /// any number, and what is worked out from it grows with the square of them.
+    static let mostInScene = 500, mostLinked = 150, mostShared = 1_500_000, mostPairs = 100_000
+
     /// Each pair of people named together in two or more scenes.
     static func links(_ scenes: [Scene]) -> [Link] {
-        var shared: [Int: [Int: [Double]]] = [:]
+        var shared: [Int: [Int: [Double]]] = [:], left = mostShared, pairs = mostPairs
         for scene in scenes {
-            for (i, a) in scene.people.enumerated() {
-                for b in scene.people[(i + 1)...] { shared[a, default: [:]][b, default: []].append(scene.start) }
+            let people = Array(scene.people.prefix(mostLinked))
+            left -= people.count * (people.count - 1) / 2
+            guard left >= 0 else { break }
+            for (i, a) in people.enumerated() {
+                for b in people[(i + 1)...] {
+                    if shared[a]?[b] == nil {
+                        guard pairs > 0 else { continue }
+                        pairs -= 1
+                    }
+                    shared[a, default: [:]][b, default: []].append(scene.start)
+                }
             }
         }
         return shared.flatMap { a, bs in bs.compactMap { b, starts in starts.count >= 2 ? Link(a: a, b: b, scenes: starts) : nil } }

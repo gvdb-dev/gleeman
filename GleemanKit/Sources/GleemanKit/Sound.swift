@@ -74,6 +74,15 @@ public struct Sound: Codable, Equatable, Sendable {
         from = preset == .custom ? .asRecorded : preset
     }
 
+    private enum Key: String, CodingKey { case preset, bands, from }
+    /// Another computer's too: whatever it says, there are as many sliders as Gleeman has, none beyond its reach.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        self.init(try c.decode(SoundPreset.self, forKey: .preset))
+        from = try c.decode(SoundPreset.self, forKey: .from)
+        for (band, gain) in try c.decode([Double].self, forKey: .bands).prefix(bands.count).enumerated() { bands[band] = min(soundReach, max(-soundReach, gain)) }
+    }
+
     public var gains: [Double] { preset == .custom ? bands : preset.bands }
     public var lifts: Bool { preset.lifts }
     public var isAsRecorded: Bool { !lifts && gains.allSatisfy { $0 == 0 } }
@@ -205,7 +214,7 @@ public struct SoundState: Equatable, Sendable {
 
     public var packed: UInt64 {
         var word: UInt64 = 0
-        for (band, gain) in gains.enumerated() { word |= UInt64(Int((gain * 2).rounded()) + 24) << UInt64(band * 8) }
+        for (band, gain) in gains.prefix(soundBands.count).enumerated() where gain.isFinite { word |= UInt64(Int((min(soundReach, max(-soundReach, gain)) * 2).rounded()) + 24) << UInt64(band * 8) }
         if lifts { word |= 1 << 48 }
         if evens { word |= 1 << 49 }
         if louder { word |= 1 << 50 }

@@ -369,25 +369,38 @@ public func bookMap(_ story: Story, listened: Listened, place: Double, edits: Ca
         ideas.append((idea, entry, mine))
     }
     if passages {
+        // What was said of an idea and another, found by where they are: everyone, then the ideas.
+        var said = [[Int: CastTie]](repeating: [:], count: ideas.count)
+        for (pair, tie) in edits.ties(among: all.map(\.person) + ideas.map(\.entry.person)) {
+            for (one, other) in [(pair[0], pair[1]), (pair[1], pair[0])] where one >= all.count { said[one - all.count][other] = tie }
+        }
+        // Those only near each other, as many as a book could have.
+        var room = Story.mostPairs
         for i in ideas.indices {
             let mine = ideas[i].lines, windows = mine.map { near($0.at) }, p = ideas[i].entry.person
             for j in all.indices {
+                let own = said[i][j]
+                guard own != nil || room > 0 else { continue }
                 let who = all[j], narrated = who.person.narrator ? who.person.narrated.filter(book.heard.has).sorted() : []
                 let there = windows.indices.filter { w in windows[w].map { r in holds(who.times, r) || holds(narrated, r) } ?? false }
-                let tie = edits.tie(from: p, to: who.person)
+                let tie = own.flatMap { edits.said($0, from: p) }
                 guard tie != nil || (!there.isEmpty && there.count >= min(2, mine.count)) else { continue }
+                if tie == nil { room -= 1 }
                 let first = there.first.map { mine[$0] }
                 ideas[i].entry.linked.append(CastLinked(id: who.id, name: who.person.name, scenes: there.count, label: tie?.label, kind: tie?.kind, together: first,
                                                         from: .idea, what: who.person.kind, mine: tie?.mine ?? false, theirs: tie?.theirs ?? false, moments: mine.count))
-                let back = edits.tie(from: who.person, to: p)
+                let back = own.flatMap { edits.said($0, from: who.person) }
                 all[j].linked.append(CastLinked(id: p.id, name: p.name, scenes: there.count, label: back?.label, kind: back?.kind, together: first,
                                                 from: who.person.kind, what: .idea, mine: back?.mine ?? false, theirs: back?.theirs ?? false, moments: mine.count))
             }
             for k in ideas.indices where k != i {
-                let other = ideas[k], tie = edits.tie(from: p, to: other.entry.person)
+                let tie = said[i][all.count + k].flatMap { edits.said($0, from: p) }
+                guard tie != nil || room > 0 else { continue }
+                let other = ideas[k]
                 func shares(_ a: CastPassage, _ b: CastPassage) -> Bool { a.mark != nil && a.mark == b.mark || abs(a.at - b.at) <= sameMoment }
                 let here = mine.filter { a in other.lines.contains { shares(a, $0) } }, there = other.lines.filter { b in mine.contains { shares($0, b) } }
                 guard tie != nil || !here.isEmpty else { continue }
+                if tie == nil { room -= 1 }
                 ideas[i].entry.linked.append(CastLinked(id: other.entry.id, name: other.idea.name, scenes: min(here.count, there.count), label: tie?.label, kind: tie?.kind,
                                                         together: here.first, from: .idea, what: .idea, mine: tie?.mine ?? false, theirs: tie?.theirs ?? false, moments: mine.count))
             }
@@ -457,12 +470,13 @@ func linesSaying(_ ideas: [(name: String, lines: [CastPassage])], words: [TimedW
         let parts = Spelling.words(idea.name).map { $0.lowercased() }
         if parts.count == 1 { for f in ideaForms(parts[0]) { forms[f, default: []].append(i) } } else if let first = parts.first { longer[first, default: []].append((i, parts)) }
     }
-    var found = [[(start: Double, form: String)]](repeating: [], count: ideas.count)
-    for i in words.indices {
+    var found = [[(start: Double, form: String)]](repeating: [], count: ideas.count), room = 100_000
+    // Many ideas can be one common word, said in every line: no more lines than anyone reads.
+    for i in words.indices where room > 0 {
         let low = Spelling.bare(words[i].text).lowercased()
-        for k in forms[low] ?? [] { found[k].append((words[i].start, low)) }
+        for k in forms[low] ?? [] { found[k].append((words[i].start, low)); room -= 1 }
         for (k, parts) in longer[low] ?? [] where i + parts.count <= words.count {
-            if parts.indices.allSatisfy({ Spelling.bare(words[i + $0].text).lowercased() == parts[$0] }) { found[k].append((words[i].start, ideas[k].name.lowercased())) }
+            if parts.indices.allSatisfy({ Spelling.bare(words[i + $0].text).lowercased() == parts[$0] }) { found[k].append((words[i].start, ideas[k].name.lowercased())); room -= 1 }
         }
     }
     return ideas.indices.map { k in

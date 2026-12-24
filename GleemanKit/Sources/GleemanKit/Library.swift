@@ -11,6 +11,8 @@ public actor Library {
     public nonisolated let root: URL
     private let file: URL
     private var kept: Kept
+    /// How many times the file was written, for the tests.
+    private(set) var saves = 0
 
     private struct Kept: Codable {
         var books: [Book] = []
@@ -20,6 +22,12 @@ public actor Library {
         var folders: [LinkedFolder]?
         /// Linked books the listener removed, by fingerprint, so they are not listed again.
         var hidden: [String]?
+        /// Books whose file was asked for its series, so each is read once.
+        var askedSeries: Set<UUID>?
+        /// The same for all its chapters.
+        var askedChapters: Set<UUID>?
+        /// Books that got other chapters, with those they had, until what is kept by their numbers is right too (`ChapterNumbers`).
+        var chapterMoves: [UUID: [Chapter]]?
     }
 
     /// Throws `.unreadable` if there is a library file that cannot be read. It is left as it is.
@@ -35,6 +43,12 @@ public actor Library {
         if FileManager.default.fileExists(atPath: file.path) {
             guard let data = try? Data(contentsOf: file), let kept = try? Self.decoder.decode(Kept.self, from: data) else { throw LibraryError.unreadable }
             self.kept = kept
+            for i in kept.books.indices where !kept.books[i].isSane { self.kept.books[i] = kept.books[i].sane }
+            // Lengths taken from files before they were looked at.
+            for (index, book) in self.kept.books.enumerated() where book.files.contains(where: { AVBookReader.length($0.duration) != $0.duration }) {
+                for file in book.files.indices { self.kept.books[index].files[file].duration = AVBookReader.length(book.files[file].duration) }
+                self.kept.books[index].chapters = book.chapters.filter { AVBookReader.length($0.start) == $0.start }
+            }
         } else {
             kept = Kept()
         }
@@ -103,6 +117,7 @@ public actor Library {
 
     /// Adds a book, or replaces the one with the same ID. Refuses a file that another book already has.
     public func add(_ book: Book) throws {
+        if let folder = book.link?.folder, gone.contains(folder) { throw CancellationError() }
         let prints = Set(book.files.map(\.fingerprint))
         if let twin = kept.books.first(where: { other in other.id != book.id && other.files.contains { prints.contains($0.fingerprint) } }) {
             throw LibraryError.alreadyHere(twin.id)
@@ -127,6 +142,103 @@ public actor Library {
         try save(next)
     }
 
+    /// The books with no series whose file was not asked for one.
+    func booksToAskForSeries() -> [Book] {
+        kept.books.filter { !$0.hasSeries && kept.askedSeries?.contains($0.id) != true }
+    }
+
+    /// Notes what the files of many books say of their series, with one save. A series that is there stays. Returns how many books got one.
+    func note(series answers: [UUID: SeriesFinder.Answer]) throws -> Int {
+        var next = kept, found = 0
+        for index in next.books.indices {
+            guard !next.books[index].hasSeries, let name = answers[next.books[index].id]?.name else { continue }
+            (next.books[index].series, next.books[index].seriesNumber) = (name, answers[next.books[index].id]?.number)
+            found += 1
+        }
+        next.askedSeries = (kept.askedSeries ?? []).union(answers.keys).intersection(next.books.map(\.id))
+        try save(next)
+        return found
+    }
+
+    /// The books whose files were not asked for all their chapters. The sample has the one it was given.
+    func booksToAskForChapters() -> [Book] { kept.books.filter { $0.sample != true && kept.askedChapters?.contains($0.id) != true } }
+
+    func asksForChapters(_ id: UUID) -> Bool { kept.askedChapters?.contains(id) != true && book(id)?.sample != true }
+
+    /// Notes the chapters found in the files of many books, with one save. A book whose chapters changed meanwhile, or that was asked by
+    /// another, is left as it is. Returns the books that got more: what is kept by the numbers of theirs is still to be moved (`finishMoves`).
+    func note(chapters answers: [UUID: ChapterFinder.Answer]) throws -> Set<UUID> {
+        var next = kept, asked = kept.askedChapters ?? [], old: [Book] = []
+        for index in next.books.indices {
+            let book = next.books[index]
+            guard let answer = answers[book.id], !asked.contains(book.id), answer.had == book.chapters else { continue }
+            asked.insert(book.id)
+            guard answer.chapters != book.chapters else { continue }
+            old.append(book)
+            next.books[index].chapters = answer.chapters
+            renumber(book, in: &next)
+        }
+        asked.formIntersection(next.books.map(\.id))
+        guard asked != kept.askedChapters else { return [] }
+        next.askedChapters = asked
+        try save(next)
+        return Set(old.map(\.id))
+    }
+
+    /// Notes, with the change itself, that a book's chapters are others than what is kept by their numbers goes by.
+    private func renumber(_ was: Book, in next: inout Kept) {
+        guard next.chapterMoves?[was.id] == nil, ChapterNumbers.has(in: folder(for: was.id)) else { return }
+        next.chapterMoves = (next.chapterMoves ?? [:]).merging([was.id: was.chapters]) { old, _ in old }
+    }
+
+    /// The words kept of a book, counted by the chapters it has now, also when their file is not. They note those chapters, so they can be
+    /// held and written later, whatever chapters the book gets meanwhile.
+    @concurrent public nonisolated func heardWords(_ id: UUID) async -> HeardWords? {
+        let url = folder(for: id).appending(path: HeardWords.fileName)
+        while true {
+            let (old, book) = await numbering(id)
+            let read = HeardWords.read(url)
+            // Changed or moved while it was read: it is not known which of the two this is.
+            let after = await numbering(id)
+            guard after.old == old, after.book?.chapters == book?.chapters else { continue }
+            guard var words = read, let book else { return read }
+            words.renumber(from: old ?? book.chapters, to: book.chapters, duration: book.duration)
+            return words
+        }
+    }
+
+    private func numbering(_ id: UUID) -> (old: [Chapter]?, book: Book?) { (kept.chapterMoves?[id], book(id)) }
+
+    /// Whether opening this book can give it other chapters. What is held of it is let go of first.
+    public func chaptersCanChange(_ id: UUID) -> Bool { kept.chapterMoves?[id] != nil || asksForChapters(id) }
+
+    /// The books with numbers still to move.
+    func chapterMoves() -> [UUID] { kept.chapterMoves.map { Array($0.keys) } ?? [] }
+
+    func chapterMove(_ id: UUID) -> (old: [Chapter], book: Book)? {
+        guard let old = kept.chapterMoves?[id], let book = book(id) else { return nil }
+        return (old, book)
+    }
+
+    func moved(_ done: [UUID: ChapterMoves.Move]) throws {
+        guard let waiting = kept.chapterMoves else { return }
+        // One whose chapters changed again meanwhile still waits, for the newer.
+        let left = waiting.filter { id, old in done[id].map { $0.old != old || $0.new != book(id)?.chapters } ?? true }
+        guard left.count < waiting.count else { return }
+        var next = kept
+        next.chapterMoves = left.isEmpty ? nil : left
+        try save(next)
+    }
+
+    /// Changes a book, which may give it other chapters.
+    func refill(_ id: UUID, _ change: @Sendable (inout Book) -> Void) throws {
+        guard let index = kept.books.firstIndex(where: { $0.id == id }) else { return }
+        var next = kept
+        change(&next.books[index])
+        if next.books[index].chapters.map(\.start) != kept.books[index].chapters.map(\.start) { renumber(kept.books[index], in: &next) }
+        try save(next)
+    }
+
     /// Notes the numbers of many books with one save, and none when nothing is new.
     public func note(_ numbers: [UUID: BookNumbers]) throws {
         var next = kept
@@ -143,6 +255,10 @@ public actor Library {
 
     /// Keeps what a book going away leaves behind. Throws when not even what was heard could be kept; false without the room for its words.
     private func keep(_ book: Book) throws -> Bool {
+        // It is kept with the chapters it has now.
+        if let old = kept.chapterMoves?[book.id] {
+            guard ChapterNumbers.move(in: folder(for: book.id), from: old, to: book.chapters, duration: book.duration) else { throw CocoaError(.fileWriteUnknown) }
+        }
         let place = (try? Data(contentsOf: root.appending(path: "Places").appending(path: "\(book.id.uuidString).json"))).flatMap { try? JSONDecoder().decode(Place.self, from: $0) }
         return try RemovedKeep.keep(book, from: folder(for: book.id), to: maps(for: book.id), place: place?.seconds ?? 0, marks: MarkStore.count(book.id, in: root))
     }
@@ -214,6 +330,7 @@ public actor Library {
         let whole = try keep(book)
         var next = kept
         next.books.removeAll { $0.id == id }
+        next.chapterMoves?[id] = nil
         remember(book, in: &next)
         if book.link != nil { next.hidden = (kept.hidden ?? []) + book.files.map(\.fingerprint) }
         try save(next)
@@ -239,16 +356,48 @@ public actor Library {
         var whole: [UUID: Bool] = [:]
         for book in gone { whole[book.id] = try keep(book) }
         next.books.removeAll { $0.link?.folder == id }
-        for book in gone { remember(book, in: &next) }
+        for book in gone { remember(book, in: &next); next.chapterMoves?[book.id] = nil }
         next.folders = (kept.folders ?? []).filter { $0.id != id }
         try save(next)
         return gone.map { clear($0, whole: whole[$0.id] ?? true) }.allSatisfy(\.self)
     }
 
+    /// Lets go of a server, in one step: books whose audio is here stay, as books of the phone's own, and the others go, with what was
+    /// kept of them put by. One of them being listed at this moment is not added any more.
+    public func disconnect(_ id: UUID) throws {
+        gone.insert(id)
+        var done = false
+        defer { if !done { gone.remove(id) } }
+        let theirs = kept.books.filter { $0.link?.folder == id }
+        guard !theirs.isEmpty else { done = true; return }
+        var next = kept, whole: [UUID: Bool] = [:]
+        // One that nothing can be kept of now, as on a full phone, stays too.
+        for book in theirs where !hasAudio(book) { whole[book.id] = try? keep(book) }
+        next.books.removeAll { whole[$0.id] != nil }
+        for index in next.books.indices where next.books[index].link?.folder == id {
+            next.books[index].link = nil
+            next.books[index].keep = nil
+        }
+        for book in theirs where whole[book.id] != nil { remember(book, in: &next); next.chapterMoves?[book.id] = nil }
+        try save(next)
+        done = true
+        for book in theirs { if let whole = whole[book.id] { _ = clear(book, whole: whole) } }
+    }
+
+    /// Servers let go of since the app began. A new connection to the same one has another id.
+    private var gone: Set<UUID> = []
+
     /// Whether the book's audio is on this phone, inside Gleeman: every file of it.
     public nonisolated func hasAudio(_ book: Book) -> Bool {
         // A book listed by a server has one file with no name until it is fetched: that is not a file that is here.
-        !book.files.isEmpty && book.files.allSatisfy { !$0.name.isEmpty && FileManager.default.fileExists(atPath: folder(for: book.id).appending(path: $0.name).path) }
+        // Nor is a linked one whose files have landed and were not read: its length and its chapters are not known yet.
+        !book.files.isEmpty && !book.isWaiting && book.files.allSatisfy { !$0.name.isEmpty && FileManager.default.fileExists(atPath: folder(for: book.id).appending(path: $0.name).path) }
+    }
+
+    /// Deletes what a fetch that was cut short left, as when the app was ended: linked books whose files were not all here, or not read.
+    /// Not of one that is to be kept here: it is fetched again, over them.
+    public func freeParts() {
+        for book in kept.books where book.link != nil && book.keep != true && !hasAudio(book) { free(book) }
     }
 
     /// Deletes Gleeman's copy of a linked book's audio. The cover and everything known about the book stay.
@@ -263,6 +412,10 @@ public actor Library {
         for book in kept.books where old.contains(book.id) { for file in book.files { next.removed[file.fingerprint] = book.id } }
         next.books.removeAll { old.contains($0.id) || new.map(\.id).contains($0.id) }
         next.books += new
+        // One of several may have files that were never asked.
+        next.askedChapters?.subtract(new.map(\.id))
+        // What they keep by the numbers of their chapters was made anew with them.
+        next.chapterMoves = next.chapterMoves?.filter { !old.contains($0.key) && !new.map(\.id).contains($0.key) }
         try save(next)
     }
 
@@ -282,7 +435,10 @@ public actor Library {
     public nonisolated func folder(for id: UUID) -> URL { root.appending(path: "Books").appending(path: id.uuidString) }
 
     private func save(_ next: Kept) throws {
+        var next = next
+        for i in next.books.indices where !next.books[i].isSane { next.books[i] = next.books[i].sane }
         try Self.encoder.encode(next).write(to: file, options: .atomic)
+        saves += 1
         kept = next
     }
 

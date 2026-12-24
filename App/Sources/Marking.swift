@@ -17,12 +17,17 @@ struct Shortcuts: AppShortcutsProvider {
 
     init(model: Model) { self.model = model }
 
-    func mark(from source: MarkSource, pressed: Date) async {
+    /// Returns false when the press made no mark because the book was paused.
+    @discardableResult func mark(from source: MarkSource, pressed: Date) async -> Bool {
         let player = model.player
-        if player.book == nil, let latest = await model.library.latest() { await player.open(latest) }
+        guard MarkPress.allowed(inApp: source == .button, playing: player.isPlaying || model.previously.playing) else {
+            await model.log.write("mark while paused", ["source": source.rawValue])
+            return false
+        }
+        if player.book == nil, let latest = await model.library.latest(), model.library.hasAudio(latest) { await player.open(latest) }
         guard let book = player.book else {
             await model.log.write("mark with no book", ["source": source.rawValue])
-            return
+            return true
         }
         // During Previously the moment being heard is marked, not the book's place.
         let replay = model.previously.playing && model.previously.book == book.id
@@ -47,6 +52,7 @@ struct Shortcuts: AppShortcutsProvider {
             model.rating.notThisVisit()
             await model.log.write("mark failed", ["source": source.rawValue, "why": "\(error)"])
         }
+        return true
     }
 
     /// Asks the phone whether it can turn speech into words, once at launch. What waits on the answer (the open book's words,

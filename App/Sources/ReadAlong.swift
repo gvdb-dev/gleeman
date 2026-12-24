@@ -118,7 +118,7 @@ import UIKit
         await model.log.write("text added", ["words": String(text.words.count), "chapters": String(text.chapters.count)])
         state[book.id] = .same
         await model.refresh()
-        try? FileManager.default.removeItem(at: model.library.folder(for: book.id).appending(path: HeardWords.fileName))
+        // The words made from the audio stay beside it, for the book map and the marks.
         if open == book.id {
             // The old text's lining up must not go on: it would keep a map of words this text does not have.
             lining?.cancel()
@@ -162,6 +162,19 @@ import UIKit
         }
         state[book.id] = nil
         await model.log.write("text removed")
+        // The words made from the audio are still beside it: without them being the book's text again there is no way back to them.
+        if FileManager.default.fileExists(atPath: model.library.folder(for: book.id).appending(path: HeardWords.fileName).path) {
+            var book = book
+            book.text = nil
+            book.readsAlong = nil
+            try? await useHeard(for: book)
+            // On the page too: with every word made, no next piece would show them.
+            if open == book.id {
+                let url = model.library.folder(for: book.id).appending(path: HeardWords.fileName)
+                await WordsFromAudio.shared.flush(model, book.id)
+                if let heard = await Task.detached(operation: { HeardWords.read(url) }).value { await show(heard, of: book) }
+            }
+        }
         await model.refresh()
     }
 
@@ -215,6 +228,7 @@ import UIKit
         guard open == book.id, let read else { return }
         text = read
         textStamp += 1
+        await store.reread(book.id)
         map = await store.map(book.id)
         done = await store.chaptersDone(book.id)
         lineUp()

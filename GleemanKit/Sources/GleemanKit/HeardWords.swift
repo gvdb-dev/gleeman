@@ -18,6 +18,8 @@ public struct HeardWords: Codable, Equatable, Sendable {
     public var from: String?
     /// The stretches heard so far, one for each piece finished, whether or not it held a word. Nil in a file from before they were kept.
     public private(set) var heard: [ClosedRange<Double>]?
+    /// Where the chapters that `done` counts begin, so they can be put right when the book gets others. Nil in words from before this was kept.
+    var numbered: [Double]?
 
     public init(words: [TimedWord] = [], done: Set<Int> = [], paused: Bool = false) {
         self.words = words.sorted { $0.start < $1.start }
@@ -96,6 +98,27 @@ public struct HeardWords: Codable, Equatable, Sendable {
         out.close(chapters: chapters, duration: range.upperBound - range.lowerBound)
         return out
     }
+
+    /// The book has other chapters now: those done are noted by their new numbers. False when it is to be tried again.
+    static func move(_ url: URL, from old: [Chapter], to new: [Chapter], duration: Double) -> Bool {
+        let files = FileManager.default, starts = new.map(\.start)
+        guard files.fileExists(atPath: url.path) || files.fileExists(atPath: url.path + RemovedKeep.packed) else { return true }
+        guard let data = (try? Data(contentsOf: url)) ?? RemovedKeep.unpacked(url) else { return false }
+        // One that makes no sense never will.
+        guard var heard = try? JSONDecoder().decode(HeardWords.self, from: data), heard.numbered != starts else { return true }
+        heard.renumber(from: old, to: new, duration: duration)
+        return (try? heard.write(to: url)) != nil
+    }
+
+    /// Counts by the new chapters, from those these words note, else the old ones, and notes the new.
+    mutating func renumber(from old: [Chapter], to new: [Chapter], duration: Double) {
+        let was = ChapterNumbers.chapters(numbered, else: old)
+        if was.map(\.start) != new.map(\.start), let moved = Self.joined([(self, was, duration)], chapters: new, duration: duration) { self = moved }
+        goes(by: new)
+    }
+
+    /// Notes the chapters these words are counted by: those the book has as they are begun.
+    public mutating func goes(by chapters: [Chapter]) { numbered = chapters.map(\.start) }
 
     public static func read(_ url: URL) -> HeardWords? {
         // Of a removed book they are kept small.

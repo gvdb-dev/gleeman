@@ -128,6 +128,12 @@ public struct MapDoor: Sendable {
         lastSenders.withLock { $0 = nil }
     }
 
+    /// Reads which recordings the books of the phone's own are that came from a server, while their files are here: so those files are
+    /// known again after the phone was restored from a backup, which leaves them out.
+    @concurrent public static func knowKept(in library: Library) async {
+        for book in await library.books() where book.link == nil && book.files.contains(where: { standsIn($0.fingerprint) }) && library.hasAudio(book) { MapDoor(book, in: library).know() }
+    }
+
     static func standsIn(_ print: String) -> Bool { print.hasPrefix("link:") || print.hasPrefix("shelf:") }
 
     private struct Read: Codable { var names: [String], prints: [String], stamps: [String]? }
@@ -189,7 +195,8 @@ extension MadeMap {
             var known = event.names != nil
             if let (a, b) = event.join {
                 let x = root[a], y = root[b]
-                guard x != y else { continue }
+                // Together no more names than one thing may have.
+                guard x != y, (parts[x] + parts[y]).reduce(0, { $0 + mine[$1].count }) <= Self.mostNames else { continue }
                 known = parts[x].contains { named[$0] != nil } || parts[y].contains { named[$0] != nil }
                 for p in parts[y] { root[p] = x }
                 parts[x] += parts[y]
@@ -208,7 +215,8 @@ extension MadeMap {
             // The kind it was first known as.
             let first = names.min { ($0.name.told.from ?? .infinity, $0.thing) < ($1.name.told.from ?? .infinity, $1.thing) }!
             let said = names.flatMap { n in n.name.said.filter(heard.has).map { ($0, n.name.name) } }.sorted { $0 < $1 }
-            let counts = Dictionary(names.map { n in (n.name.name, max(1, said.count { $0.1 == n.name.name })) }, uniquingKeysWith: +)
+            let times = said.reduce(into: [String: Int]()) { $0[$1.1, default: 0] += 1 }
+            let counts = Dictionary(names.map { n in (n.name.name, max(1, times[n.name.name] ?? 0)) }, uniquingKeysWith: +)
             var p = Person(id: 0, name: "", spellings: counts, mentions: said.map(\.0), narrator: false, narrated: [], mentionSpellings: said.map(\.1))
             p.madeNames = names.map { n in
                 let from = n.name.told.from ?? 0, until = n.name.proper ? nil : named[n.thing].flatMap { $0 > from ? $0 : nil }
@@ -247,8 +255,15 @@ extension Story {
             for n in p.madeNames where n.name != n.spelling && p.spellings[n.spelling] != nil { holders[n.name, default: []].insert(i) }
         }
         var out: [[Int]: (tie: MadeTie, fromFirst: Bool)] = [:]
+        var room = Story.mostPairs
         for t in madeTies {
-            for a in holders[t.a] ?? [] { for b in holders[t.b] ?? [] where a != b { out[[min(a, b), max(a, b)]] = (t, a < b) } }
+            for a in holders[t.a] ?? [] {
+                for b in holders[t.b] ?? [] where a != b {
+                    guard room > 0 else { return out }
+                    room -= 1
+                    out[[min(a, b), max(a, b)]] = (t, a < b)
+                }
+            }
         }
         return out
     }

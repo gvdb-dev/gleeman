@@ -49,6 +49,9 @@ struct SettingsSection {
     var holdFetch: [@MainActor (Model, Book) -> String?] = []
     /// Books that are fetched without being asked for, and so are not freed again.
     var ahead: [@MainActor (Model) -> Set<UUID>] = []
+
+    /// Told when the listener goes back to the beginning of a book, to hear it again.
+    var onRewind: [@MainActor (Model, Book) -> Void] = []
     /// Where a book that is not on this phone is, in words: "On your Mac".
     var whereabouts: [@MainActor (Model, Book) -> String?] = []
     /// A card shown on the player above the book's title, when there is something to ask.

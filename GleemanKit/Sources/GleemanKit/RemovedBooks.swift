@@ -170,6 +170,7 @@ enum RemovedKeep {
             for i in new.files.indices { new.files[i].duration = old.book.files[i].duration }
             (new.title, new.author, new.narrator, new.series, new.seriesNumber, new.chapters) = (old.book.title, old.book.author, old.book.narrator, old.book.series, old.book.seriesNumber, old.book.chapters)
         }
+        if words { ChapterNumbers.move(in: to, from: old.book.chapters, to: new.chapters, duration: new.duration) }
         return new
     }
 

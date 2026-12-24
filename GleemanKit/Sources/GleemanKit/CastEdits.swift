@@ -177,7 +177,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
             if let name = first(out[i], "name", { names[$0] != nil }).flatMap({ names[$0] }) {
                 out[i].name = name
                 out[i].typedName = true
-            } else if let from = out[i].nameFrom {
+            } else if let from = out[i].nameFrom.map(Set.init) {
                 out[i].name = displayName(out[i].spellings.filter { from.contains($0.key) }, narrator: out[i].narrator)
             }
         }
@@ -269,9 +269,9 @@ public struct CastEdits: Codable, Equatable, Sendable {
         }
         // The rest is named from what is left of the spellings that named it.
         rest.kept = p.kept.filter { !spellings.contains($0.spelling) }
-        let from = (p.nameFrom ?? Array(p.spellings.keys)).filter { !spellings.contains($0) }
+        let from = (p.nameFrom ?? Array(p.spellings.keys)).filter { !spellings.contains($0) }, named = Set(from)
         rest.nameFrom = from.isEmpty ? nil : from
-        rest.name = displayName(rest.spellings.filter { from.isEmpty || from.contains($0.key) }, narrator: rest.narrator)
+        rest.name = displayName(rest.spellings.filter { named.isEmpty || named.contains($0.key) }, narrator: rest.narrator)
         return (part, rest)
     }
 
@@ -604,7 +604,7 @@ func heardName(_ p: Person, _ said: [(t: Double, spelling: String)], book: CastB
     }
     var counts: [String: Int] = [:]
     for s in said where !s.spelling.isEmpty { counts[s.spelling, default: 0] += 1 }
-    if let from = p.nameFrom {
+    if let from = p.nameFrom.map(Set.init) {
         let own = counts.filter { from.contains($0.key) }
         if !own.isEmpty { counts = own }
     }
@@ -639,17 +639,33 @@ func castEntries(_ edited: Story, in book: CastBook, edits: CastEdits, passages:
     for i in people.indices { people[i].name = heardName(people[i], said[i], book: book) }
     let times = said.map { $0.map(\.t).sorted() }
     var shared = [[Int: Int]](repeating: [:], count: people.count), met = [[Int: Double]](repeating: [:], count: people.count)
+    // As `Story.links`: a map someone sent can put any number of people in a scene, and their pairs grow with the square of them.
+    var left = Story.mostShared, pairs = Story.mostPairs
     for scene in edited.scenes {
         let end = min(scene.end, place)
-        let inIt = people.indices.compactMap { i in Story.first(times[i], from: scene.start, to: end).map { (i, $0) } }
+        let inIt = Array(people.indices.lazy.compactMap { i in Story.first(times[i], from: scene.start, to: end).map { (i, $0) } }.prefix(Story.mostLinked))
+        left -= inIt.count * (inIt.count - 1) / 2
+        guard left >= 0 else { break }
         for (a, ta) in inIt {
-            for (b, tb) in inIt where b != a {
+            for (b, tb) in inIt where b > a {
+                if met[a][b] == nil {
+                    guard pairs > 0 else { continue }
+                    pairs -= 1
+                    met[a][b] = max(ta, tb)
+                    met[b][a] = max(ta, tb)
+                }
                 shared[a][b, default: 0] += 1
-                if met[a][b] == nil { met[a][b] = max(ta, tb) }
+                shared[b][a, default: 0] += 1
             }
         }
     }
-    let told = edited.madeTies(among: people)
+    let told = edited.madeTies(among: people), own = edits.ties(among: people)
+    // Only those with something between them are looked at, not everyone with everyone.
+    var linked = shared.map { Set($0.lazy.filter { $0.value >= 2 }.map(\.key)) }
+    for pair in Array(told.keys) + Array(own.keys) {
+        linked[pair[0]].insert(pair[1])
+        linked[pair[1]].insert(pair[0])
+    }
     return people.indices.compactMap { i -> (Int, CastEntry)? in
         guard let first = times[i].min(), let last = times[i].max() else { return nil }
         let often = shared[i].filter { $0.value >= 2 }.map { (id: people[$0.key].id, name: people[$0.key].name, scenes: $0.value) }
@@ -678,11 +694,11 @@ func castEntries(_ edited: Story, in book: CastBook, edits: CastEdits, passages:
         entry.note = edits.note(people[i])
         entry.times = times[i].sorted()
         entry.earlier = people[i].earlier(Dictionary(spellings.map { ($0.spelling, $0.count) }, uniquingKeysWith: +))
-        entry.linked = people.indices.compactMap { j -> CastLinked? in
+        entry.linked = linked[i].sorted().compactMap { j -> CastLinked? in
             guard j != i, !times[j].isEmpty else { return nil }
-            let tie = edits.ties.isEmpty ? nil : edits.tie(from: people[i], to: people[j]), scenes = shared[i][j, default: 0]
+            let pair = [min(i, j), max(i, j)], mine = own[pair], tie = mine.flatMap { edits.said($0, from: people[i]) }, scenes = shared[i][j, default: 0]
             var made: (label: String, kind: CastTieKind?, turned: Bool)?, key: String?
-            if tie == nil, let found = told[[min(i, j), max(i, j)]], edits.took(people[i], people[j]) != found.tie.key {
+            if tie == nil, let found = told[pair], mine?.taken != found.tie.key {
                 made = found.tie.read(fromA: found.fromFirst == (i < j))
                 key = made == nil ? nil : found.tie.key
             }

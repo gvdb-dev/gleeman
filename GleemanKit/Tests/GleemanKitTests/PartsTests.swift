@@ -178,7 +178,8 @@ struct LinkedPartsTests {
 
     @Test func aBookIsOnThePhoneOnlyWhenAllItsFilesAre() async throws {
         let library = try Library(folder: try emptyFolder())
-        let book = Linking.book(for: [FoundFile(path: "a 1.mp3", size: 10, modified: nil), FoundFile(path: "a 2.mp3", size: 20, modified: nil)], in: shelf, id: UUID())
+        var book = Linking.book(for: [FoundFile(path: "a 1.mp3", size: 10, modified: nil), FoundFile(path: "a 2.mp3", size: 20, modified: nil)], in: shelf, id: UUID())
+        for i in book.files.indices { book.files[i].duration = 60 }
         let home = library.folder(for: book.id)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         try Data("x".utf8).write(to: home.appending(path: "a 1.mp3"))

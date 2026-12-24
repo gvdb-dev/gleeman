@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import os
 
 /// What a book is about, in its publisher's words, as its file, the Mac or a server says it. Kept as a small file beside the
 /// book and not in the library, which is written whole at every change and would grow by megabytes.
@@ -21,11 +22,23 @@ public enum BookAbout: Equatable, Sendable {
         try Data((text ?? "").utf8).write(to: folder.appending(path: fileName), options: .atomic)
     }
 
-    /// Keeps what a server says of many books, writing only what is new. Says how many were.
-    @discardableResult @concurrent public static func note(_ all: [(folder: URL, text: String)]) async -> Int {
-        all.reduce(0) { count, one in
-            guard read(one.folder) != .text(one.text), (try? write(one.text, one.folder)) != nil else { return count }
-            return count + 1
+    /// What was said of each folder's book when it was last noted, so the same words are not tidied again at every round.
+    private static let noted = OSAllocatedUnfairLock<[String: Int]>(initialState: [:])
+    /// How many were tidied, for the tests.
+    private static let count = OSAllocatedUnfairLock(initialState: 0)
+    static var tidied: Int { count.withLock { $0 } }
+
+    /// Keeps what a server says of many books (`ShelfBook.descriptions`), writing only what is new. Says how many were.
+    @discardableResult @concurrent public static func note(_ all: [(folder: URL, said: [String])]) async -> Int {
+        all.reduce(0) { written, one in
+            let said = one.said.hashValue
+            if noted.withLock({ $0[one.folder.path] }) == said, FileManager.default.fileExists(atPath: one.folder.appending(path: fileName).path) { return written }
+            count.withLock { $0 += 1 }
+            guard let text = tidy(all: one.said) else { return written }
+            let isNew = read(one.folder) != .text(text)
+            guard !isNew || (try? write(text, one.folder)) != nil else { return written }
+            noted.withLock { $0[one.folder.path] = said }
+            return written + (isNew ? 1 : 0)
         }
     }
 
@@ -49,6 +62,9 @@ public enum BookAbout: Equatable, Sendable {
     static func said(by tags: [String: String]) -> String? {
         tags.filter { names.contains($0.key.uppercased()) }.compactMap { tidy($0.value) }.max { $0.count < $1.count }
     }
+
+    /// The first of these that says anything, in plain words.
+    static func tidy(all said: [String]) -> String? { said.lazy.compactMap { tidy($0) }.first }
 
     /// Plain words, from text that may have been written for a web page.
     static func tidy(_ said: String?) -> String? {

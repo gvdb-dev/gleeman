@@ -95,6 +95,94 @@ public struct Importer: Sendable {
         return book
     }
 
+    /// Books that are listed without their audio, as after the phone was restored from a backup, get their files back, each file to its
+    /// own book, and stay as they are known. `left` are the files that no book misses, and `failed` those that could not be copied:
+    /// both are still there.
+    @concurrent public func giveBack(_ urls: [URL], move: Bool) async -> (books: [Book], left: [URL], failed: [(url: URL, why: any Error)]) {
+        let files = FileManager.default
+        // One in a folder, a cloud or on a server is fetched from there.
+        let lacking = await library.books().filter { $0.link == nil && !library.hasAudio($0) }
+        guard !lacking.isEmpty else { return ([], urls, []) }
+        // The same file can be in a book twice.
+        // One that came from a server is known by what was read of its files while they were here.
+        let owners = Dictionary(grouping: lacking.flatMap { book in zip(book.files, MapDoor(book, in: library).prints).filter { !$0.0.name.isEmpty }.map { (print: $0.1, book: book, name: $0.0.name) } }, by: \.print)
+        // Where that was never read, a book is known by all the files it misses, together in one place, of its names and its lengths. One
+        // file of a name like "01" says too little, and so do files that fit two books.
+        let prints = Dictionary(urls.map { ($0, try? fingerprint(of: $0)) }, uniquingKeysWith: { a, _ in a })
+        let nameless = lacking.filter { MapDoor($0, in: library).prints.contains(where: MapDoor.standsIn) }
+        var named: [URL: (print: String, book: Book, name: String)] = [:]
+        if !nameless.isEmpty {
+            let known = Set(await library.books().flatMap { $0.files.map(\.fingerprint) }).union(owners.keys)
+            var fits: [URL: [(print: String, book: Book, name: String)]] = [:]
+            for (_, near) in Dictionary(grouping: urls.filter { url in prints[url]??.isEmpty == false && !known.contains(prints[url]!!) }, by: { $0.deletingLastPathComponent() }) {
+                let there = Dictionary(near.map { ($0.lastPathComponent, $0) }, uniquingKeysWith: { a, _ in a })
+                var lengths: [URL: Double] = [:]
+                for book in nameless {
+                    let missing = book.files.filter { !$0.name.isEmpty && !files.fileExists(atPath: library.folder(for: book.id).appending(path: $0.name).path) }
+                    guard !missing.isEmpty, missing.allSatisfy({ there[$0.name] != nil }) else { continue }
+                    var fit = true
+                    for file in missing where fit {
+                        let url = there[file.name]!
+                        if lengths[url] == nil { lengths[url] = (try? await reader.read(url).duration) ?? 0 }
+                        fit = lengths[url]! > 0 && abs(lengths[url]! - file.duration) < 0.5
+                    }
+                    if fit { for file in missing { fits[there[file.name]!, default: []].append((file.fingerprint, book, file.name)) } }
+                }
+            }
+            // All of a book's or none.
+            let unsure = Set(fits.values.filter { $0.count > 1 }.joined().map(\.book.id))
+            for (url, homes) in fits { if let one = homes.first, homes.count == 1, !unsure.contains(one.book.id) { named[url] = one } }
+        }
+        var books: [Book] = [], left: [URL] = [], failed: [(url: URL, why: any Error)] = []
+        for url in urls {
+            guard let print = prints[url] ?? nil else { left.append(url); continue }
+            let homes = owners[print] ?? named[url].map { [$0] } ?? []
+            guard !homes.isEmpty else { left.append(url); continue }
+            var problem: (any Error)?
+            for (_, book, name) in homes {
+                let folder = library.folder(for: book.id), home = folder.appending(path: name)
+                // Under another name until it is whole, so half a file is never taken for the book's.
+                let half = folder.appending(path: "coming-" + UUID().uuidString)
+                do {
+                    try files.createDirectory(at: folder, withIntermediateDirectories: true)
+                    if !books.contains(book) {
+                        for old in try files.contentsOfDirectory(atPath: folder.path) where old.hasPrefix("coming-") { try? files.removeItem(at: folder.appending(path: old)) }
+                    }
+                    // Another file under its name is not the book's, as this one is.
+                    if (try? fingerprint(of: home)) != print {
+                        try files.copyItem(at: url, to: half)
+                        try? files.removeItem(at: home)
+                        try files.moveItem(at: half, to: home)
+                    }
+                } catch {
+                    try? files.removeItem(at: half)
+                    problem = error
+                    continue
+                }
+                let picture = folder.appending(path: "cover.jpg")
+                if book.hasCover, !files.fileExists(atPath: picture.path), let cover = try? await reader.read(url).cover { try? cover.write(to: picture, options: .atomic) }
+                if !books.contains(book) { books.append(book) }
+            }
+            if let problem { failed.append((url, problem)) } else if move { try? files.removeItem(at: url) }
+        }
+        return (books, left, failed)
+    }
+
+    /// The files that are in no book of the library.
+    @concurrent public func new(_ urls: [URL]) async -> [URL] {
+        let known = Set(await library.books().flatMap { $0.files.map(\.fingerprint) })
+        return urls.filter { (try? fingerprint(of: $0)).map(known.contains) != true }
+    }
+
+    /// Takes away files that are in the library already, each as part of any book. Not when that book's own are missing: then it is no copy.
+    @concurrent public func clearCopies(_ urls: [URL]) async {
+        let books = await library.books()
+        for url in urls {
+            guard let print = try? fingerprint(of: url), books.contains(where: { $0.files.contains { $0.fingerprint == print } && library.hasAudio($0) }) else { continue }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
     private static func chapters(names: [String], founds: [Found], title: String) -> [Chapter] {
         Parts.chapters(zip(names, founds).enumerated().map { index, pair in
             (Parts.chapterTitle(fileName: pair.0, title: pair.1.part, album: title, number: index + 1), pair.1.duration, pair.1.chapters)
@@ -121,7 +209,7 @@ public struct Importer: Sendable {
             let series = founds.compactMap(\.series).first, number = founds.compactMap(\.seriesNumber).first
             let suggested = founds.compactMap(\.sound).first
             let numbers = BookNumbers.shared(founds.map(\.numbers))
-            try await library.update(id) {
+            try await library.refill(id) {
                 $0.suggested = suggested ?? $0.suggested
                 $0.numbers = $0.numbers ?? numbers
                 $0.title = title
@@ -135,6 +223,7 @@ public struct Importer: Sendable {
                 $0.link?.size = size
                 $0.link?.modified = modified
             }
+            await library.finishMoves(of: [id])
         } catch {
             library.free(book)
             throw error
