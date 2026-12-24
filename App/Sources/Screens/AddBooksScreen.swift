@@ -320,6 +320,7 @@ struct WiFiDropScreen: View {
         .overlay {
             if let request = drop?.asking {
                 AllowNotice(request: request, allow: { drop?.allow(request) }, refuse: { drop?.refuse(request) })
+                    .id(request.id)
                     .transition(.opacity)
             }
         }
@@ -347,6 +348,8 @@ private struct AllowNotice: View {
     let request: PairRequest
     let allow: () -> Void
     let refuse: () -> Void
+    /// Allow waits a moment, so a second tap meant for the last request cannot allow this one unseen.
+    @State private var ready = false
 
     var body: some View {
         ZStack {
@@ -366,6 +369,7 @@ private struct AllowNotice: View {
                 Button(action: allow) {
                     Text("Allow").font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 50).background(Color.primary, in: .capsule).foregroundStyle(Theme.ground)
                 }
+                .disabled(!ready)
                 .padding(.top, 20)
                 Button(action: refuse) {
                     Text("Don\u{2019}t Allow").font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 50).background(Theme.field, in: .capsule).foregroundStyle(Color.primary)
@@ -374,6 +378,10 @@ private struct AllowNotice: View {
             }
             .padding(22).background(Theme.card, in: .rect(cornerRadius: 26)).padding(.horizontal, 24)
             .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(0.8))
+            ready = true
         }
     }
 }

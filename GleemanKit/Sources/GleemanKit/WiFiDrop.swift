@@ -29,8 +29,8 @@ public struct RequestHead: Equatable, Sendable {
 
     public func header(_ name: String) -> String? { headers[name.lowercased()] }
 
-    /// How many bytes the body has, 0 when it says nothing.
-    public var length: Int { header("content-length").flatMap(Int.init) ?? 0 }
+    /// How many bytes the body has, 0 when it says nothing or something below nothing.
+    public var length: Int { max(0, header("content-length").flatMap(Int.init) ?? 0) }
 
     /// Where the body starts: the count of bytes up to and including the empty line, or nil if the head has not all come yet.
     public static func end(in data: Data) -> Int? {

@@ -79,4 +79,10 @@ struct WiFiDropTests {
         let again = shelf.arrived(one, book: "Leaves of Grass", part: 1, of: 2)
         #expect(again == nil)
     }
+
+    /// A length below nothing, sent by anyone on the Wi-Fi, is read as no body: taking that many bytes would end the app.
+    @Test func aLengthBelowNothingIsNoBody() throws {
+        let head = try #require(RequestHead(Data("POST /pair HTTP/1.1\r\nContent-Length: -5\r\n\r\n".utf8)))
+        #expect(head.length == 0)
+    }
 }
