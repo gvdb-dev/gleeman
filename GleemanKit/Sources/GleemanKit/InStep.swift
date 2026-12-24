@@ -292,6 +292,12 @@ public enum Shelf {
         return place
     }
 
+    /// The place an Audiobookshelf server keeps of one book, asked for by itself.
+    public static func place(inProgress data: Data) throws -> RemotePlace {
+        guard let place = place(try object(data)) else { throw ShelfError.notUnderstood }
+        return place
+    }
+
     /// What a Mac says it offers, in its answer about itself. Empty for one that says nothing.
     public static func capabilities(inAbout data: Data) -> Set<String> {
         Set(((try? object(data))?["capabilities"] as? [String]) ?? [])
@@ -431,31 +437,39 @@ public enum Step {
         return mine >= 60 && theirs.at <= saved ? nil : theirs
     }
 
-    public static func title(_ place: RemotePlace) -> String {
-        place.from == "ebook" ? "You are further on in the ebook" : "You are further on elsewhere"
+    /// `mine` is given when both sides moved and the other may be further back.
+    public static func title(_ place: RemotePlace, mine: Double? = nil) -> String {
+        if let mine, place.seconds <= mine { return "You also listened elsewhere" }
+        return place.from == "ebook" ? "You are further on in the ebook" : "You are further on elsewhere"
     }
 
     /// "The Ponds, 6 min in · KOReader, an hour ago"
     public static func detail(_ place: RemotePlace, chapters: [Chapter], now: Date) -> String {
-        let chapter = chapters.last { $0.start <= place.seconds } ?? chapters.first
-        let into = Int(told(place.seconds - (chapter?.start ?? 0)))
-        let length = into < 60 ? "\(into) s in" : into < 3600 ? "\(into / 60) min in" : "\(into / 3600) h \(into % 3600 / 60) min in"
         let ago = Int(told(now.timeIntervalSince(place.at)))
         let when = ago < 60 ? "just now" : ago < 3600 ? "\(ago / 60) min ago" : ago < 7200 ? "an hour ago" : ago < 86400 ? "\(ago / 3600) hours ago" : ago < 172_800 ? "yesterday" : "\(ago / 86400) days ago"
-        let where_ = [chapter?.title, length].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-        return where_ + " \u{00B7} " + [place.device, when].compactMap { $0 }.joined(separator: ", ")
+        return spot(place.seconds, chapters: chapters) + " \u{00B7} " + [place.device, when].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// "The Ponds, 6 min in"
+    public static func spot(_ seconds: Double, chapters: [Chapter]) -> String {
+        let chapter = chapters.last { $0.start <= seconds } ?? chapters.first
+        let into = Int(told(seconds - (chapter?.start ?? 0)))
+        let length = into < 60 ? "\(into) s in" : into < 3600 ? "\(into / 60) min in" : "\(into / 3600) h \(into % 3600 / 60) min in"
+        return [chapter?.title, length].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     /// A place, said the way Audiobookshelf takes one.
     /// With a flag, "finished" is also said as a thing of its own, which only a Mac that keeps one reads.
-    public static func body(seconds: Double, duration: Double, finished: Bool, at: Date, flag: FinishedFlag? = nil) throws -> Data {
+    /// `finished` is left out when nil.
+    public static func body(seconds: Double, duration: Double, finished: Bool?, at: Date, flag: FinishedFlag? = nil) throws -> Data {
         func ms(_ date: Date) -> Int { Int((min(1e12, max(-1e12, date.timeIntervalSince1970)) * 1_000).rounded()) }
         // JSON has no word for a number that is none.
         let seconds = seconds.isFinite ? seconds : 0, duration = duration.isFinite ? duration : 0
         var said: [String: Any] = [
             "currentTime": seconds, "duration": duration, "progress": duration > 0 ? min(1, max(0, seconds / duration)) : 0,
-            "isFinished": finished, "lastUpdate": ms(at),
+            "lastUpdate": ms(at),
         ]
+        if let finished { said["isFinished"] = finished }
         if let flag {
             var inner: [String: Any] = ["value": flag.value, "setAt": ms(flag.setAt)]
             if let device = flag.device { inner["device"] = device }
