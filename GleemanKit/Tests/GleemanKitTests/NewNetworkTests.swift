@@ -22,6 +22,26 @@ import Testing
         #expect(NetworkHere([.init("en0", "192.168.1.23", "255.255.255.0"), .init("en2", "169.254.3.4", "255.255.0.0")]).name == home.name)
     }
 
+    @Test func thePhonesOwnHotspotChangesNothing() {
+        let shared = NetworkHere.Address("bridge100", "172.20.10.1", "255.255.255.240")
+        #expect(NetworkHere([.init("en0", "192.168.1.23", "255.255.255.0"), shared]).name == home.name)
+        #expect(NetworkHere([.init("pdp_ip0", "10.4.5.6", "255.255.255.255"), shared]).name == NetworkHere.mobile)
+    }
+
+    /// What was asked goes along with a redirect, a renewal and a password too.
+    @Test func aRedirectStaysWithTheServer() {
+        func follows(_ a: String, _ b: String) -> Bool { SignIns.mayFollow(from: URL(string: a)!, to: URL(string: b)!) }
+        #expect(follows("http://books.example.com/login", "http://BOOKS.example.com/login/") && follows("https://a.com/x", "https://a.com:443/y"))
+        #expect(follows("http://a.com/login", "https://a.com/login"), "to https at the same server")
+        #expect(!follows("https://a.com/x", "http://a.com/x") && !follows("http://a.com/x", "http://b.com/x") && !follows("http://a.com:80/x", "http://a.com:81/x"))
+        #expect(!follows("http://a.com/x", "https://b.com/x") && !follows("https://a.com/x", "https://a.com:8443/x"))
+    }
+
+    @Test func onlyAServerOfItsKindAnswersTheKnock() {
+        #expect(Shelf.isServer(Data(#"{"success":true}"#.utf8)))
+        #expect(!Shelf.isServer(Data("<html>Welcome to the hotel</html>".utf8)) && !Shelf.isServer(Data(#"{"success":false}"#.utf8)) && !Shelf.isServer(Data()))
+    }
+
     @Test func withoutHttpsOnlyWhereTheListenerSaidYes() {
         #expect(!home.allows(mac, seen: nil) && !home.allows(mac, seen: ["10.0.4.0/22"]))
         #expect(home.allows(mac, seen: ["192.168.1.0/24"]))

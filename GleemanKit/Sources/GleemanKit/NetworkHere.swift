@@ -17,7 +17,8 @@ public struct NetworkHere: Equatable, Sendable {
     let tailscale: Bool
 
     public init(_ all: [Address]) {
-        let local = all.filter { $0.interface.hasPrefix("en") || $0.interface.hasPrefix("bridge") }
+        // Not the phone's own hotspot ("bridge"): that is others on this phone's network.
+        let local = all.filter { $0.interface.hasPrefix("en") }
         func ranges(_ all: [Address]) -> [String] { Set(all.compactMap(Self.range)).sorted() }
         let four = ranges(local.filter { !$0.address.contains(":") }), any = four.isEmpty ? ranges(local) : four
         name = !any.isEmpty ? any.joined(separator: " ") : all.contains { $0.interface.hasPrefix("pdp_ip") } ? Self.mobile : nil
@@ -86,6 +87,13 @@ public struct NetworkHere: Equatable, Sendable {
         var address = address, out = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
         guard inet_ntop(family, &address, &out, socklen_t(out.count)) != nil else { return "" }
         return String(cString: out)
+    }
+}
+
+extension Shelf {
+    /// Whether this is what VoxCarrel or Audiobookshelf says to a knock (`/ping`), and not the page of a hotel's Wi-Fi.
+    public static func isServer(_ answer: Data) -> Bool {
+        ((try? JSONSerialization.jsonObject(with: answer)) as? [String: Any])?["success"] as? Bool == true
     }
 }
 

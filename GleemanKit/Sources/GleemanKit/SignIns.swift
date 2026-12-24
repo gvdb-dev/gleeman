@@ -77,6 +77,13 @@ public struct ShelfPass: Codable, Equatable, Sendable {
     /// One that was given over https is not said where anyone on the way can read it, or anyone at the address can take it.
     public static func mayGo(_ pass: ShelfPass?, to base: URL) -> Bool { pass?.secure != true || base.scheme?.lowercased() == "https" }
 
+    /// Whether what was asked may be asked again where a server points to: at that server only, and never from https to http.
+    public nonisolated static func mayFollow(from: URL, to: URL) -> Bool {
+        guard let host = from.host()?.lowercased(), host == to.host()?.lowercased(), let was = from.scheme?.lowercased(), let now = to.scheme?.lowercased() else { return false }
+        func port(_ url: URL, _ scheme: String) -> Int { url.port ?? (scheme == "https" ? 443 : 80) }
+        return was == now ? port(from, was) == port(to, now) : now == "https"
+    }
+
     /// That, and that its connection may be used from the network the phone is on now.
     public func mayGo(_ pass: ShelfPass?, of id: UUID, to base: URL) -> Bool { Self.mayGo(pass, to: base) && allows(id, base) }
 
