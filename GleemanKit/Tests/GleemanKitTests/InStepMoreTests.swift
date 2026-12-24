@@ -62,6 +62,13 @@ private func book(narrator: String = "", sound: Sound? = nil) -> Book {
         #expect(Shelf.capabilities(inAbout: about) == ["marks.v1", "place.finished.v1"])
         #expect(Shelf.capabilities(inAbout: Data(#"{"app":"voxcarrel","marks":true}"#.utf8)).isEmpty)
     }
+
+    @Test func onlyAnAnswerThatSaysSoIsVoxCarrel() {
+        #expect(Shelf.isVoxCarrel(about: Data(#"{"app":"voxcarrel","marks":true}"#.utf8)))
+        // A web app, or a proxy before it, may answer any address with a page of its own.
+        #expect(!Shelf.isVoxCarrel(about: Data("<!DOCTYPE html><title>Audiobookshelf</title>".utf8)))
+        #expect(!Shelf.isVoxCarrel(about: Data(#"{"app":"audiobookshelf"}"#.utf8)))
+    }
 }
 
 @Suite struct ListeningTests {

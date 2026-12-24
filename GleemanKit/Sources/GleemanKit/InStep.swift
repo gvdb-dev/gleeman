@@ -298,6 +298,9 @@ public enum Shelf {
         return place
     }
 
+    /// Whether an answer at VoxCarrel's own address is VoxCarrel's. That something answered there is not enough.
+    public static func isVoxCarrel(about data: Data) -> Bool { (try? object(data))?["app"] as? String == "voxcarrel" }
+
     /// What a Mac says it offers, in its answer about itself. Empty for one that says nothing.
     public static func capabilities(inAbout data: Data) -> Set<String> {
         Set(((try? object(data))?["capabilities"] as? [String]) ?? [])
