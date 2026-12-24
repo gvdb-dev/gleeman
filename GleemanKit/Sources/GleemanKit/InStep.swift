@@ -24,6 +24,9 @@ public struct Connection: Codable, Equatable, Identifiable, Sendable {
     public var keep: KeepAhead?
     /// Nil means fetching ahead waits for Wi-Fi.
     public var wifiOnly: Bool?
+    /// The networks the listener uses it on where it has no https, and the ones where they said no. See `NetworkHere`.
+    public var networks: [String]?
+    public var notOn: [String]?
     public var keeping: KeepAhead { keep ?? .started }
     public var onlyOnWiFi: Bool { wifiOnly ?? true }
 
