@@ -1,9 +1,10 @@
 import ActivityKit
 import Foundation
 
-/// Keeps one panel on the lock screen while a book plays, and takes it down a while after a pause.
+/// Keeps one panel on the lock screen from the first play on. A pause changes what it says but never ends it: iOS lets an app
+/// start a panel only while it is on the screen, so play pressed on the lock screen could not bring an ended one back.
 @MainActor final class LiveActivity {
-    /// How long the panel stays after a pause.
+    /// How long the panel stays after a book is heard to its end.
     static let stay = 30.0 * 60
 
     private func content(marked: Bool = false) -> ActivityContent<PlayingAttributes.ContentState>? {
@@ -16,11 +17,7 @@ import Foundation
         guard Settings.lockScreenMark else { return await hide() }
         guard let model = Model.shared, let book = model.player.book, let content = content(marked: marked) else { return }
         for activity in Activity<PlayingAttributes>.activities where activity.attributes.title == book.title && activity.activityState == .active {
-            await activity.update(content)
-            if model.player.isPlaying { return }
-            // Still paused: keep counting down to when it goes.
-            await activity.end(content, dismissalPolicy: .after(.now.addingTimeInterval(Self.stay)))
-            return
+            return await activity.update(content)
         }
         guard model.player.isPlaying else { return }
         do {
@@ -41,11 +38,16 @@ import Foundation
         await Model.shared?.log.write("panel switched off", [:])
     }
 
-    /// The book was paused: the panel says so, and iOS removes it after a while.
+    /// The book was paused: the panel says so and waits for play. At the book's end there is nothing to wait for, and iOS removes it after a while.
     func paused() async {
-        guard let content = content() else { return }
+        guard let player = Model.shared?.player, let book = player.book, let content = content() else { return }
+        let ended = book.isAtEnd(player.place)
         for activity in Activity<PlayingAttributes>.activities where activity.activityState == .active {
-            await activity.end(content, dismissalPolicy: .after(.now.addingTimeInterval(Self.stay)))
+            if ended {
+                await activity.end(content, dismissalPolicy: .after(.now.addingTimeInterval(Self.stay)))
+            } else {
+                await activity.update(content)
+            }
         }
     }
 }
