@@ -354,13 +354,11 @@ enum SleepLength: Equatable {
         if !isPlaying, !wantsToPlay {
             let skipRestart = replayStopped.map { Date.now.timeIntervalSince($0) < Self.replayKeepsPlace } ?? false
             replayStopped = nil
-            if Settings.restartEarlier, !skipRestart {
-                let back = restartPlace(from: place, pausedFor: Date.now.timeIntervalSince(pausedAt), chapters: book.chapters)
-                if back < place { move(to: back, why: "restart earlier") }
-            }
+            let steppedBack = Settings.restartEarlier && !skipRestart ? Date.now.timeIntervalSince(pausedAt) : nil
+            let start = book.playPlace(from: place, pausedFor: steppedBack)
+            if start < place { move(to: start, why: book.isAtEnd(place) ? "from the start" : "restart earlier") }
             // Pressing play soon after the sleep timer stopped the book starts the same timer again.
             if let lastSleep, Date.now.timeIntervalSince(sleepStopped) < 120 { sleep(lastSleep) }
-            if book.isAtEnd(place) { move(to: 0, why: "from the start") }
         }
         wantsToPlay = true
         player.volume = 1
