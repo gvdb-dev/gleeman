@@ -32,16 +32,16 @@ struct ListeningCard: View {
                 .overlay(alignment: .topTrailing) {
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.6)).padding(20)
                 }
-                .overlay(alignment: .topTrailing) {
-                    if Stats.quill {
-                        QuillView(mood: stats.cardMood(playing: model.player.isPlaying)).frame(width: 104, height: 104)
-                            .offset(x: -58, y: -80).allowsHitTesting(false)
-                    }
-                }
                 .padding(.top, Stats.quill ? 70 : 0)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Listening this week, \(Words.span(week.total))")
+            // Over the button and not in it, so a tap on Quill is Quill's.
+            .overlay(alignment: .topTrailing) {
+                if Stats.quill {
+                    LiveQuill(mood: stats.cardMood(playing: model.player.isPlaying)).frame(width: 104, height: 104).offset(x: -58, y: -10)
+                }
+            }
 
             if Stats.showBadges, let badge = stats.fresh, let when = stats.earned[badge] {
                 Button { stats.path.append(.badges) } label: {

@@ -191,6 +191,9 @@ enum QuillMood: String {
     func year(_ now: Date = .now) -> ListeningPeriod { ListeningFigures.year(of: now, days: days, calendar: Self.calendar) }
     func finishedThisYear(_ now: Date = .now) -> [Book] { ListeningFigures.finished(in: now, books: books, calendar: Self.calendar) }
 
+    /// The time spent listening to one book, on every day there was some.
+    func listened(to book: UUID) -> Double { days.values.reduce(0) { $0 + ($1.books[book] ?? 0) } }
+
     func finished(in interval: DateInterval) -> [Book] {
         books.filter { $0.finished && $0.finishedAt.map(interval.contains) == true }
     }

@@ -179,12 +179,13 @@ enum Words {
 struct MiniBar: View {
     let model: Model
     var open: (() -> Void)?
+    @Environment(\.playerSpace) private var space
 
     var body: some View {
         if let book = model.player.book {
             HStack(spacing: 12) {
                 HStack(spacing: 12) {
-                    CoverView(book: book, model: model).frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 8))
+                    CoverView(book: book, model: model).frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 8)).growsIntoPlayer(space)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(book.title).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
                         Text(model.player.chapterTitle == book.title ? book.author : model.player.chapterTitle).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
@@ -214,8 +215,8 @@ struct MarkCircle: View {
 
     var body: some View {
         Button { Task { await model.marking.mark(from: .button, pressed: .now) } } label: {
-            Image(systemName: model.marked ? "checkmark" : "bookmark.fill").font(.system(size: 19, weight: .semibold))
-                .frame(width: 48, height: 48).background(Theme.mark, in: .circle).foregroundStyle(Theme.markInk)
+            MarkSymbol(marked: model.marked, size: 19)
+                .frame(width: 48, height: 48).background(Theme.mark, in: .circle).foregroundStyle(Theme.markInk).pressedIn(model.justMarked)
         }
         .accessibilityLabel("Mark")
     }

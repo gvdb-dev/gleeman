@@ -168,7 +168,7 @@ struct BadgeEarned: View {
                 MedalView(badge: badge).frame(width: 180, height: 180).padding(.top, 40)
                     .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
                     .scaleEffect(shown ? 1 : 0.6).opacity(shown ? 1 : 0)
-                if Stats.quill { QuillView(mood: .cheer).frame(width: 96, height: 96).padding(.top, 6) }
+                if Stats.quill { LiveQuill(mood: .cheer).frame(width: 96, height: 96).padding(.top, 6) }
                 Text(badge.name).font(.system(size: 34, weight: .bold)).foregroundStyle(.white).padding(.top, Stats.quill ? 8 : 30)
                 Text(stats.story(badge)).font(.system(size: 17)).foregroundStyle(.white.opacity(0.85)).multilineTextAlignment(.center)
                     .padding(.horizontal, 40).padding(.top, 8)

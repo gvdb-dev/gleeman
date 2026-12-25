@@ -22,8 +22,11 @@ struct CoverScreen: View {
     @State private var forAll = false
     /// 1 on the widest phones; smaller where the row would not fit.
     @State private var fit = 1.0
-    /// How far a swipe down has pulled the player, which follows the finger.
-    @State private var pull: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var still
+    /// Where the Mark button and the timeline are, for the spark that flies from one to the other.
+    @State private var markAt = CGRect.zero
+    @State private var lineAt = CGRect.zero
+    @State private var flight: Flight?
 
     enum Popup { case speed, sleep, sound }
     enum Sheet: String, Identifiable {
@@ -39,6 +42,7 @@ struct CoverScreen: View {
             let reading = book.readsAlong == true && book.text != nil && model.readAlong.text != nil && model.justFinished != book.id
             // After a break, the card on the cover takes Read along's place until it goes.
             let comeback = !reading && model.comeback.showsCard(model, book)
+            let ended = model.justFinished == book.id
             GeometryReader { geo in
                 ZStack(alignment: .top) {
                     Color.clear.onAppear { fit = min(1, (geo.size.width - 56) / 384) }.onChange(of: geo.size.width) { fit = min(1, (geo.size.width - 56) / 384) }
@@ -70,6 +74,7 @@ struct CoverScreen: View {
                         LinearGradient(colors: [(look.pale ? Color.white : .black).opacity(0.5), (look.pale ? Color.white : .black).opacity(0)], startPoint: .top, endPoint: .bottom)
                             .frame(height: geo.safeAreaInsets.top + 34)
                     }
+                    .modifier(Settles(ended: ended))
                     // The cover starts at the very top of the phone, behind the clock.
                     .ignoresSafeArea(edges: .top)
                     .accessibilityHidden(true)
@@ -97,7 +102,7 @@ struct CoverScreen: View {
                                 }
                         }
                         Group {
-                            if model.justFinished == book.id, let next = GleemanKit.next(after: book, in: model.books) { finished(book, next: next) } else { low(book, card: comeback, tone: look.tone, reading: reading) }
+                            if ended { finished(book, next: GleemanKit.next(after: book, in: model.books)).transition(.endComes) } else { low(book, card: comeback, tone: look.tone, reading: reading).transition(.controlsLeave) }
                         }
                             .padding(.horizontal, 28).padding(.bottom, 10)
                             .background(alignment: .top) {
@@ -137,16 +142,20 @@ struct CoverScreen: View {
                     }
                 }
             }
+            .overlay { if let flight { Spark(flight: flight) { if self.flight == flight { self.flight = nil } }.id(flight.id) } }
+            .coordinateSpace(.player)
+            .onChange(of: model.openMarks.map(\.id)) { before, now in fly(before, now) }
             .foregroundStyle(.white)
+            .animation(.easeOut(duration: 0.5), value: ended)
             .animation(.snappy(duration: 0.22), value: menu)
             .animation(.snappy(duration: 0.25), value: reading)
             .animation(.snappy(duration: 0.25), value: comeback)
             // Made before anything new is played, so the last session is the one before this break.
             // Made again if the place moves while the book is paused, so the card never shows what comes after the place.
             .task(id: "\(book.id) \(player.isPlaying ? -1 : player.place)") { await model.comeback.prepare(model, book) }
-            .onDisappear { pull = 0 }
-            .offset(y: pull)
             .gesture(slide(book, reading: reading))
+            // Said once. With no next book to offer, the player has its controls again when it is next opened.
+            .onDisappear { if model.justFinished == book.id, GleemanKit.next(after: book, in: model.books) == nil { model.justFinished = nil } }
             .preferredColorScheme(look.pale && !reading ? .light : .dark)
             .modifier(FirstMarkSheet(model: model, here: sheet == nil, scheme: outer) { sheet = .marks })
             .sheet(item: $sheet) { which in
@@ -173,36 +182,37 @@ struct CoverScreen: View {
         }
     }
 
-    /// A finger that slides over the player: down pulls it away, or brings the cover back from the words. Any other way it does nothing.
+    /// A mark was made: a spark goes from the button to its place on the timeline, if that is in the chapter shown.
+    private func fly(_ before: [UUID], _ now: [UUID]) {
+        let player = model.player, new = Set(now).subtracting(before)
+        guard model.marked, !still, new.count == 1, markAt != .zero, lineAt != .zero,
+              let mark = model.openMarks.first(where: { new.contains($0.id) }), mark.pressed >= player.chapterStart, mark.pressed < player.chapterEnd else { return }
+        let fraction = (mark.pressed - player.chapterStart) / max(1, player.chapterEnd - player.chapterStart)
+        flight = Flight(id: mark.id, from: CGPoint(x: markAt.midX, y: markAt.midY), to: CGPoint(x: lineAt.minX + lineAt.width * fraction, y: lineAt.midY))
+    }
+
+    /// A finger that slides over the player. On the cover the system pulls the player down into the small bar; on the words a slide
+    /// down brings the cover back. Any other way it does nothing.
     private func slide(_ book: Book, reading: Bool) -> some Gesture {
-        DragGesture(minimumDistance: 20).onChanged { drag in
-            // On the cover the player follows the finger down, with the library behind it.
-            guard !reading, drag.translation.height > 0, abs(drag.translation.width) < drag.translation.height else { return }
-            pull = drag.translation.height
-        }.onEnded { drag in
+        DragGesture(minimumDistance: 20).onEnded { drag in
             // A skip button held and then slid off is let go of without its action, which would have cleared this.
             held = false
             if reading {
                 // On the words a swipe down brings the cover back first.
                 if drag.translation.height > 110, abs(drag.translation.width) < 90 { model.player.setText(book.text, readsAlong: false, why: "swipe down") }
-                return
-            }
-            let height = UIScreen.main.bounds.height
-            if pull > height / 3 || (pull > 60 && drag.predictedEndTranslation.height > height / 2) {
-                withAnimation(.easeOut(duration: 0.2)) { pull = height } completion: { dismiss() }
-            } else {
-                withAnimation(.spring(duration: 0.3)) { pull = 0 }
             }
         }
     }
 
-    /// A book in a series has ended: say so, and offer the next one that is here. It never starts by itself.
-    private func finished(_ book: Book, next: Book) -> some View {
+    /// A book has ended: say so, with what it was, and offer the next of its series if that is here. It never starts by itself.
+    private func finished(_ book: Book, next: Book?) -> some View {
         let skipping = GleemanKit.series(of: book, in: model.books).map { !$0.missing(after: book).isEmpty } ?? false
         return VStack(alignment: .leading, spacing: 0) {
             Text("Finished").font(.system(size: 26, weight: .bold)).tracking(-0.4)
             Text([book.title, model.seriesLine(book, numberFirst: false)?.replacingOccurrences(of: " · Book", with: ", Book")].compactMap { $0 }.joined(separator: " · "))
                 .font(.system(size: 15.5)).opacity(0.7).lineLimit(2).padding(.top, 4)
+            FinishedFigures(model: model, book: book).padding(.top, 20)
+            if let next {
             HStack(spacing: 14) {
                 HStack(spacing: 14) {
                     CoverView(book: next, model: model).frame(width: 84, height: 84).clipShape(.rect(cornerRadius: 8))
@@ -222,9 +232,14 @@ struct CoverScreen: View {
             }
             .padding(14)
             .glassEffect(.regular.tint(.white.opacity(0.1)), in: .rect(cornerRadius: 26))
-            .padding(.top, 26)
+            .padding(.top, 22)
+            }
+            if next == nil, !model.openMarks.isEmpty {
+                Button { sheet = .marks } label: { Text("See your marks").font(.system(size: 16.5, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 52).contentShape(.capsule) }
+                    .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .capsule).padding(.top, 24)
+            }
             Button { dismiss() } label: { Text("Back to the library").font(.system(size: 16.5, weight: .semibold)).opacity(0.85).frame(maxWidth: .infinity).frame(height: 48) }
-                .padding(.top, 14).padding(.bottom, 70)
+                .padding(.top, 14).padding(.bottom, next == nil ? 44 : 24)
         }
     }
 
@@ -232,7 +247,10 @@ struct CoverScreen: View {
         let player = model.player
         let length = max(1, player.chapterEnd - player.chapterStart)
         let fraction = scrub ?? min(1, max(0, (player.place - player.chapterStart) / length))
-        let ticks = model.openMarks.filter { $0.pressed >= player.chapterStart && $0.pressed < player.chapterEnd }.map { ($0.pressed - player.chapterStart) / length }
+        let ticks = model.openMarks.filter { $0.pressed >= player.chapterStart && $0.pressed < player.chapterEnd }.map { (id: $0.id, at: ($0.pressed - player.chapterStart) / length) }
+        // The one just made, whose tick waits for the spark.
+        let newest = model.marked && !still ? model.openMarks.max { $0.made < $1.made }?.id : nil
+        let held = scrub != nil
         let shown = player.chapterStart + fraction * length
         return VStack(alignment: .leading, spacing: 0) {
             if let card = model.extensions.playerCard?(model, book) { card.padding(.bottom, 16) }
@@ -265,15 +283,18 @@ struct CoverScreen: View {
                     .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel("Chapters")
                 if player.markButton == .small {
                     Button { Task { await model.marking.mark(from: .button, pressed: .now) } } label: {
-                        Image(systemName: model.marked ? "checkmark" : "bookmark.fill").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
-                            .background(model.marked ? Color(red: 0.969, green: 0.835, blue: 0.4) : Theme.mark, in: .circle).foregroundStyle(Theme.markInk)
+                        MarkSymbol(marked: model.marked, size: 17).frame(width: 44, height: 44)
+                            .background(model.marked ? Color(red: 0.969, green: 0.835, blue: 0.4) : Theme.mark, in: .circle).foregroundStyle(Theme.markInk).pressedIn(model.justMarked)
                     }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .player) } action: { markAt = $0 }
                     .accessibilityLabel("Mark").animation(.snappy(duration: 0.15), value: model.marked)
                 }
                 Button { sheet = .marks } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "bookmark.fill").font(.system(size: 14))
                         Text("\(model.openMarks.count)").font(.system(size: 15, weight: .semibold)).monospacedDigit()
+                            .contentTransition(.numericText(value: Double(model.openMarks.count)))
+                            .animation(.snappy.delay(Flight.time), value: model.openMarks.count)
                     }
                     .padding(.horizontal, 13).frame(height: 44)
                 }
@@ -289,14 +310,21 @@ struct CoverScreen: View {
             GeometryReader { geo in
                 let w = geo.size.width
                 ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.24)).frame(height: 4)
-                    Capsule().fill(.white).frame(width: max(0, w * fraction), height: 4)
-                    ForEach(Array(ticks.enumerated()), id: \.offset) { _, tick in
-                        RoundedRectangle(cornerRadius: 2).fill(Theme.mark).frame(width: 4, height: 12).offset(x: w * tick - 2)
+                    // Thicker under the finger. Only its size is animated: its place keeps up with the finger.
+                    Capsule().fill(.white.opacity(held ? 0.32 : 0.24)).frame(height: held ? 10 : 4)
+                    Capsule().fill(.white).frame(width: max(0, w * fraction)).frame(height: held ? 10 : 4)
+                    ForEach(ticks, id: \.id) { tick in
+                        MarkTick(new: tick.id == newest, wide: held).offset(x: w * tick.at - 2)
                     }
-                    Circle().fill(.white).frame(width: scrub == nil ? 12 : 18, height: scrub == nil ? 12 : 18).offset(x: w * fraction - (scrub == nil ? 6 : 9))
+                    Circle().fill(.white).frame(width: 12, height: 12).scaleEffect(held ? 1.7 : 1).offset(x: w * fraction - 6)
                 }
+                .animation(.snappy(duration: 0.2), value: held)
                 .frame(height: 30)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .player) } action: { lineAt = $0 }
+                // A touch felt for each mark the finger passes, and none for where it first lands.
+                .sensoryFeedback(trigger: scrub.map { at in ticks.count { $0.at <= at } }) { before, now in
+                    before != nil && now != nil && before != now ? .impact(weight: .light) : nil
+                }
                 .contentShape(.rect)
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { scrub = min(1, max(0, $0.location.x / w)) }
@@ -315,6 +343,14 @@ struct CoverScreen: View {
             .font(.system(size: 14)).monospacedDigit().opacity(0.72)
             controls.highPriorityGesture(slide(book, reading: reading)).padding(.top, 26)
         }
+    }
+
+    private func markLabel(_ symbol: String, _ word: String) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: symbol).font(.system(size: 18, weight: .semibold))
+            Text(word).font(.system(size: 19, weight: .semibold))
+        }
+        .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.8)), removal: .opacity.animation(.easeOut(duration: 0.08))))
     }
 
     /// The control area: one row, and Mark across the bottom.
@@ -342,15 +378,19 @@ struct CoverScreen: View {
             if player.markButton == .large {
             HStack(spacing: 10) {
             Button { Task { await model.marking.mark(from: .button, pressed: .now) } } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: model.marked ? "checkmark" : "bookmark.fill").font(.system(size: 18, weight: .semibold))
-                    Text(model.marked ? "Marked" : "Mark").font(.system(size: 19, weight: .semibold))
+                // Two labels, one going as the other comes, so that the icon never runs into the longer word.
+                ZStack {
+                    if model.marked { markLabel("checkmark", "Marked") } else { markLabel("bookmark.fill", "Mark") }
                 }
                 .frame(maxWidth: .infinity).frame(height: 64)
                 .background(model.marked ? Color(red: 0.969, green: 0.835, blue: 0.4) : Theme.mark, in: .capsule)
                 .foregroundStyle(Theme.markInk)
+                // As one piece, or the symbol casts a shadow of its own.
+                .compositingGroup()
                 .shadow(color: .black.opacity(0.35), radius: 10, y: 8)
+                .pressedIn(model.justMarked)
             }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .player) } action: { markAt = $0 }
             .accessibilityLabel("Mark")
             .animation(.snappy(duration: 0.15), value: model.marked)
             if model.bookMaps { who }
