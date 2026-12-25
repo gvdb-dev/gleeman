@@ -28,3 +28,12 @@ public func sleepVolume(secondsLeft: Double) -> Double {
 
 /// The speeds offered: 0.5 to 3.5 in steps of 0.05.
 public let speeds: [Double] = (0...60).map { (50 + Double($0) * 5) / 100 }
+
+extension Book {
+    /// Where play starts from: the beginning for a book heard to its end, or a little back after a pause. `pausedFor` is nil when it
+    /// is not to step back. The end is asked about first, since a step back would leave it.
+    public func playPlace(from place: Double, pausedFor: Double?) -> Double {
+        if isAtEnd(place) { return 0 }
+        return pausedFor.map { restartPlace(from: place, pausedFor: $0, chapters: chapters) } ?? place
+    }
+}

@@ -56,6 +56,18 @@ struct RulesTests {
         #expect(restartPlace(from: 200, pausedFor: 10, chapters: chapters) == 200)
     }
 
+    /// Stepping back a little first once took a finished book off its end: it played its last seconds again and stopped.
+    @Test func aBookHeardToItsEndStartsOver() {
+        let book = Book(title: "Walden", author: "Thoreau", narrator: "", files: [BookFile(name: "a.m4b", duration: 300, fingerprint: "a")],
+                        chapters: [Chapter(title: "One", start: 0)], hasCover: false)
+        #expect(book.playPlace(from: 299.5, pausedFor: 3600) == 0)
+        #expect(book.playPlace(from: 299.5, pausedFor: 1) == 0)
+        #expect(book.playPlace(from: 299.5, pausedFor: nil) == 0)
+        // Anywhere else it steps back as before, or not at all when it is not asked to.
+        #expect(book.playPlace(from: 290, pausedFor: 86400) == 260)
+        #expect(book.playPlace(from: 290, pausedFor: nil) == 290)
+    }
+
     @Test func theSoundFadesOverTheLastTwentySeconds() {
         #expect([30, 20, 10, 0, -1].map { sleepVolume(secondsLeft: $0) } == [1, 1, 0.5, 0, 0])
     }
