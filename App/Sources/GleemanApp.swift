@@ -74,6 +74,7 @@ struct Root: View {
     @Bindable var model: Model
     @AppStorage("appearance") private var appearance = "system"
     @Environment(\.colorScheme) private var scheme
+    @Namespace private var space
 
     var body: some View {
         NavigationStack(path: Binding(get: { model.stats.path }, set: { model.stats.path = $0 })) {
@@ -109,10 +110,10 @@ struct Root: View {
         }
         .onChange(of: model.showingCover) { if !model.showingCover { model.stats.celebrateIfDue(playing: model.player.isPlaying, covered: false) } }
         .fullScreenCover(isPresented: Binding(get: { model.showingCover && model.stats.celebrating == nil }, set: { model.showingCover = $0 })) {
-            CoverScreen(model: model, outer: scheme)
-                // Clear behind, so the library shows while the player is pulled down.
-                .presentationBackground(.clear)
+            // The small bars of its own sheets are not where it came from.
+            CoverScreen(model: model, outer: scheme).environment(\.playerSpace, nil).navigationTransition(.zoom(sourceID: "player", in: space))
         }
+            .environment(\.playerSpace, space)
             .modifier(FirstMarkSheet(model: model, here: !model.showingCover) { model.stats.path.append(.marks) })
             .modifier(AsksForRating(model: model))
             .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
