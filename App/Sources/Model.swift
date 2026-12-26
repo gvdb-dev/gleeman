@@ -164,6 +164,8 @@ import UIKit
     @ObservationIgnored var retrying: Task<Void, Never>?
     /// Books being fetched without having been asked for, which say nothing if they fail.
     @ObservationIgnored var quietFetches: Set<UUID> = []
+    /// Books whose fetching was stopped, until one is fetched again: whoever was waiting for it fetches it.
+    @ObservationIgnored var stoppedFetches: Set<UUID> = []
     /// The size of each linked book's file, as last seen in its folder.
     @ObservationIgnored var sizes: [UUID: Int64] = [:]
     @ObservationIgnored var syncing = false

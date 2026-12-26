@@ -137,7 +137,7 @@ import SwiftUI
             try await writeNow(model, book)?.value
         } else if waitingWrite[book] == nil {
             waitingWrite[book] = Task {
-                try? await Task.sleep(for: .seconds(wait))
+                do { try await Task.sleep(for: .seconds(wait)) } catch { return }
                 waitingWrite[book] = nil
                 writeNow(model, book)
             }
@@ -158,6 +158,13 @@ import SwiftUI
             try words.write(to: url)
         }
         writes[id] = write
+        Task {
+            do { try await write.value } catch {
+                // Still to be written, with the next words or when the app is left.
+                if held[id] != nil { dirty.insert(id) }
+                await model.log.write("words not saved", ["why": "\(error)"])
+            }
+        }
         return write
     }
 

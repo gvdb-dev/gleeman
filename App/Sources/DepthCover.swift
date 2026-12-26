@@ -4,13 +4,13 @@ import CoreMotion
 import SwiftUI
 import Vision
 
-// A throwaway test: the Now Playing cover in two layers that drift a few points apart as the phone tilts.
-// Development builds only.
+// The Now Playing cover in two layers that drift a few points apart as the phone tilts. A switch in Advanced turns it off.
 
-/// The cover with its figure lifted off, worked out once per book and kept while the app runs.
+/// The cover with its figure lifted off, kept for the last few books: two full pictures each, about 18 MB.
 @MainActor final class CoverLayers {
     static let shared = CoverLayers()
     private var made: [UUID: (background: UIImage, figure: UIImage)?] = [:]
+    private var order: [UUID] = []
     private var working: Set<UUID> = []
 
     func layers(for id: UUID) -> (background: UIImage, figure: UIImage)?? { made[id] }
@@ -19,7 +19,9 @@ import Vision
         guard made[id] == nil, !working.contains(id), let cg = image.cgImage else { return }
         working.insert(id)
         let result = await Task.detached(priority: .utility) { Self.split(cg) }.value
-        made[id] = result.map { (UIImage(cgImage: $0.0), UIImage(cgImage: $0.1)) }
+        made[id] = .some(result.map { (UIImage(cgImage: $0.0, scale: image.scale, orientation: image.imageOrientation), UIImage(cgImage: $0.1, scale: image.scale, orientation: image.imageOrientation)) })
+        order.append(id)
+        if order.count > 3 { made.removeValue(forKey: order.removeFirst()) }
         working.remove(id)
     }
 
@@ -38,7 +40,8 @@ import Vision
         average.inputImage = mask
         average.extent = mask.extent
         var pixel = [UInt8](repeating: 0, count: 4)
-        context.render(average.outputImage!, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
+        guard let shade = average.outputImage else { return nil }
+        context.render(shade, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
         let share = Double(pixel[0]) / 255
         guard share > 0.04, share < 0.75 else { return nil }
         let radius = cover.extent.width / 70
@@ -62,10 +65,10 @@ import Vision
         guard motion.isDeviceMotionAvailable, !motion.isDeviceMotionActive else { return }
         reference = nil
         motion.deviceMotionUpdateInterval = 1.0 / 30
-        motion.startDeviceMotionUpdates(to: .main) { data, _ in
+        motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
             guard let attitude = data?.attitude else { return }
             let sent = SentAttitude(attitude)
-            MainActor.assumeIsolated { self.moved(sent.attitude) }
+            MainActor.assumeIsolated { self?.moved(sent.attitude) }
         }
     }
 
@@ -74,6 +77,8 @@ import Vision
         if let reference { attitude.multiply(byInverseOf: reference) }
         // About 20 degrees of tilt is the full drift. The aim is followed slowly, so a shaky hand does not show.
         let aimX = max(-1, min(1, attitude.roll / 0.35)), aimY = max(-1, min(1, attitude.pitch / 0.35))
+        // Lying still, it settles: without this the cover is drawn thirty times a second for a move nobody can see.
+        guard abs(aimX - x) > 0.01 || abs(aimY - y) > 0.01 else { return }
         x += (aimX - x) * 0.12
         y += (aimY - y) * 0.12
     }
@@ -94,8 +99,12 @@ struct DepthCover: View {
     @State private var tilt = Tilt()
     @State private var layers: (background: UIImage, figure: UIImage)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
     /// Points the figure and the background end up apart at the full tilt.
     private let reach = 5.0
+
+    /// Not with the phone locked: a book playing keeps the app running, and the sensor with it.
+    private var follows: Bool { layers != nil && !reduceMotion && phase == .active }
 
     var body: some View {
         ZStack {
@@ -115,7 +124,8 @@ struct DepthCover: View {
                 withAnimation(.easeInOut(duration: 0.6)) { layers = made }
             }
         }
-        .onAppear { tilt.start() }
+        .onAppear { if follows { tilt.start() } }
+        .onChange(of: follows) { if follows { tilt.start() } else { tilt.stop() } }
         .onDisappear { tilt.stop() }
     }
 }

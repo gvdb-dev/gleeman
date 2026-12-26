@@ -14,6 +14,8 @@ struct Shortcuts: AppShortcutsProvider {
     private unowned let model: Model
     private let transcriber = Transcriber()
     private var finding: [UUID: Task<Void, Never>] = [:]
+    /// Takes "Marked" off the panel again.
+    private var resetting: Task<Void, Never>?
 
     init(model: Model) { self.model = model }
 
@@ -42,8 +44,10 @@ struct Shortcuts: AppShortcutsProvider {
             if first && made.isNew { model.firstMark = made.mark.id }
             await model.refreshMarks()
             await model.activity.show(why: "mark", marked: true)
-            Task { [model] in
-                try? await Task.sleep(for: .seconds(2))
+            // The one before is let go of, or it would cut this one's two seconds short.
+            resetting?.cancel()
+            resetting = Task { [model] in
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 await model.activity.show(why: "mark shown")
             }
             findWords(for: made.mark, in: book)
@@ -108,16 +112,28 @@ struct Shortcuts: AppShortcutsProvider {
         let index = book.locate(max(0, mark.pressed - 0.001)).file, offset = book.offset(ofFile: index)
         let url = model.library.folder(for: book.id).appending(path: book.files[index].name)
         let pressed = mark.pressed - offset, end = min(mark.end - offset, book.files[index].duration)
+        // Timed from the start of the file. Nil when there are none to be had.
+        func spoken(from: Double, to: Double) async throws -> [TimedWord]? {
+            // Words already made from the audio are used as they are: the mark has them at once, with no speech engine.
+            if let made = await Self.heard(in: book, folder: model.library.folder(for: book.id), from: from + offset, to: to + offset) {
+                return made.map { TimedWord(text: $0.text, start: $0.start - offset, end: $0.end - offset, confidence: $0.confidence) }
+            }
+            // A phone that has said it cannot is not asked again at every mark.
+            if model.transcriberKnown, !model.canTranscribe { return nil }
+            _ = try await transcriber.prepare()
+            let words = try await transcriber.words(in: url, from: from, to: to)
+            return await notEnglish(words, book) ? nil : words
+        }
         finding[mark.id]?.cancel()
-        finding[mark.id] = Task { [model, transcriber] in
+        finding[mark.id] = Task { [model] in
             let began = Date.now
+            // One that was taken over by another is that one's to clear.
+            defer { if !Task.isCancelled { finding[mark.id] = nil } }
             do {
                 // A mark whose ends were set by hand keeps them: only its words are looked for.
                 if mark.trimmed == true {
-                    _ = try await transcriber.prepare()
                     let from = max(0, mark.start - offset)
-                    let words = try await transcriber.words(in: url, from: max(0, from - 2), to: min(end + 2, book.files[index].duration))
-                    if await notEnglish(words, book) { return }
+                    guard let words = try await spoken(from: max(0, from - 2), to: min(end + 2, book.files[index].duration)) else { return }
                     guard !Task.isCancelled, let held = WordTrim(words: words, start: from, end: end) else { return }
                     let line = held.text, start = mark.start, last = mark.end
                     try await model.marks.update(mark.id, in: book.id) { kept in
@@ -126,20 +142,13 @@ struct Shortcuts: AppShortcutsProvider {
                         kept.textFrom = .phone
                     }
                     await model.refreshMarks()
+                    await model.kept(in: book)
                     return
                 }
                 let length = mark.reach
                 // Read on past the press so the mark can finish the sentence being spoken.
                 let from = max(0, pressed - length - 15), to = min(end + 22, book.files[index].duration)
-                let words: [TimedWord]
-                if let made = await Self.heard(in: book, folder: model.library.folder(for: book.id), from: from + offset, to: to + offset) {
-                    // Words already made from the audio are used as they are: the mark has them at once, with no speech engine.
-                    words = made.map { TimedWord(text: $0.text, start: $0.start - offset, end: $0.end - offset) }
-                } else {
-                    _ = try await transcriber.prepare()
-                    words = try await transcriber.words(in: url, from: from, to: to)
-                    if await notEnglish(words, book) { return }
-                }
+                guard let words = try await spoken(from: from, to: to) else { return }
                 guard !Task.isCancelled, !words.isEmpty else { return }
                 let start = markStart(pressed: pressed, words: words, length: length)
                 let last = max(end, markEnd(pressed: end, words: words))

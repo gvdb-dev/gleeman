@@ -38,7 +38,6 @@ import UIKit
     @ObservationIgnored private var open: UUID?
     @ObservationIgnored private var lining: Task<Void, Never>?
     @ObservationIgnored private var turn = 0
-    /// A piece of five minutes has been seen to take four seconds. This long, and it has stopped.
     /// How many seconds of a book this iPhone hears in a second, from the last piece it heard. It sets how long a piece is waited for.
     @ObservationIgnored private var pace: Double? = UserDefaults.standard.object(forKey: "readAlong.pace") as? Double
     /// What has been heard of chapters that were left part way, so going back to one does not start it again.
@@ -223,14 +222,17 @@ import UIKit
             if let heard = await Task.detached(operation: { HeardWords.read(url) }).value { await show(heard, of: book) }
             return
         }
-        let url = model.library.folder(for: book.id).appending(path: file.name)
+        let url = model.library.folder(for: book.id).appending(path: file.name), mine = turn
         let read = await Task.detached { try? BookText(epub: url) }.value
-        guard open == book.id, let read else { return }
+        guard open == book.id, turn == mine, let read else { return }
         text = read
         textStamp += 1
         await store.reread(book.id)
-        map = await store.map(book.id)
-        done = await store.chaptersDone(book.id)
+        let kept = await store.map(book.id), lined = await store.chaptersDone(book.id)
+        // Another book may have been opened during the waits: this one's map is not for it.
+        guard open == book.id, turn == mine else { return }
+        map = kept
+        done = lined
         lineUp()
     }
 

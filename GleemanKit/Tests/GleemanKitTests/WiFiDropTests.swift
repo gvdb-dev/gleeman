@@ -85,4 +85,33 @@ struct WiFiDropTests {
         let head = try #require(RequestHead(Data("POST /pair HTTP/1.1\r\nContent-Length: -5\r\n\r\n".utf8)))
         #expect(head.length == 0)
     }
+
+    /// "CD1/01.mp3" and "CD2/01.mp3" come as two files called 01.mp3: the second took the place of the first.
+    @Test func filesOfOneNameInOneBookAreAllKept() {
+        let names = DropShelf.names(["01.mp3", "02.mp3", "01.mp3", "02.MP3"])
+        #expect(names == ["1 01.mp3", "2 02.mp3", "3 01.mp3", "4 02.MP3"])
+        #expect(Parts.groups(names.map { Part(name: $0) }).map { $0.map(\.name) } == [names], "one book, in the order sent")
+        #expect(DropShelf.names(["01.mp3", "02.mp3"]) == ["01.mp3", "02.mp3"], "names of their own are left alone")
+    }
+
+    /// A part below the smallest number there is, less one, ended the app.
+    @Test func onlyAPartOfTheBookIsTaken() {
+        #expect(DropPart(part: nil, of: nil) == DropPart(part: "1", of: "1"))
+        #expect(DropPart(part: "3", of: "12")?.part == 3)
+        for (part, of) in [("0", "2"), ("3", "2"), ("-9223372036854775808", "2"), ("1", "0"), ("1", "9999999"), ("x", "2")] {
+            #expect(DropPart(part: part, of: of) == nil)
+        }
+    }
+
+    @Test func roomIsAskedForBeforeAFileIsTaken() {
+        #expect(DropRoom.has(1_000_000_000, free: 2_000_000_000))
+        #expect(!DropRoom.has(1_900_000_000, free: 2_000_000_000), "some is left for the phone")
+        #expect(!DropRoom.has(.max, free: 2_000_000_000))
+        #expect(!DropRoom.has(5, free: 0))
+    }
+
+    @Test func aNameHasNothingThatCannotBeSeen() {
+        #expect(DropName.safe("Emma\u{0}.m4b") == "Emma.m4b")
+        #expect(DropName.safe("\u{0}") == nil)
+    }
 }

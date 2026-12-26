@@ -44,7 +44,9 @@ import SwiftUI
         let request = BGProcessingTaskRequest(identifier: Self.identifier)
         request.requiresExternalPower = true
         request.requiresNetworkConnectivity = false
-        try? BGTaskScheduler.shared.submit(request)
+        do { try BGTaskScheduler.shared.submit(request) } catch {
+            Task { await Model.shared?.log.write("words on charger", ["not asked for": "\(error)"]) }
+        }
     }
 
     /// While the app is open on a charger, with nothing playing: makes the words of the open book, then of the books in progress.
@@ -83,9 +85,8 @@ import SwiftUI
             self.task = nil
         }
         task = work
-        background.expirationHandler = {
-            MainActor.assumeIsolated { work.cancel() }
-        }
+        // Not said on which thread this is called, and stopping can be done from any.
+        background.expirationHandler = { work.cancel() }
         Task {
             await work.value
             background.setTaskCompleted(success: !work.isCancelled && !failed)

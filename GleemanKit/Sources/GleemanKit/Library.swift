@@ -136,6 +136,45 @@ public actor Library {
         if brought != nil { RemovedKeep.clear(maps(for: book.id)) }
     }
 
+    /// Adds the books found in a linked folder, one for each group of files. Returns how many were added.
+    public func list(_ groups: [[FoundFile]], in folder: LinkedFolder) throws -> Int {
+        try add(new: groups.filter { !$0.isEmpty }.map { Linking.book(for: $0, in: folder, id: UUID()) })
+    }
+
+    /// Adds many books that are not here yet, with one save. Each gets the ID it had when it was here before, or keeps its own.
+    /// One whose file another book has is passed over. Returns how many were added.
+    public func add(new books: [Book]) throws -> Int {
+        if books.contains(where: { $0.link.map { gone.contains($0.folder) } ?? false }) { throw CancellationError() }
+        var next = kept, used = Set(kept.books.map(\.id)).union(claimed), prints = Set(kept.books.flatMap { $0.files.map(\.fingerprint) })
+        var added: Set<UUID> = [], brought: [UUID] = []
+        for var book in books {
+            let mine = book.files.map(\.fingerprint)
+            guard prints.isDisjoint(with: mine) else { continue }
+            // Two of these can have been parts of one removed book: only one of them can be it.
+            if case let before = id(forFiles: mine), !used.contains(before) { book.id = before }
+            let back = RemovedKeep.bringBack(book, from: maps(for: book.id), to: folder(for: book.id))
+            if back != nil { brought.append(book.id) }
+            next.books.append(back ?? book)
+            used.insert(book.id)
+            added.insert(book.id)
+            prints.formUnion(mine)
+        }
+        guard !added.isEmpty else { return 0 }
+        next.removed = next.removed.filter { !added.contains($0.value) }
+        try save(next)
+        for id in brought { RemovedKeep.clear(maps(for: id)) }
+        return added.count
+    }
+
+    /// Changes many books in the same way, with one save.
+    public func update(_ ids: [UUID], _ change: @Sendable (inout Book) -> Void) throws {
+        let ids = Set(ids)
+        var next = kept
+        guard next.books.contains(where: { ids.contains($0.id) }) else { return }
+        for index in next.books.indices where ids.contains(next.books[index].id) { change(&next.books[index]) }
+        try save(next)
+    }
+
     public func update(_ id: UUID, _ change: @Sendable (inout Book) -> Void) throws {
         guard let index = kept.books.firstIndex(where: { $0.id == id }) else { return }
         var next = kept
@@ -347,6 +386,14 @@ public actor Library {
         next.folders = (kept.folders ?? []).filter { $0.id != folder.id } + [folder]
         // Linking a folder again brings back the books removed from it.
         next.hidden = kept.hidden?.filter { !$0.hasPrefix(Linking.fingerprint(folder: folder.name, path: "")) }
+        try save(next)
+    }
+
+    /// Another way to find the same folder. Nothing of its books changes.
+    public func renew(_ id: UUID, bookmark: Data) throws {
+        guard let index = kept.folders?.firstIndex(where: { $0.id == id }) else { return }
+        var next = kept
+        next.folders?[index].bookmark = bookmark
         try save(next)
     }
 

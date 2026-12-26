@@ -203,3 +203,47 @@ struct FetchedBookTests {
         #expect(!library.hasAudio(book))
     }
 }
+
+/// Listing a folder and asking for many books at once, at the size of a large library.
+struct ListingTests {
+    private let library: Library
+    private let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    init() throws { library = try Library(folder: root) }
+
+    /// The library's file is written whole each time, so not once for each book.
+    @Test func aFolderOfFiveThousandBooksTakesOneSave() async throws {
+        try await library.link(shelf)
+        let found = (0..<5_000).map { FoundFile(path: $0 < 2_500 ? "Author \($0)/Book.m4b" : "Emma \(String(repeating: "x", count: $0 % 50)) by \($0).m4b", size: 1, modified: nil) }
+        let groups = Linking.groups(found), before = await library.saves, clock = ContinuousClock.now
+        #expect(try await library.list(groups, in: shelf) == groups.count)
+        #expect(await library.saves == before + 1)
+        #expect(try await library.list(groups, in: shelf) == 0, "listed again, there is nothing new")
+        #expect(await library.saves == before + 1)
+        let ids = await library.books().map(\.id)
+        #expect(Set(ids).count == groups.count)
+        try await library.update(ids) { $0.keep = true }
+        #expect(await library.saves == before + 2)
+        #expect(await library.books().allSatisfy { $0.keep == true })
+        #expect(ContinuousClock.now - clock < .seconds(20))
+    }
+
+    /// Two files that were one removed book come back as two books, not as one that takes the other's place.
+    @Test func partsOfARemovedBookAreNotGivenOneIdentity() async throws {
+        try await library.link(shelf)
+        let one = [FoundFile(path: "A 1.mp3", size: 1, modified: nil), FoundFile(path: "A 2.mp3", size: 1, modified: nil)]
+        _ = try await library.list([one], in: shelf)
+        try await library.unlink(shelf.id)
+        let again = LinkedFolder(name: "Audiobooks", bookmark: Data([2]))
+        try await library.link(again)
+        #expect(try await library.list(one.map { [$0] }, in: again) == 2)
+        #expect(await Set(library.books().map(\.id)).count == 2)
+    }
+
+    @Test func aFolderFoundAnewKeepsItsBooks() async throws {
+        try await library.link(shelf)
+        _ = try await library.list([[FoundFile(path: "A.m4b", size: 1, modified: nil)]], in: shelf)
+        try await library.renew(shelf.id, bookmark: Data([9]))
+        #expect(await library.folders().map(\.bookmark) == [Data([9])])
+        #expect(await library.books().count == 1)
+    }
+}

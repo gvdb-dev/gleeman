@@ -23,6 +23,15 @@ enum FolderAccess {
         return work(url)
     }
 
+    /// A new way to find the folder again, when the one kept is out of date: it goes on working for now, and one day it does not.
+    nonisolated static func renewed(_ folder: LinkedFolder) -> Data? {
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: folder.bookmark, bookmarkDataIsStale: &stale), stale else { return nil }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        return try? url.bookmarkData()
+    }
+
     /// The audiobook files in the folder and the folders inside it. Nil if the folder cannot be read.
     nonisolated static func list(_ root: URL) -> [FoundFile]? {
         guard (try? root.checkResourceIsReachable()) == true else { return nil }
@@ -83,6 +92,21 @@ enum FolderAccess {
     }
 }
 
+/// Time to finish something after the app is left. Given back when the system says it is up, or it would end the app.
+@MainActor final class BackgroundTime {
+    private var task = UIBackgroundTaskIdentifier.invalid
+
+    init(_ name: String) {
+        task = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in MainActor.assumeIsolated { self?.end() } }
+    }
+
+    func end() {
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
+    }
+}
+
 private enum FetchError: Error { case offline, noFolder }
 
 extension Model {
@@ -95,8 +119,22 @@ extension Model {
             importProblem = ("This folder could not be linked", "Gleeman was not given a way to find \u{201C}\(url.lastPathComponent)\u{201D} again.")
             return
         }
-        if let same = await library.folders().first(where: { $0.name == folder.name }) { try? await library.link(LinkedFolder(id: same.id, name: same.name, bookmark: folder.bookmark, added: same.added)) }
-        else { try? await library.link(folder) }
+        var linked = folder
+        if let same = await library.folders().first(where: { $0.name == folder.name }) {
+            // Books are known by the name of their folder, so a second one of that name would take the place of the first.
+            let here = url.resolvingSymlinksInPath().path
+            if let there = FolderAccess.with(same, { (try? $0.checkResourceIsReachable()) == true ? $0.resolvingSymlinksInPath().path : nil }) ?? nil, there != here {
+                importProblem = ("This folder could not be linked", "Another folder called \u{201C}\(folder.name)\u{201D} is linked already. Rename one of them, then link it again.")
+                return
+            }
+            linked = LinkedFolder(id: same.id, name: same.name, bookmark: folder.bookmark, added: same.added)
+            linked.inCloud = folder.inCloud
+        }
+        do { try await library.link(linked) } catch {
+            importProblem = ("This folder could not be linked", error.localizedDescription)
+            await log.write("link failed", ["why": "\(error)"])
+            return
+        }
         await log.write("folder linked", ["cloud": folder.inCloud == true ? "yes" : "no"])
         await syncFolders()
     }
@@ -127,22 +165,22 @@ extension Model {
         guard !folders.isEmpty else { return }
         var stale: [Book] = [], added = 0
         for folder in folders {
-            let read = await Task.detached { FolderAccess.with(folder) { FolderAccess.list($0) } ?? nil }.value
+            let (read, fresh) = await Task.detached { (FolderAccess.with(folder) { FolderAccess.list($0) } ?? nil, FolderAccess.renewed(folder)) }.value
+            if let fresh { try? await library.renew(folder.id, bookmark: fresh) }
             guard let found = read else { await log.write("folder not read"); continue }
             let books = await library.books(), hidden = await library.hidden()
             // Numbered parts in one folder are one book.
-            for group in Linking.groups(Linking.new(found, in: folder, books: books, hidden: hidden)) {
-                guard !group.isEmpty else { continue }
-                let id = await library.id(forFiles: Linking.book(for: group, in: folder, id: UUID()).files.map(\.fingerprint))
-                if (try? await library.add(Linking.book(for: group, in: folder, id: id))) != nil { added += 1 }
-            }
+            let groups = await Task.detached { Linking.groups(Linking.new(found, in: folder, books: books, hidden: hidden)) }.value
+            do { added += try await library.list(groups, in: folder) } catch { await log.write("linked books not listed", ["why": "\(error)"]) }
+            // A file can be listed twice, under its own name and its stand-in's.
+            let byPath = Dictionary(found.map { ($0.path, $0) }) { first, _ in first }
             for book in await library.books() where book.link?.folder == folder.id {
-                let mine = Linking.paths(book).compactMap { path in found.first { $0.path == path } }
+                let mine = Linking.paths(book).compactMap { byPath[$0] }
                 // A file listed under a stand-in name says nothing about its size.
                 guard mine.count == book.files.count, mine.allSatisfy({ $0.size >= 0 }) else { continue }
                 sizes[book.id] = mine.reduce(0) { $0 + $1.size }
                 // The open book is left alone while it is open: its files are in use.
-                if Linking.changed(book, found: found), library.hasAudio(book), !player.holds(book.id), !unplayable.contains(book.id) { stale.append(book) }
+                if Linking.changed(book, files: mine), library.hasAudio(book), !player.holds(book.id), !unplayable.contains(book.id) { stale.append(book) }
             }
         }
         if added > 0 { await log.write("linked books listed", ["new": String(added)]) }
@@ -174,19 +212,24 @@ extension Model {
     @discardableResult func fetch(_ book: Book, quiet: Bool = false, waits: Bool = false) async -> Book? {
         guard let link = book.link, !book.files.isEmpty else { return book }
         if fetching.contains(book.id) {
-            while fetching.contains(book.id) { try? await Task.sleep(for: .milliseconds(250)) }
+            while fetching.contains(book.id) {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return nil }
+            }
             guard let now = await library.book(book.id) else { return nil }
             if library.hasAudio(now) { return now }
+            // The other was stopped, and this one was not.
+            if stoppedFetches.contains(book.id) { return await fetch(now, quiet: quiet, waits: waits) }
             if !quiet, !waits, importProblem == nil { importProblem = ("This book could not be fetched", "\u{201C}\(book.title)\u{201D} did not arrive. Your place and your marks are safe.") }
             return nil
         }
         fetching.insert(book.id)
-        let task = UIApplication.shared.beginBackgroundTask(withName: "fetch book")
+        stoppedFetches.remove(book.id)
+        let time = BackgroundTime("fetch book")
         defer {
             fetching.remove(book.id)
             refetching.remove(book.id)
             arrived[book.id] = nil
-            UIApplication.shared.endBackgroundTask(task)
+            time.end()
         }
         let began = Date.now, home = library.folder(for: book.id), paths = Linking.paths(book)
         // A book that is here is copied beside itself, so it can be played meanwhile, and is not lost when the new files are no good.
@@ -203,14 +246,16 @@ extension Model {
             }
             let copied: Result<(size: Int64, modified: Date?), Error>? = if let elsewhere { .success(elsewhere) } else { try await { () async throws -> Result<(size: Int64, modified: Date?), Error>? in
             guard let folder, pairs.count == book.files.count else { throw FetchError.noFolder }
-            return await Task.detached {
-                FolderAccess.with(folder) { root in
+            // Work of its own is not stopped with this one unless it is told.
+            let work = Task.detached { () -> Result<(size: Int64, modified: Date?), Error>? in
+                FolderAccess.with(folder) { root -> Result<(size: Int64, modified: Date?), Error> in
                     if !online, pairs.contains(where: { !FolderAccess.isHere(root.appending(path: $0.path)) }) { return .failure(FetchError.offline) }
                     return Result {
                         try FileManager.default.createDirectory(at: isHere ? beside : home, withIntermediateDirectories: true)
                         // A book of several files is copied whole.
                         var size: Int64 = 0, modified: Date?
                         for pair in pairs {
+                            try Task.checkCancellation()
                             let one = try FolderAccess.copy(root.appending(path: pair.path), to: pair.to)
                             size += one.size
                             if let date = one.modified { modified = max(modified ?? date, date) }
@@ -218,10 +263,12 @@ extension Model {
                         return (size, modified)
                     }
                 }
-            }.value
+            }
+            return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             }() }
             guard let copied else { throw FetchError.noFolder }
             let (size, modified) = try copied.get()
+            try Task.checkCancellation()
             if isHere, elsewhere == nil {
                 for pair in pairs {
                     let found = try await AVBookReader().read(pair.to)
@@ -261,6 +308,7 @@ extension Model {
                 ("missing", "This book is no longer in its folder", "\(name) was moved or deleted from \(place). Your place and your marks are kept.")
             default: ("\(error)", "This book could not be fetched", "\(name): \(error.localizedDescription)")
             }
+            if Task.isCancelled || error is CancellationError { stoppedFetches.insert(book.id) }
             if Task.isCancelled || error is CancellationError { await log.write("fetch stopped") } else { await log.write("fetch failed", ["why": why]) }
             try? FileManager.default.removeItem(at: beside)
             // Taken out, or its server let go of, meanwhile: what still arrived of it goes, and nothing is said.

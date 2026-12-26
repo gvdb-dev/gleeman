@@ -213,6 +213,32 @@ struct SentTests {
 }
 
 struct SpreadsheetTests {
+    /// A note that starts "- call Ann" is a sum to Excel, and a book's title can come from anywhere.
+    @Test func nothingInACellIsRunAsASum() {
+        #expect(["=1+1", "+1", "- call Ann", "@me"].map(Sending.cell) == ["'=1+1", "'+1", "'- call Ann", "'@me"])
+        #expect(Sending.cell("=A1,B1") == "\"'=A1,B1\"")
+        #expect(Sending.cell("Well-read = good") == "Well-read = good")
+    }
+
+    @Test func booksOfOneTitleHaveNotesOfTheirOwn() {
+        func emma(_ author: String, _ narrator: String, _ day: Double) -> Book {
+            Book(title: "Emma", author: author, narrator: narrator, files: [], chapters: [], hasCover: false, added: Date(timeIntervalSince1970: day))
+        }
+        let books = [emma("Austen", "Ann", 3), emma("Austen", "Bea", 1), emma("Austen", "Cat", 2), emma("Austen", "Ann", 4)], names = Sending.noteNames(books)
+        #expect(names[books[1].id] == "Emma highlights.md", "the first added keeps the name it has had")
+        #expect(names[books[2].id] == "Emma (Austen) highlights.md")
+        #expect(names[books[0].id] == "Emma (Austen, Ann) highlights.md")
+        #expect(Set(names.values).count == 4)
+    }
+
+    /// The phone takes names of 255 bytes at most: a longer one made no file at all.
+    @Test func aVeryLongTitleStillMakesAFile() {
+        let long = String(repeating: "Émile ", count: 80)
+        for name in [Sending.fileName(titles: [long]), Sending.noteName(long), Sending.spreadsheetName(titles: [long])] {
+            #expect(name.utf8.count <= 255 && name.hasPrefix("Émile Émile"))
+        }
+    }
+
     @Test func eachKeptMarkIsOneRowUnderAHeader() {
         let book = walden()
         let csv = Sending.spreadsheet([(book, [mark(book, at: 7_100, "I went to the woods.", note: "For the talk."), mark(book, at: 90, "", kept: false)])], zone: utc)

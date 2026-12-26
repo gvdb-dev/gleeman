@@ -74,8 +74,9 @@ public enum Linking {
     public static func groups(_ found: [FoundFile]) -> [[FoundFile]] {
         var books: [[FoundFile]] = []
         for (directory, files) in Dictionary(grouping: found, by: { ($0.path as NSString).deletingLastPathComponent }) {
+            let named = Dictionary(files.map { (($0.path as NSString).lastPathComponent, $0) }) { first, _ in first }
             for group in Parts.groups(files.map { Part(name: ($0.path as NSString).lastPathComponent) }) {
-                books.append(group.compactMap { part in files.first { $0.path == (directory as NSString).appendingPathComponent(part.name) } })
+                books.append(group.compactMap { named[$0.name] })
             }
         }
         return books.filter { !$0.isEmpty }.sorted { $0[0].path < $1[0].path }
@@ -100,8 +101,12 @@ public enum Linking {
 
     /// Whether the book's files are no longer the ones Gleeman copied: another size, or a later date. `found` is what its folder lists now.
     public static func changed(_ book: Book, found: [FoundFile]) -> Bool {
+        changed(book, files: paths(book).compactMap { path in found.first { $0.path == path } })
+    }
+
+    /// The same, with the book's own files as its folder lists them now.
+    public static func changed(_ book: Book, files mine: [FoundFile]) -> Bool {
         guard let link = book.link, let size = link.size else { return false }
-        let mine = paths(book).compactMap { path in found.first { $0.path == path } }
         guard mine.count == book.files.count, !mine.isEmpty else { return false }
         if size != mine.reduce(0, { $0 + $1.size }) { return true }
         guard let then = link.modified, let now = mine.compactMap(\.modified).max() else { return false }

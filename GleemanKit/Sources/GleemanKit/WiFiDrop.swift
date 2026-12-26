@@ -43,7 +43,8 @@ public enum DropName {
     /// The last part of the name, without leading dots or spaces, so it can never leave its folder. Nil if nothing is left.
     public static func safe(_ name: String) -> String? {
         let last = name.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
-        let trimmed = last.trimmingCharacters(in: .whitespacesAndNewlines).drop(while: { $0 == "." })
+        let seen = String(String.UnicodeScalarView(last.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }))
+        let trimmed = seen.trimmingCharacters(in: .whitespacesAndNewlines).drop(while: { $0 == "." })
         return trimmed.isEmpty ? nil : String(trimmed)
     }
 
@@ -79,11 +80,36 @@ public struct DropDoor: Sendable {
     }
 }
 
+/// Which file of how many. Nil for one that cannot be: the first is 1, and none is past the last.
+public struct DropPart: Equatable, Sendable {
+    public let part: Int, count: Int
+
+    public init?(part: String?, of count: String?) {
+        guard let part = Int(part ?? "1"), let count = Int(count ?? "1"), (1...5_000).contains(count), (1...count).contains(part) else { return nil }
+        self.part = part
+        self.count = count
+    }
+}
+
+/// Whether a file fits, with some room left for the phone itself.
+public enum DropRoom {
+    static let left: Int64 = 300_000_000
+
+    public static func has(_ length: Int, free: Int64) -> Bool { Int64(length) < free - left }
+}
+
 /// Files waiting for the rest of their book. A file on its own is a book at once; a folder's files are one book once all have come.
 public struct DropShelf: Sendable {
     private var waiting: [String: [Int: URL]] = [:]
 
     public init() {}
+
+    /// The names a whole book's files are given, in their order. Two can have the same one, from folders within its folder: then every
+    /// file gets its number in front, so none takes the place of another and they are still seen as one book.
+    public static func names(_ sent: [String]) -> [String] {
+        guard Set(sent.map { $0.lowercased() }).count < sent.count else { return sent }
+        return sent.enumerated().map { "\($0 + 1) \($1)" }
+    }
 
     /// The book's files in order once it is whole, or nil while parts are still to come.
     public mutating func arrived(_ file: URL, book: String, part: Int, of count: Int) -> [URL]? {

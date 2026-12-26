@@ -79,7 +79,10 @@ public enum Sending {
     /// A name without what a file's name cannot hold.
     static func safe(_ name: String) -> String {
         let parts = name.components(separatedBy: CharacterSet(charactersIn: "/\\:?*\"<>|#^[]")).map { clean($0) }.filter { !$0.isEmpty }
-        return parts.joined(separator: " ")
+        var name = parts.joined(separator: " ")
+        // A file's name is 255 bytes at most, and an ending is put on this one.
+        while name.utf8.count > 220 { name.removeLast() }
+        return clean(name)
     }
 
     public static func fileName(titles: [String]) -> String {
@@ -125,6 +128,19 @@ public enum Sending {
     }
 
     public static func noteName(_ title: String) -> String { "\(safe(title)) highlights.md" }
+
+    /// What each book's note in the folder is called. Of books with one title the first added has the plain name, and the others
+    /// say whose they are too: with one name between them, each would write over the other's marks.
+    public static func noteNames(_ books: [Book]) -> [UUID: String] {
+        var names: [UUID: String] = [:], used: Set<String> = []
+        for (index, book) in books.sorted(by: { ($0.added, $0.id.uuidString) < ($1.added, $1.id.uuidString) }).enumerated() {
+            let ways = [book.title, "\(book.title) (\(book.author))", "\(book.title) (\(book.author), \(book.narrator))"].map(noteName)
+            let name = ways.first { !used.contains($0.lowercased()) } ?? noteName("\(book.title) \(index + 1)")
+            used.insert(name.lowercased())
+            names[book.id] = name
+        }
+        return names
+    }
 
     /// What is in a book's note in the folder before it is written.
     public enum NoteOnDisk: Equatable, Sendable {
@@ -190,8 +206,10 @@ extension Sending {
     }
 
     /// One cell, in quotes when it holds a comma, a quote or a line break.
-    static func cell(_ text: String) -> String {
-        text.contains(where: { $0 == "," || $0 == "\"" || $0.isNewline }) ? "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : text
+    /// One that starts as a sum does gets an apostrophe first, as Excel has it, so it is shown and not worked out.
+    static func cell(_ said: String) -> String {
+        let text = said.first.map("=+-@".contains) == true ? "'" + said : said
+        return text.contains(where: { $0 == "," || $0 == "\"" || $0.isNewline }) ? "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : text
     }
 }
 

@@ -43,14 +43,28 @@ extension Model {
     func write(_ data: Data, as name: String) -> URL? {
         let url = Self.outbox.appending(path: name)
         try? FileManager.default.createDirectory(at: Self.outbox, withIntermediateDirectories: true)
-        return (try? data.write(to: url, options: .atomic)) != nil ? url : nil
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            Task { [log] in await log.write("file to send not made", ["why": "\(error)"]) }
+            return nil
+        }
+    }
+
+    /// A book's marks. Ones that cannot be read are said so in the log, or a book would be left out with no word of it.
+    private func readMarks(_ book: Book) async -> [Mark] {
+        do { return try await marks.marks(for: book.id) } catch {
+            await log.write("marks not read", ["why": "\(error)"])
+            return []
+        }
     }
 
     /// Every book that has marks to send, with them.
     func marksToSend() async -> [(book: Book, marks: [Mark])] {
         var all: [(book: Book, marks: [Mark])] = []
         for book in await library.books() {
-            let out = Sending.marks((try? await marks.marks(for: book.id)) ?? [])
+            let out = Sending.marks(await readMarks(book))
             if !out.isEmpty { all.append((book, out)) }
         }
         return all
@@ -58,7 +72,7 @@ extension Model {
 
     /// One book's marks, ready for the share sheet.
     func ready(_ book: Book) async -> ReadyToSend {
-        let all = (try? await marks.marks(for: book.id)) ?? [], out = Sending.marks(all)
+        let all = await readMarks(book), out = Sending.marks(all)
         guard !out.isEmpty else { return ReadyToSend() }
         let file = (try? Sending.data(Sending.file([(book, all)], now: .now))).flatMap { write($0, as: Sending.fileName(titles: [book.title])) }
         let note = write(Data(Sending.markdown(book, all).utf8), as: Sending.noteName(book.title))

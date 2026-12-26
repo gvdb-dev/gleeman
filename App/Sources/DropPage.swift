@@ -37,7 +37,7 @@ $("code").addEventListener("input",async e=>{const v=e.target.value.replace(/\D/
  if(r.ok){code=v;$("ask").classList.add("hide");$("send").classList.remove("hide")}
  else{e.target.value="";$("wrong").textContent=r.status==423?"Too many wrong tries. Open the screen on your iPhone again for a new code.":"That is not the code. Try again."}});
 function row(name){const d=document.createElement("div");d.className="f";d.innerHTML="<b></b><div class=bar><i></i></div><em>Waiting</em>";d.querySelector("b").textContent=name;$("list").appendChild(d);return d}
-function add(files,book){const list=files.filter(f=>audio(f.name)).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
+function add(files,book){const at=f=>f.at||f.name,list=files.filter(f=>audio(f.name)).sort((a,b)=>at(a).localeCompare(at(b),undefined,{numeric:true}));
  if(book&&list.length>1){const d=row(book+" ("+list.length+" files)");list.forEach((f,i)=>q.push({f,book,part:i+1,of:list.length,d,group:true}))}
  else list.forEach(f=>q.push({f,book:"",part:1,of:1,d:row(f.name)}));
  files.filter(f=>!audio(f.name)).forEach(f=>{const d=row(f.name);d.classList.add("bad");d.querySelector("em").textContent="Not an audiobook file"});
@@ -51,10 +51,10 @@ function next(){if(busy||!q.length)return;busy=true;const j=q.shift();const x=ne
  x.onload=()=>{busy=false;if(x.status==200){const said=x.responseText;
   if(said.startsWith("refused:")){j.d.classList.add("bad");j.d.querySelector("em").textContent=said.slice(8)}
   else if(said=="added"){j.d.classList.add("ok");j.d.querySelector("i").style.width="100%";j.d.querySelector("em").textContent="On your iPhone"}}
-  else{j.d.classList.add("bad");j.d.querySelector("em").textContent=x.status==403||x.status==423?"Code no longer right":"Could not send"}next()};
+  else{j.d.classList.add("bad");j.d.querySelector("em").textContent=x.status==403||x.status==423?"Code no longer right":x.status==507?"Not enough room on your iPhone":x.status==411?"This file is empty":"Could not send"}next()};
  x.onerror=()=>{busy=false;j.d.classList.add("bad");j.d.querySelector("em").textContent="Lost the iPhone. Is Gleeman still open?";next()};
  x.send(j.f)}
-async function walk(entry,path){if(entry.isFile)return new Promise(r=>entry.file(f=>r([f]),()=>r([])));
+async function walk(entry,path){if(entry.isFile)return new Promise(r=>entry.file(f=>{f.at=entry.fullPath;r([f])},()=>r([])));
  const reader=entry.createReader();let all=[],batch;do{batch=await new Promise(r=>reader.readEntries(r,()=>r([])));all=all.concat(batch)}while(batch.length);
  const nested=await Promise.all(all.map(e=>walk(e)));return nested.flat()}
 const drop=$("drop");
