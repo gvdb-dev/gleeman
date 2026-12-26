@@ -109,12 +109,15 @@ import XCTest
     func testSearchFindsABookAndSaysWhenThereIsNone() {
         launchWithSample()
         let field = app.textFields.firstMatch
+        let none = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'No book matches'")).firstMatch
         field.tap()
         field.typeText("thoreau")
-        see(app.staticTexts["Walden"].firstMatch, "the book, by its author")
+        // The book's name is also on the bar beneath, so what is looked for is that nothing says it was not found.
+        until("the results take the library's place") { !app.staticTexts["All books"].exists }
+        XCTAssertFalse(none.exists, "The book is found by its author")
         button("Clear").tap()
         field.typeText("zzzz")
-        see(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'No book matches'")).firstMatch, "that there is no such book")
+        see(none, "that there is no such book")
         picture("Nothing found")
     }
 
