@@ -79,6 +79,20 @@ public struct Listened: Codable, Equatable, Sendable {
     }
 }
 
+/// Writes what was listened to, away from the screen's own work.
+public actor ListenedStore {
+    private var last: [URL: Int] = [:]
+
+    public init() {}
+
+    /// `turn` counts up with each save asked for: one that comes late never stands over a newer one.
+    public func save(_ listened: Listened, to url: URL, turn: Int) throws {
+        guard turn >= last[url] ?? turn else { return }
+        last[url] = turn
+        try listened.write(to: url)
+    }
+}
+
 /// Follows one run of playing and says which spans were really played.
 /// A time that is not one step on from the last is a jump, or a stale time from before one: it restarts the run and adds nothing.
 public struct ListeningStretch: Equatable, Sendable {

@@ -130,6 +130,8 @@ public struct PlayLog: Codable, Equatable, Sendable {
 /// One small file a book, beside its place.
 public actor PlayLogStore {
     private let folder: URL
+    /// Books opened while their log was there but could not be read: it is not saved over until it has been, as with places.
+    private var unreadable: Set<UUID> = []
 
     public init(folder: URL) {
         self.folder = folder.appending(path: "PlayLogs")
@@ -139,7 +141,17 @@ public actor PlayLogStore {
         (try? Data(contentsOf: file(book))).flatMap { try? JSONDecoder().decode(PlayLog.self, from: $0) } ?? PlayLog()
     }
 
+    /// The log for the player, which goes on with it and saves it.
+    public func logToOpen(for book: UUID) -> PlayLog {
+        switch SavedFile.read(PlayLog.self, from: file(book)) {
+        case .kept(let log): unreadable.remove(book); return log
+        case .missing: unreadable.remove(book); return PlayLog()
+        case .unreadable: unreadable.insert(book); return PlayLog()
+        }
+    }
+
     public func save(_ log: PlayLog, for book: UUID) throws {
+        guard !unreadable.contains(book) else { throw SavedFileUnreadable(file(book)) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try JSONEncoder().encode(log).write(to: file(book), options: .atomic)
     }

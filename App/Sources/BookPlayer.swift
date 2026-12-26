@@ -87,6 +87,14 @@ enum SleepLength: Equatable {
     /// The book whose audio the player holds. Not yet the open one while its files are put together.
     @ObservationIgnored private var loaded: UUID?
     @ObservationIgnored private var watching: NSKeyValueObservation?
+    /// Kept as long as the player: AVPlayer asks for that.
+    @ObservationIgnored private var ticking: Any?
+    @ObservationIgnored private let listenedStore = ListenedStore()
+    /// Counts the saves asked for, so the latest is the one kept.
+    @ObservationIgnored private var saveTurn = 0
+    @ObservationIgnored private var saves = Spaced(every: .seconds(5))
+    /// What could not be saved last time, so a full phone is said once and not every five seconds.
+    @ObservationIgnored private var notSaved: Set<String> = []
     @ObservationIgnored private var heard: [ClosedRange<Double>] = []
     @ObservationIgnored private var jumps = Jumps()
     @ObservationIgnored private var fading: Task<Void, Never>?
@@ -122,8 +130,14 @@ enum SleepLength: Equatable {
         let whole = AVMutableComposition()
         guard let track = whole.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
         var at = CMTime.zero, missing = 0
-        for file in book.files {
-            let asset = AVURLAsset(url: folder.appending(path: file.name), options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        // A few at a time: a book of a hundred files opens in a third of the time. They are joined in their own order.
+        let assets = await inOrder(book.files.map { folder.appending(path: $0.name) }, atMost: 8) { url in
+            let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            _ = try? await asset.loadTracks(withMediaType: .audio).first?.load(.timeRange)
+            return asset
+        }
+        for asset in assets {
+            // Loaded above, so nothing is read again here.
             guard let source = try? await asset.loadTracks(withMediaType: .audio).first, let range = try? await source.load(.timeRange),
                   (try? track.insertTimeRange(range, of: source, at: at)) != nil else { missing += 1; continue }
             at = at + range.duration
@@ -138,7 +152,7 @@ enum SleepLength: Equatable {
         self.playLogs = playLogs
         self.log = log
         Self.current = self
-        player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 2), queue: .main) { time in
+        ticking = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 2), queue: .main) { time in
             let seconds = time.seconds
             MainActor.assumeIsolated { Self.current?.reached(seconds) }
         }
@@ -190,7 +204,7 @@ enum SleepLength: Equatable {
         // waits (a pause's, or the periodic one) then finds the old book with its own records and writes them to its own folder.
         let book = await onWillOpen(book)
         let saved = await places.placeToOpen(for: book.id)
-        var kept = await playLogs.log(for: book.id)
+        var kept = await playLogs.logToOpen(for: book.id)
         // A stretch left open when the app was last stopped ends where it was last seen.
         if let open = kept.open { kept.stopped(at: open.to, now: open.ended) }
         kept.prune(now: .now)
@@ -206,6 +220,9 @@ enum SleepLength: Equatable {
             // What may still be there is not written over.
             writable = found == .missing
         }
+        // Drawn away from the screen's own work: a large cover takes a moment.
+        let coverFile = library.folder(for: book.id).appending(path: "cover.jpg")
+        let cover = await Task.detached { CoverPicture.read(coverFile) }.value
         guard openings.isWanted(book.id) else { return false }
         // Nothing is heard again of the one before.
         onWillJump()
@@ -226,7 +243,7 @@ enum SleepLength: Equatable {
         stretch = ListeningStretch()
         speed = book.speed ?? Settings.defaultSpeed
         sleep(nil)
-        artwork = CoverPicture.read(library.folder(for: book.id).appending(path: "cover.jpg")).map { Self.artwork(UIImage(cgImage: $0)) }
+        artwork = cover.map { Self.artwork(UIImage(cgImage: $0)) }
         guard let item = await item(for: book) else { wish.clear(); onOpen(book); return true }
         item.audioTimePitchAlgorithm = .timeDomain
         sound = Settings.sounds.sound(for: book)
@@ -277,7 +294,7 @@ enum SleepLength: Equatable {
         soundScope = choices.scope(for: book)
         let own = book.sound
         Task {
-            try? await library.update(book.id) { $0.sound = own }
+            await saving("book") { try await self.library.update(book.id) { $0.sound = own } }
             await log.write("sound", ["preset": new.preset.rawValue, "for": scope.rawValue])
             onChange()
         }
@@ -299,7 +316,7 @@ enum SleepLength: Equatable {
         book.markButton = size
         self.book = book
         Task {
-            try? await library.update(book.id) { $0.markButton = size }
+            await saving("book") { try await self.library.update(book.id) { $0.markButton = size } }
             await log.write("mark button", ["for": "book", "size": size.rawValue])
             onChange()
         }
@@ -318,7 +335,7 @@ enum SleepLength: Equatable {
         book.readsAlong = readsAlong
         self.book = book
         Task {
-            try? await library.update(book.id) { $0.text = file; $0.readsAlong = readsAlong }
+            await saving("book") { try await self.library.update(book.id) { $0.text = file; $0.readsAlong = readsAlong } }
             onChange()
         }
     }
@@ -330,7 +347,7 @@ enum SleepLength: Equatable {
         self.book = book
         SoundTap.changed(player.currentItem, state: SoundState(sound: sound, evens: evens, louder: Settings.louder), log: log)
         Task {
-            try? await library.update(book.id) { $0.evenVolume = own }
+            await saving("book") { try await self.library.update(book.id) { $0.evenVolume = own } }
             await log.write("even volume", ["for": "book", "set": own.map { $0 ? "on" : "off" } ?? "as all books"])
             onChange()
         }
@@ -365,7 +382,7 @@ enum SleepLength: Equatable {
         player.playImmediately(atRate: Float(speed))
         let from = place
         Task {
-            try? await library.update(book.id) { $0.played(from: from) }
+            await saving("book") { try await self.library.update(book.id) { $0.played(from: from) } }
             onChange()
         }
     }
@@ -489,7 +506,7 @@ enum SleepLength: Equatable {
         if forAllBooks { Settings.defaultSpeed = speed }
         let speed = speed
         Task {
-            try? await library.update(book.id) { $0.speed = speed }
+            await saving("book") { try await self.library.update(book.id) { $0.speed = speed } }
             onChange()
         }
         showNowPlaying()
@@ -518,14 +535,29 @@ enum SleepLength: Equatable {
     func save() async {
         // Only the records that are this book's: never another book's, should a save come between a book and its records.
         guard let book, recordsFor == book.id else { return }
-        // Taken before the first wait, so a book opened meanwhile never gets this one's log.
+        // All taken before the first wait, so a book opened meanwhile never gets this one's.
         playLog.prune(now: .now)
-        let kept = playLog
-        let record = listened
-        let listenedFile = library.folder(for: book.id).appending(path: Listened.fileName)
-        if listenedWritable { try? record.write(to: listenedFile) }
-        try? await places.save(Place(seconds: place, heard: heard, saved: isPlaying ? .now : pausedAt), for: book.id)
-        try? await playLogs.save(kept, for: book.id)
+        saveTurn += 1
+        let turn = saveTurn, kept = playLog, record = listened, writable = listenedWritable
+        let now = Place(seconds: place, heard: heard, saved: isPlaying ? .now : pausedAt)
+        let file = library.folder(for: book.id).appending(path: Listened.fileName)
+        // The place first: it is what the listener would miss most.
+        await saving("place") { try await self.places.save(now, for: book.id) }
+        if writable { await saving("listened") { try await self.listenedStore.save(record, to: file, turn: turn) } }
+        await saving("play log") { try await self.playLogs.save(kept, for: book.id) }
+    }
+
+    /// Saves something, and logs it when that fails.
+    private func saving(_ what: String, _ save: () async throws -> Void) async {
+        do {
+            try await save()
+            notSaved.remove(what)
+        } catch {
+            guard notSaved.insert(what).inserted else { return }
+            // Without the path, which names nothing the log needs.
+            let why = error as NSError
+            await log.write("not saved", ["what": what, "why": "\(why.domain) \(why.code)"])
+        }
     }
 
     /// Counts the stretch played so far and ends it. A jump or skip ends one; what it passes over is never added.
@@ -554,7 +586,7 @@ enum SleepLength: Equatable {
         hear(seconds, in: &heard)
         playLog.reached(seconds, now: .now)
         if let span = stretch.reached(seconds, speed: speed) { listened.add(from: span.lowerBound, to: span.upperBound) }
-        if Int(seconds * 2) % 10 == 0 { Task { await save() } }
+        if saves.isDue(at: .now) { Task { await save() } }
         if chapter != chapterBefore {
             // The chapter-end timer stops at the join, not a moment into the next chapter.
             if sleepLength == .chapterEnd { stopForSleep(); return }
@@ -580,7 +612,7 @@ enum SleepLength: Equatable {
         guard let book else { return }
         pause()
         Task {
-            try? await library.update(book.id) { $0.setFinished(true) }
+            await saving("book") { try await self.library.update(book.id) { $0.setFinished(true) } }
             await log.write("book finished")
             onChange()
             onFinish(book)
@@ -629,8 +661,12 @@ enum SleepLength: Equatable {
         MPRemoteCommandCenter.shared().changePlaybackPositionCommand.isEnabled = connected
     }
     private static var carIsConnected = false
+    private static var listens = false
 
+    /// Once only: everything here goes to the current player, so a second one made would have each press done twice.
     private func listenToTheSystem() {
+        guard !Self.listens else { return }
+        Self.listens = true
         let remote = MPRemoteCommandCenter.shared(), log = log
         func on(_ command: MPRemoteCommand, _ name: String, _ action: @escaping @MainActor @Sendable (BookPlayer, Date) -> Void) {
             command.addTarget { @Sendable _ in
@@ -649,8 +685,7 @@ enum SleepLength: Equatable {
         on(remote.previousTrackCommand, "previous") { player, _ in player.previousChapter() }
         on(remote.skipForwardCommand, "forward") { player, _ in player.skip(Settings.skipForward, why: "remote forward") }
         on(remote.skipBackwardCommand, "back") { player, _ in player.skip(-Settings.skipBack, why: "remote back") }
-        remote.skipForwardCommand.preferredIntervals = [NSNumber(value: UserDefaults.standard.double(forKey: "skipForward"))]
-        remote.skipBackwardCommand.preferredIntervals = [NSNumber(value: UserDefaults.standard.double(forKey: "skipBack"))]
+        settingsChanged()
         // A bar dragged on the phone's lock screen once moved a paused book hours back without the listener knowing.
         // iOS sends the car's bar and the lock screen's the same way, so dragging is allowed only while CarPlay is connected.
         remote.changePlaybackPositionCommand.addTarget { @Sendable event in
