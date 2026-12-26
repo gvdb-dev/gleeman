@@ -24,6 +24,8 @@ import XCTest
         button("Mark").tap()
         see(app.staticTexts["Your first mark"], "the first mark's sheet", within: 20)
         picture("First mark")
+        // Too long for one line on any iPhone: a line's height means its end was cut off.
+        XCTAssertGreaterThan(app.staticTexts["Gleeman kept the last half minute. Playing carries on."].frame.height, 30, "All of what was kept is said")
         button("Got it").tap()
         button("Pause").tap()
         leaveThePlayer()

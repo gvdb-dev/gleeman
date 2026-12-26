@@ -160,10 +160,16 @@ struct MarksScreen: View {
                     CoverView(book: book, model: model).frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 7))
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Marks").font(.system(size: 28, weight: .bold)).tracking(-0.5)
-                        HStack(spacing: 4) {
-                            Text(book.title).lineLimit(1)
-                            Text("· \(marks.isEmpty ? "No marks yet" : "\(marks.count) \(marks.count == 1 ? "mark" : "marks")")\(page.new > 0 && !marks.isEmpty ? " · \(page.new) new" : "")").fixedSize().monospacedDigit()
+                        let counts = "\(marks.isEmpty ? "No marks yet" : "\(marks.count) \(marks.count == 1 ? "mark" : "marks")")\(page.new > 0 && !marks.isEmpty ? " · \(page.new) new" : "")"
+                        // On one line when both fit. If not, the counts go beneath, so the title is not cut to nothing.
+                        ViewThatFits(in: .horizontal) {
+                            Text("\(book.title) · \(counts)").lineLimit(1)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(book.title).lineLimit(1)
+                                Text(counts).lineLimit(1)
+                            }
                         }
+                        .monospacedDigit()
                         .font(.system(size: 14)).foregroundStyle(.secondary)
                     }
                     Spacer()

@@ -63,6 +63,9 @@ import XCTest
         button(startingWith: "Marks, ").tap()
         see(app.staticTexts["Marks"], "the marks")
         picture("Marks")
+        let names = app.staticTexts.matching(identifier: "Walden").allElementsBoundByIndex.filter { $0.isHittable }
+        XCTAssertFalse(names.isEmpty, "The book is named")
+        for name in names { XCTAssertGreaterThan(name.frame.width, 30, "The book's name is not cut to dots") }
         button("Close").tap()
 
         app.terminate()

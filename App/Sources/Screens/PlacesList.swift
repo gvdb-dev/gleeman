@@ -22,7 +22,8 @@ struct PlaceRow: View {
                     .background(visit.quiet ? Color(red: 0.27, green: 0.25, blue: 0.48).opacity(0.14) : Theme.field, in: .rect(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
-                    Text(detail).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                    // Two lines when it must: the length comes last, and is what a small iPhone would cut off.
+                    Text(detail).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
                 .monospacedDigit()
                 Spacer(minLength: 6)
