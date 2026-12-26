@@ -100,6 +100,11 @@ public func series(of book: Book, in books: [Book]) -> Series? {
     return group.count > 1 ? Series(name: name, books: inOrder(group)) : nil
 }
 
+/// The books of each series, by the name it is known by, in order: for asking about many books.
+func allSeries(_ books: [Book]) -> [String: [Book]] {
+    Dictionary(grouping: books.filter { !seriesKey($0.series ?? "").isEmpty }) { seriesKey($0.series ?? "") }.filter { $0.value.count > 1 }.mapValues(inOrder)
+}
+
 /// The next book of the same series that is here and not finished.
 public func next(after book: Book, in books: [Book]) -> Book? {
     guard let all = series(of: book, in: books)?.books, let index = all.firstIndex(where: { $0.id == book.id }) else { return nil }

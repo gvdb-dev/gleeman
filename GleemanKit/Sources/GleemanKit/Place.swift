@@ -29,6 +29,25 @@ public actor PlaceStore {
         return Place(saved: .distantPast)
     }
 
+    /// How far into each of these books the listener is. For the whole library at once: a file is read only when it has changed.
+    public func seconds(for books: [UUID]) -> [UUID: Double] {
+        var changed: [UUID: Date] = [:]
+        for url in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+            guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else { continue }
+            changed[id] = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        }
+        var all: [UUID: Double] = [:]
+        for id in books {
+            guard let date = changed[id] else { all[id] = 0; continue }
+            if let known = known[id], known.changed == date { all[id] = known.seconds; continue }
+            let seconds = place(for: id).seconds
+            known[id] = (date, seconds)
+            all[id] = seconds
+        }
+        return all
+    }
+    private var known: [UUID: (changed: Date, seconds: Double)] = [:]
+
     /// The place to open a book at, for the player. One that cannot be read is begun at the start and not saved over.
     public func placeToOpen(for book: UUID) -> Place {
         switch SavedFile.read(Place.self, from: file(book)) {

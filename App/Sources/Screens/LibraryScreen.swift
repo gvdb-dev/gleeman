@@ -38,9 +38,6 @@ struct LibraryScreen: View {
         }
         .sheet(isPresented: $settings) { SettingsScreen(model: model) }
         .sheet(isPresented: $adding) { AddBooksScreen(model: model) }
-        .sheet(isPresented: .init(get: { model.textSheet != nil && !model.showingCover }, set: { if !$0 { model.textSheet = nil } })) {
-            if let book = model.books.first(where: { $0.id == model.textSheet }) { TextSheet(model: model, book: book) }
-        }
         .confirmationDialog("Remove \u{201C}\(removing?.title ?? "")\u{201D} from \(removing?.link == nil ? "this iPhone" : "the library")?", isPresented: .init(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let book = removing { Task { await model.remove(book) } } }
         } message: {
@@ -100,7 +97,7 @@ struct LibraryScreen: View {
                 .padding(.top, 10).padding(.bottom, 22)
                 if query.trimmingCharacters(in: .whitespaces).isEmpty {
                     if let sample = model.sampleBook, model.books.count > 1 { SampleCard(model: model, sample: sample) }
-                    shelf
+                    ContinueShelf(model: model, removing: $removing)
                     MarksCard(model: model)
                     HStack(spacing: 8) {
                         Text("All books").font(.system(size: 20, weight: .bold))
@@ -209,12 +206,112 @@ struct LibraryScreen: View {
         .accessibilityLabel("\(series.name), series, \(series.books.count) books")
     }
 
-    /// Books begun and not finished, the last played first.
-    private var begun: [Book] {
-        inProgress(model.books)
+    /// Beside the sample while it is the only book: the way to one's own.
+    private var addYours: some View {
+        Button { adding = true } label: {
+            // As big as a cover, at the top of its row like the covers.
+            RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    VStack(spacing: 6) {
+                        Image(systemName: "plus").font(.system(size: 24, weight: .light))
+                        Text("Add your books").font(.system(size: 14))
+                    }
+                    .foregroundStyle(.secondary)
+                }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    @ViewBuilder private var shelf: some View {
+    private func tile(_ book: Book) -> some View {
+        // A book that is not on this phone is faded, so that what plays without a connection stands out.
+        let away = model.away.contains(book.id)
+        return Button { model.showPage(book) } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                CoverView(book: book, model: model).faded(away).clipShape(.rect(cornerRadius: 10))
+                    .overlay(alignment: .bottomTrailing) { PlaceRing(model: model, book: book).padding(7) }
+                    .overlay(alignment: .bottomLeading) {
+                        if book.sample == true {
+                            Text("SAMPLE").font(.system(size: 11, weight: .bold)).tracking(0.3).padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(.white.opacity(0.9), in: .rect(cornerRadius: 8)).foregroundStyle(.black).padding(10)
+                        }
+                    }
+                    .shadow(color: .black.opacity(away ? 0.1 : 0.22), radius: 10, y: 8)
+                Text(book.title).font(.system(size: 15, weight: .semibold)).lineLimit(1).padding(.top, 9)
+                Text(model.whereLine(book) ?? [book.author, model.seriesLine(book, numberFirst: false)?.replacingOccurrences(of: " · Book", with: ", Book")].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 13)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { BookMenu(model: model, book: book, removing: $removing) }
+        .accessibilityLabel("\(book.title), \(book.author)\(model.whereLine(book).map { ", \($0)" } ?? "")")
+        // Over the cover's corner and outside the book's own button, so a tap on the cloud fetches and does not open.
+        .overlay(alignment: .topTrailing) { CloudMark(model: model, book: book).padding(1) }
+    }
+
+    private var results: some View {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        // A series whose name matches comes first, then its books in order, then everything else that matches.
+        let named: [Series] = GleemanKit.shelf(model.books).compactMap { if case .series(let series) = $0, series.name.localizedCaseInsensitiveContains(q) { series } else { nil } }
+        let inNamed = Set(named.flatMap { $0.books.map(\.id) })
+        let found: [(Book, String)] = model.books.filter { !inNamed.contains($0.id) }.compactMap { book in
+            if book.title.localizedCaseInsensitiveContains(q) { return (book, book.author) }
+            if book.author.localizedCaseInsensitiveContains(q) { return (book, book.author) }
+            if book.narrator.localizedCaseInsensitiveContains(q) { return (book, "Narrated by \(book.narrator)") }
+            if let series = book.series, series.localizedCaseInsensitiveContains(q) { return (book, model.seriesLine(book, numberFirst: false) ?? series) }
+            return nil
+        }
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            if found.isEmpty && named.isEmpty { Text("No book matches \u{201C}\(q)\u{201D}.").foregroundStyle(.secondary).padding(.top, 8) }
+            ForEach(named) { series in
+                Button { searching = false; query = ""; opened = series.name } label: {
+                    row(cover: series.top, title: series.name, line: "Series · \(series.books.count) books", stacked: true)
+                }
+                .buttonStyle(.plain)
+                Divider()
+                ForEach(series.books) { book in
+                    Button { searching = false; model.showPage(book) } label: { row(cover: book, title: book.title, line: model.whereLine(book) ?? model.seriesLine(book, numberFirst: false) ?? book.author) }.buttonStyle(.plain)
+                    Divider()
+                }
+            }
+            ForEach(found, id: \.0.id) { book, line in
+                Button { searching = false; model.showPage(book) } label: { row(cover: book, title: book.title, line: model.whereLine(book) ?? line) }.buttonStyle(.plain)
+                Divider()
+            }
+        }
+    }
+
+    private func row(cover: Book, title: String, line: String, stacked: Bool = false) -> some View {
+        HStack(spacing: 14) {
+            ZStack {
+                if stacked {
+                    RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.22)).frame(width: 44, height: 44).rotationEffect(.degrees(8)).offset(x: 7, y: -6)
+                    RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.38)).frame(width: 44, height: 44).rotationEffect(.degrees(4)).offset(x: 3, y: -3)
+                }
+                CoverView(book: cover, model: model).faded(!stacked && model.away.contains(cover.id)).frame(width: stacked ? 44 : 54, height: stacked ? 44 : 54).clipShape(.rect(cornerRadius: 6)).offset(x: stacked ? -4 : 0, y: stacked ? 4 : 0)
+            }
+            .frame(width: 54, height: 54)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 16.5, weight: .semibold)).lineLimit(1)
+                Text(line).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 9).contentShape(.rect)
+    }
+}
+
+// A view of its own, as is the ring on a cover: they follow the place while a book plays, and nothing else is drawn or sorted again for that.
+
+/// Books begun and not finished, the last played first.
+private struct ContinueShelf: View {
+    let model: Model
+    @Binding var removing: Book?
+
+    var body: some View {
+        let begun = inProgress(model.books)
         if let first = begun.first {
             Text("Continue").font(.system(size: 20, weight: .bold)).padding(.bottom, 12)
             let seconds = model.seconds(into: first), index = chapterIndex(at: seconds, in: first.chapters)
@@ -271,53 +368,15 @@ struct LibraryScreen: View {
             Color.clear.frame(height: 26)
         }
     }
+}
 
-    /// Beside the sample while it is the only book: the way to one's own.
-    private var addYours: some View {
-        Button { adding = true } label: {
-            // As big as a cover, at the top of its row like the covers.
-            RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    VStack(spacing: 6) {
-                        Image(systemName: "plus").font(.system(size: 24, weight: .light))
-                        Text("Add your books").font(.system(size: 14))
-                    }
-                    .foregroundStyle(.secondary)
-                }
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .frame(maxHeight: .infinity, alignment: .top)
-    }
+/// How far into a book the listener is, on its cover.
+private struct PlaceRing: View {
+    let model: Model
+    let book: Book
 
-    private func tile(_ book: Book) -> some View {
-        // A book that is not on this phone is faded, so that what plays without a connection stands out.
-        let away = model.away.contains(book.id)
-        return Button { model.showPage(book) } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                CoverView(book: book, model: model).faded(away).clipShape(.rect(cornerRadius: 10))
-                    .overlay(alignment: .bottomTrailing) { ring(model.fraction(of: book)).padding(7) }
-                    .overlay(alignment: .bottomLeading) {
-                        if book.sample == true {
-                            Text("SAMPLE").font(.system(size: 11, weight: .bold)).tracking(0.3).padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(.white.opacity(0.9), in: .rect(cornerRadius: 8)).foregroundStyle(.black).padding(10)
-                        }
-                    }
-                    .shadow(color: .black.opacity(away ? 0.1 : 0.22), radius: 10, y: 8)
-                Text(book.title).font(.system(size: 15, weight: .semibold)).lineLimit(1).padding(.top, 9)
-                Text(model.whereLine(book) ?? [book.author, model.seriesLine(book, numberFirst: false)?.replacingOccurrences(of: " · Book", with: ", Book")].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 13)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .contextMenu { BookMenu(model: model, book: book, removing: $removing) }
-        .accessibilityLabel("\(book.title), \(book.author)\(model.whereLine(book).map { ", \($0)" } ?? "")")
-        // Over the cover's corner and outside the book's own button, so a tap on the cloud fetches and does not open.
-        .overlay(alignment: .topTrailing) { CloudMark(model: model, book: book).padding(1) }
-    }
-
-    @ViewBuilder private func ring(_ fraction: Double) -> some View {
+    var body: some View {
+        let fraction = model.fraction(of: book)
         if fraction >= 1 {
             Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.white).frame(width: 30, height: 30).background(.black.opacity(0.55), in: .circle)
         } else if fraction > 0.005 {
@@ -327,57 +386,6 @@ struct LibraryScreen: View {
             }
             .frame(width: 17, height: 17).frame(width: 30, height: 30).background(.black.opacity(0.55), in: .circle)
         }
-    }
-
-    private var results: some View {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        // A series whose name matches comes first, then its books in order, then everything else that matches.
-        let named: [Series] = GleemanKit.shelf(model.books).compactMap { if case .series(let series) = $0, series.name.localizedCaseInsensitiveContains(q) { series } else { nil } }
-        let inNamed = Set(named.flatMap { $0.books.map(\.id) })
-        let found: [(Book, String)] = model.books.filter { !inNamed.contains($0.id) }.compactMap { book in
-            if book.title.localizedCaseInsensitiveContains(q) { return (book, book.author) }
-            if book.author.localizedCaseInsensitiveContains(q) { return (book, book.author) }
-            if book.narrator.localizedCaseInsensitiveContains(q) { return (book, "Narrated by \(book.narrator)") }
-            if let series = book.series, series.localizedCaseInsensitiveContains(q) { return (book, model.seriesLine(book, numberFirst: false) ?? series) }
-            return nil
-        }
-        return VStack(alignment: .leading, spacing: 0) {
-            if found.isEmpty && named.isEmpty { Text("No book matches \u{201C}\(q)\u{201D}.").foregroundStyle(.secondary).padding(.top, 8) }
-            ForEach(named) { series in
-                Button { searching = false; query = ""; opened = series.name } label: {
-                    row(cover: series.top, title: series.name, line: "Series · \(series.books.count) books", stacked: true)
-                }
-                .buttonStyle(.plain)
-                Divider()
-                ForEach(series.books) { book in
-                    Button { searching = false; model.showPage(book) } label: { row(cover: book, title: book.title, line: model.whereLine(book) ?? model.seriesLine(book, numberFirst: false) ?? book.author) }.buttonStyle(.plain)
-                    Divider()
-                }
-            }
-            ForEach(found, id: \.0.id) { book, line in
-                Button { searching = false; model.showPage(book) } label: { row(cover: book, title: book.title, line: model.whereLine(book) ?? line) }.buttonStyle(.plain)
-                Divider()
-            }
-        }
-    }
-
-    private func row(cover: Book, title: String, line: String, stacked: Bool = false) -> some View {
-        HStack(spacing: 14) {
-            ZStack {
-                if stacked {
-                    RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.22)).frame(width: 44, height: 44).rotationEffect(.degrees(8)).offset(x: 7, y: -6)
-                    RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.38)).frame(width: 44, height: 44).rotationEffect(.degrees(4)).offset(x: 3, y: -3)
-                }
-                CoverView(book: cover, model: model).faded(!stacked && model.away.contains(cover.id)).frame(width: stacked ? 44 : 54, height: stacked ? 44 : 54).clipShape(.rect(cornerRadius: 6)).offset(x: stacked ? -4 : 0, y: stacked ? 4 : 0)
-            }
-            .frame(width: 54, height: 54)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 16.5, weight: .semibold)).lineLimit(1)
-                Text(line).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 9).contentShape(.rect)
     }
 }
 

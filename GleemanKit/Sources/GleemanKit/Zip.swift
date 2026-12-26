@@ -59,13 +59,13 @@ public struct ZipFile: Sendable {
         guard entry.header + 30 <= bytes.count, Self.number(bytes, entry.header, 4) == 0x0403_4B50 else { throw ZipFailure("The zip file is damaged.") }
         let start = entry.header + 30 + Self.number(bytes, entry.header + 26, 2) + Self.number(bytes, entry.header + 28, 2)
         guard start + entry.packed <= bytes.count else { throw ZipFailure("The zip file is damaged.") }
+        // What the file says of itself. No page of a book is this large; a file made to fill the memory is.
+        guard entry.size <= Self.largest, entry.packed <= Self.largest else { throw ZipFailure("\(name) is too large to be part of a book.") }
         let packed = bytes.subdata(in: start..<start + entry.packed)
         switch entry.method {
         case 0: return packed
         case 8:
             guard entry.size > 0 else { return Data() }
-            // The size is what the file says of itself. No page of a book is this large; a file made to fill the memory is.
-            guard entry.size <= Self.largest else { throw ZipFailure("\(name) is too large to be part of a book.") }
             var out = Data(count: entry.size)
             let written = out.withUnsafeMutableBytes { target in
                 packed.withUnsafeBytes { source in

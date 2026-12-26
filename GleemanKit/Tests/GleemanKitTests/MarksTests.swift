@@ -197,6 +197,19 @@ struct MarkWordsTests {
         #expect(markEnd(pressed: 92, words: []) == 92)
     }
 
+    @Test func aFileThatCannotBeReadDoesNotKeepTheBinOfTheOthers() async throws {
+        let folder = try emptyFolder(), store = MarkStore(folder: folder), start = Date(timeIntervalSince1970: 0)
+        var books: [UUID] = []
+        for _ in 0..<6 {
+            let book = UUID(), mark = try await store.press(book: book, place: 100, at: start).mark
+            try await store.bin(mark.id, in: book, at: start)
+            books.append(book)
+        }
+        for _ in 0..<3 { try Data("{".utf8).write(to: folder.appending(path: "Marks/\(UUID().uuidString).json")) }
+        try await store.emptyBin(now: start.addingTimeInterval(31 * 86_400))
+        for book in books { #expect(try await store.binned(for: book).isEmpty) }
+    }
+
     @Test func forgettingABookTakesAllItsMarks() async throws {
         let store = MarkStore(folder: try emptyFolder()), book = UUID(), other = UUID()
         _ = try await store.press(book: book, place: 100, at: .now)

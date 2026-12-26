@@ -8,6 +8,11 @@ import UIKit
     private let continuing = CPListTemplate(title: "Continue", sections: [])
     private let library = CPListTemplate(title: "Library", sections: [])
     private var chapters: CPListTemplate?
+    /// The covers as the car shows them, each drawn once, and the rows that wait for theirs.
+    private var pictures: [UUID: (title: String, picture: UIImage)] = [:]
+    private var picturesOf = 0
+    private var waiting: [(item: CPListItem, book: Book)] = []
+    private var drawing: Task<Void, Never>?
     /// Whether Now Playing has been shown since the car connected.
     private var shown = false
 
@@ -20,7 +25,8 @@ import UIKit
         now.isUpNextButtonEnabled = true
         now.upNextTitle = "Chapters"
         fill()
-        watch()
+        watchBooks()
+        watchPlaying()
         shown = false
         interface.setRootTemplate(CPTabBarTemplate(templates: [continuing, library]), animated: false) { [weak self] _, _ in self?.openOnTheBook() }
         BookPlayer.carConnected(true)
@@ -31,6 +37,9 @@ import UIKit
         CPNowPlayingTemplate.shared.remove(self)
         self.interface = nil
         chapters = nil
+        drawing?.cancel()
+        waiting = []
+        pictures = [:]
         BookPlayer.carConnected(false)
         Task { await Model.shared?.log.write("car disconnected") }
     }
@@ -41,16 +50,32 @@ import UIKit
         showNowPlaying()
     }
 
-    /// Fills the screens again whenever something they show changes.
-    private func watch() {
+    /// Fills the screens again whenever the books they show change.
+    private func watchBooks() {
         guard interface != nil, let model = Model.shared else { return }
         withObservationTracking {
-            _ = (model.books, model.away, model.progress, model.openMarks, model.player.chapterNow, model.player.speed, model.player.sleepLength, model.player.book?.id)
+            _ = (model.books, model.away, model.progress, model.player.book?.id)
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.fill()
                 self?.openOnTheBook()
-                self?.watch()
+                self?.watchBooks()
+            }
+        }
+    }
+
+    /// A new chapter, a mark, the speed or the timer change only what is about the open book, not the whole library.
+    private func watchPlaying() {
+        guard interface != nil, let model = Model.shared else { return }
+        withObservationTracking {
+            _ = (model.openMarks, model.player.chapterNow, model.player.speed, model.player.sleepLength)
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.interface != nil else { return }
+                self.fillContinuing(model)
+                self.fillPlaying(model)
+                self.draw(model)
+                self.watchPlaying()
             }
         }
     }
@@ -62,16 +87,14 @@ import UIKit
             list.emptyViewTitleVariants = [none ? "No books on this iPhone" : "No books yet"]
             list.emptyViewSubtitleVariants = [none ? "Fetch books on your iPhone first." : "Add books on your iPhone."]
         }
-        continuing.updateSections([CPListSection(items: inProgress(books).map { book in
-            let item = row(book, line: continueLine(book, place: model.seconds(into: book), speed: model.speed(of: book)), model)
-            item.playbackProgress = model.fraction(of: book)
-            return item
-        })])
-        library.updateSections([CPListSection(items: shelf(books.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }).map { item in
+        fillContinuing(model)
+        let most = CPListTemplate.maximumItemCount
+        library.updateSections([CPListSection(items: shelf(books.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }).prefix(most).map { item in
             switch item {
             case .book(let book): return row(book, line: carLibraryLine(item), model)
             case .series(let series):
                 let row = CPListItem(text: series.name, detailText: carLibraryLine(item), image: picture(series.top, model), accessoryImage: nil, accessoryType: .disclosureIndicator)
+                if row.image == nil { waiting.append((row, series.top)) }
                 row.handler = { [weak self] _, done in
                     self?.show(series)
                     done()
@@ -79,12 +102,41 @@ import UIKit
                 return row
             }
         })])
+        fillPlaying(model)
+        draw(model)
+    }
+
+    private func fillPlaying(_ model: Model) {
         if let chapters, let book = model.player.book { chapters.updateSections([chapterSection(book, model)]) }
         buttons(model)
     }
 
+    private func fillContinuing(_ model: Model) {
+        let books = carBooks(model.books, away: model.away)
+        continuing.updateSections([CPListSection(items: inProgress(books).prefix(CPListTemplate.maximumItemCount).map { book in
+            let item = row(book, line: continueLine(book, place: model.seconds(into: book), speed: model.speed(of: book)), model)
+            item.playbackProgress = model.fraction(of: book)
+            return item
+        })])
+    }
+
+    /// Draws the covers that rows wait for, one at a time, so that a large library does not hold up the phone.
+    private func draw(_ model: Model) {
+        drawing?.cancel()
+        waiting.removeAll { $0.item.image != nil }
+        guard !waiting.isEmpty else { return }
+        drawing = Task { [weak self] in
+            while let self, !Task.isCancelled, !self.waiting.isEmpty {
+                let next = self.waiting.removeFirst()
+                next.item.setImage(self.picture(next.book, model) ?? self.drawn(next.book, model))
+                await Task.yield()
+            }
+        }
+    }
+
     private func row(_ book: Book, line: String, _ model: Model) -> CPListItem {
         let item = CPListItem(text: book.title, detailText: line, image: picture(book, model), accessoryImage: nil, accessoryType: .none)
+        if item.image == nil { waiting.append((item, book)) }
         item.isPlaying = model.player.book?.id == book.id && model.player.isPlaying
         item.handler = { [weak self] _, done in
             Task { @MainActor in
@@ -96,11 +148,20 @@ import UIKit
         return item
     }
 
-    /// The cover, filling a square. A book without one gets a plain cover in its own colour with its title.
+    /// The picture of a book's cover, if it has been drawn.
     private func picture(_ book: Book, _ model: Model) -> UIImage? {
+        if picturesOf != model.coversChanged {
+            picturesOf = model.coversChanged
+            pictures = [:]
+        }
+        return pictures[book.id].flatMap { $0.title == book.title ? $0.picture : nil }
+    }
+
+    /// The cover, filling a square. A book without one gets a plain cover in its own colour with its title.
+    private func drawn(_ book: Book, _ model: Model) -> UIImage {
         let size = CPListItem.maximumImageSize
-        let cover = model.cover(for: book)
-        return UIGraphicsImageRenderer(size: size).image { context in
+        let cover = model.cover(for: book, .row)
+        let picture = UIGraphicsImageRenderer(size: size).image { context in
             if let cover, cover.size.width > 0, cover.size.height > 0 {
                 let scale = max(size.width / cover.size.width, size.height / cover.size.height)
                 let fitted = CGSize(width: cover.size.width * scale, height: cover.size.height * scale)
@@ -116,6 +177,8 @@ import UIKit
                                               withAttributes: [.font: font, .foregroundColor: UIColor.white])
             }
         }
+        pictures[book.id] = (book.title, picture)
+        return picture
     }
 
     private func show(_ series: Series) {
@@ -124,6 +187,7 @@ import UIKit
             row(book, line: book.seriesNumber.map { "Book \(numberWords($0))" } ?? book.author, model)
         })])
         interface?.pushTemplate(list, animated: true, completion: nil)
+        draw(model)
     }
 
     private func showNowPlaying() {

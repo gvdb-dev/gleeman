@@ -122,6 +122,15 @@ struct BookTextTests {
         #expect(text.words.contains("deliberately"))
     }
 
+    /// Each note's number copied the whole book so far: a thousand of them took most of a minute.
+    @Test func aBookWithThousandsOfNotesIsReadAtOnce() {
+        let page = Data(String(repeating: "<p>It\u{2019}s a book of many notes, and this is a line of it that goes on a while.<sup>1</sup> The 4<sup>th</sup>.</p>", count: 4_000).utf8)
+        var text = "", length = 0
+        let took = ContinuousClock().measure { Markup.read(page, into: &text, length: &length) { _, _ in } }
+        #expect(length == text.utf16.count && text.hasSuffix("goes on a while. The 4th.\n"))
+        #expect(took < .seconds(10))
+    }
+
     @Test func footnoteNumbersAndFootnotesAreLeftOut() throws {
         let body = "<p>I lived alone<sup><a href=\"#n1\">1</a></sup> in the woods.<a epub:type=\"noteref\" href=\"#n2\">[2]</a> It was the 4<sup>th</sup> of July<sup>*</sup>.</p>"
             + "<aside epub:type=\"footnote\" id=\"n1\"><p>A note nobody reads aloud.</p></aside><p>The next day I began.<a role=\"doc-noteref\" href=\"#n3\">3</a></p>"

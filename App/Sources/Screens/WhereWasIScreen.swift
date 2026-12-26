@@ -144,15 +144,17 @@ struct WhereWasIScreen: View {
     private func items(_ catchUp: CatchUp) -> (heard: [Item], ahead: [Item]) {
         let place = model.comeback.place, chapters = book.chapters
         let now = chapterIndex(at: place, in: chapters)
-        func end(_ i: Int) -> Double { i + 1 < chapters.count ? chapters[i + 1].start : book.duration }
         let marks = model.openMarks.filter { $0.pressed < place }
         let firstCue = catchUp.cues.first.map { chapterIndex(at: $0.scene.lastLineStart, in: chapters) }
+        // Sorted into their chapters once, as a long book can have hundreds of both.
+        let cues = Dictionary(grouping: catchUp.cues) { chapterIndex(at: $0.scene.lastLineStart, in: chapters) }
+        let marked = Dictionary(grouping: marks) { chapterIndex(at: $0.pressed, in: chapters) }
         var heard: [Item] = []
         for i in 0...max(0, min(now, chapters.count - 1)) where !chapters.isEmpty {
             if i == firstCue, i > 0 { heard.append(.label) }
             heard.append(.chapter(i, old: i < (firstCue ?? now), ahead: false))
-            var inside: [(Double, Item)] = catchUp.cues.filter { $0.scene.lastLineStart >= chapters[i].start && $0.scene.lastLineStart < end(i) }.map { ($0.scene.lastLineStart, .cue($0)) }
-            inside += marks.filter { $0.pressed >= chapters[i].start && $0.pressed < end(i) }.map { ($0.start, .mark($0)) }
+            var inside: [(Double, Item)] = (cues[i] ?? []).map { ($0.scene.lastLineStart, .cue($0)) }
+            inside += (marked[i] ?? []).map { ($0.start, .mark($0)) }
             heard += inside.sorted { $0.0 < $1.0 }.map(\.1)
         }
         heard.append(.here)

@@ -8,16 +8,23 @@ extension MarkStore {
 }
 
 /// Finding marks by their words, their note, or their book's title or author.
-public enum MarkSearch {
-    public static func find(_ query: String, in marks: [Mark], books: [UUID: Book]) -> [Mark] {
-        let words = fold(query).split(separator: " ").map(String.init)
-        guard !words.isEmpty else { return marks }
-        return marks.filter { mark in
+public struct MarkSearch: Sendable {
+    private let marks: [(mark: Mark, folded: String)]
+
+    /// The marks made ready once, so that each letter typed only looks through them.
+    public init(_ marks: [Mark], books: [UUID: Book]) {
+        self.marks = marks.map { mark in
             let book = books[mark.book]
-            let haystack = fold([mark.text, mark.note, book?.title ?? "", book?.author ?? ""].joined(separator: " "))
-            return words.allSatisfy { haystack.contains($0) }
+            return (mark, Self.fold([mark.text, mark.note, book?.title ?? "", book?.author ?? ""].joined(separator: " ")))
         }
     }
+
+    public func find(_ query: String) -> [Mark] {
+        let words = Self.fold(query).split(separator: " ").map(String.init)
+        return marks.filter { one in words.allSatisfy { one.folded.contains($0) } }.map(\.mark)
+    }
+
+    public static func find(_ query: String, in marks: [Mark], books: [UUID: Book]) -> [Mark] { MarkSearch(marks, books: books).find(query) }
 
     /// Lower case, without accents, so "Château" is found as "chateau".
     public static func fold(_ text: String) -> String {
@@ -42,9 +49,11 @@ public enum MarkDays {
 
     /// Marks in the order given, cut where the label changes.
     public static func group(_ marks: [Mark], now: Date, calendar: Calendar = .current) -> [(label: String, marks: [Mark])] {
-        var groups: [(label: String, marks: [Mark])] = []
+        var groups: [(label: String, marks: [Mark])] = [], known: [Date: String] = [:]
         for mark in marks {
-            let label = label(mark.made, now: now, calendar: calendar)
+            // Said once for each day: a formatter is made for it, and there can be thousands of marks.
+            let day = calendar.startOfDay(for: mark.made), label = known[day] ?? label(mark.made, now: now, calendar: calendar)
+            known[day] = label
             if groups.last?.label == label { groups[groups.count - 1].marks.append(mark) } else { groups.append((label, [mark])) }
         }
         return groups
@@ -79,7 +88,7 @@ public enum MarkShelf {
 extension Sending {
     /// Several books' marks as one Markdown note: a heading for each book, its chapters under it. Books with nothing to send are left out.
     public static func markdown(all books: [(book: Book, marks: [Mark])], zone: TimeZone = .current) -> String {
-        let out = books.map { ($0.book, marks($0.marks)) }.filter { !$0.1.isEmpty }
+        let out = books.map { ($0.book, marks($0.marks)) }.filter { !$0.1.isEmpty }, days = days(zone)
         var lines = ["---", "title: \"Gleeman marks\"", "books: \(out.count)", "highlights: \(out.reduce(0) { $0 + $1.1.count })", "---"]
         for (book, marks) in out {
             let names = authors(book.author)
@@ -92,7 +101,7 @@ extension Sending {
                 lines.append("")
                 if !text.isEmpty { lines += [text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.isEmpty ? ">" : "> " + $0 }.joined(separator: "\n"), ""] }
                 if !note.isEmpty { lines += ["**Note:** " + note.replacingOccurrences(of: "\n", with: "\n\n"), ""] }
-                lines.append([chapter.isEmpty ? clockWords(mark.pressed) : "\(chapter), \(clockWords(mark.pressed))", "Gleeman", day(mark.made, zone: zone)].joined(separator: " \u{00B7} "))
+                lines.append([chapter.isEmpty ? clockWords(mark.pressed) : "\(chapter), \(clockWords(mark.pressed))", "Gleeman", days.string(from: mark.made)].joined(separator: " \u{00B7} "))
             }
         }
         return lines.joined(separator: "\n") + "\n"

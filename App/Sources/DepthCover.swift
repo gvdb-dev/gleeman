@@ -15,6 +15,11 @@ import Vision
 
     func layers(for id: UUID) -> (background: UIImage, figure: UIImage)?? { made[id] }
 
+    func forget(_ id: UUID) {
+        made[id] = nil
+        order.removeAll { $0 == id }
+    }
+
     func make(for id: UUID, from image: UIImage) async {
         guard made[id] == nil, !working.contains(id), let cg = image.cgImage else { return }
         working.insert(id)

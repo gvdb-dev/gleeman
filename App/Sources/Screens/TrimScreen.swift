@@ -16,6 +16,10 @@ struct TrimScreen: View {
     @State private var waiting: Bool
     @State private var fetching = false
     @State private var held: End?
+    /// The end being moved along the strip of seconds.
+    @State private var sliding: End?
+    /// True while a finger moves an end. iOS can take the touch away without saying it ended.
+    @GestureState private var dragging = false
     @State private var hint: String?
     @State private var touched = false
     @State private var saving: Task<Void, Never>?
@@ -69,6 +73,7 @@ struct TrimScreen: View {
         .background(Theme.paper)
         .presentationDragIndicator(.visible)
         .task { await open() }
+        .onChange(of: dragging) { if !dragging { letGo() } }
         .onDisappear {
             replay.stop()
             let saving = saving, touched = touched
@@ -126,11 +131,9 @@ struct TrimScreen: View {
                 .position(x: point.x, y: up ? point.y - 10 : point.y + 10)
             Color.clear.frame(width: 48, height: 52).contentShape(.rect).position(x: point.x, y: up ? point.y - 12 : point.y + 12)
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("trimWords"))
+                    .updating($dragging) { _, dragging, _ in dragging = true }
                     .onChanged { drag(which, to: $0.location, frames: frames) }
-                    .onEnded { _ in
-                        held = nil
-                        moved(which)
-                    })
+                    .onEnded { _ in letGo() })
                 .accessibilityElement()
                 .accessibilityLabel(up ? "Start of mark" : "End of mark")
                 .accessibilityValue(byWord.map { edge(which, of: $0) } ?? "")
@@ -214,8 +217,12 @@ struct TrimScreen: View {
                         Circle().fill(Theme.mark).shadow(color: .black.opacity(0.25), radius: 3, y: 2).frame(width: 18, height: 18).offset(x: at - 9, y: 23)
                         Color.clear.frame(width: 44, height: 64).contentShape(.rect).offset(x: at - 22)
                             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("trimStrip"))
-                                .onChanged { step(which, to: time($0.location.x), say: false) }
-                                .onEnded { _ in moved(which) })
+                                .updating($dragging) { _, dragging, _ in dragging = true }
+                                .onChanged {
+                                    sliding = which
+                                    step(which, to: time($0.location.x), say: false)
+                                }
+                                .onEnded { _ in letGo() })
                     }
                 }
             }
@@ -313,6 +320,13 @@ struct TrimScreen: View {
         waiting = false
     }
 
+    private func letGo() {
+        guard let which = held ?? sliding else { return }
+        held = nil
+        sliding = nil
+        moved(which)
+    }
+
     /// An end has been let go: the mark is saved, that end is played, and more words are asked for if it is near the edge of them.
     private func moved(_ which: End) {
         touched = true
@@ -335,14 +349,16 @@ struct TrimScreen: View {
         let before = saving, id = mark.id, book = book.id, marks = model.marks
         saving = Task {
             await before?.value
-            try? await marks.update(id, in: book) { kept in
-                kept.start = now.start
-                kept.end = now.end
-                kept.text = now.text
-                kept.textFrom = now.textFrom
-                kept.reviewed = now.reviewed
-                kept.trimmed = now.trimmed
-            }
+            do {
+                try await marks.update(id, in: book) { kept in
+                    kept.start = now.start
+                    kept.end = now.end
+                    kept.text = now.text
+                    kept.textFrom = now.textFrom
+                    kept.reviewed = now.reviewed
+                    kept.trimmed = now.trimmed
+                }
+            } catch { hint = "This could not be saved. Check there is a little room on the iPhone." }
         }
     }
 

@@ -127,7 +127,26 @@ struct MarkdownNoteTests {
         let old = "old marks\n\(Sending.line)\nMy own thoughts.\n"
         #expect(Sending.kept("new marks\n", over: old) == "new marks\n\(Sending.line)\nMy own thoughts.\n")
         #expect(Sending.kept("new marks\n", over: nil) == "new marks\n\(Sending.line)\n")
-        #expect(Sending.kept("new marks\n", over: "a note with no line") == "new marks\n\(Sending.line)\n")
+        #expect(Sending.kept("new\n", over: "old\r\n\(Sending.line)\r\nMine.\r\n") == "new\n\(Sending.line)\nMine.\r\n", "saved by an editor on Windows")
+        #expect(Sending.kept("new\n", over: "old\n\(Sending.line) Mine.") == "new\n\(Sending.line)\n Mine.", "written on the line itself")
+    }
+
+    /// VoxCarrel keeps its notes in the same folder under the same names: Gleeman wrote over them and what was written below.
+    @Test func aNoteThatIsNotGleemansIsLeftAlone() {
+        #expect(Sending.onDisk("# Walden\n<!-- VoxCarrel rewrites everything above this line. -->\nMine.") == .others)
+        #expect(Sending.note("new\n", over: .others) == nil)
+        #expect(Sending.onDisk(" \n") == .text(" \n"))
+        #expect(Sending.otherName("Walden highlights.md") == "Walden Gleeman highlights.md")
+    }
+
+    /// The first Emma was removed. The second took its name, and its marks went over what was written under the first's.
+    @Test func aNameOnceGivenIsNeverAnotherBooks() {
+        let one = Book(title: "Emma", author: "Austen", narrator: "", files: [], chapters: [], hasCover: false, added: Date(timeIntervalSince1970: 1))
+        var two = Book(title: "Emma", author: "Austen", narrator: "", files: [], chapters: [], hasCover: false, added: Date(timeIntervalSince1970: 2))
+        let first = Sending.noteNames([one, two]), later = Sending.noteNames([two], before: first)
+        #expect(later[two.id] == first[two.id] && later[one.id] == "Emma highlights.md")
+        two.title = "Persuasion"
+        #expect(Sending.noteNames([two], before: later)[two.id] == "Persuasion highlights.md", "one given another title is called by it")
     }
 
     @Test func plainTextForCopying() {
@@ -176,9 +195,9 @@ struct ChangedMarkTests {
         var one = mark(book, at: 768, "Quiet desperation.")
         let store = SentStore(folder: folder)
         try await store.tell([one])
-        #expect(Readwise.changed([one], said: await store.told()).isEmpty)
+        #expect(try await Readwise.changed([one], said: store.told()).isEmpty)
         one.note = "Yes."
-        #expect(Readwise.changed([one], said: await SentStore(folder: folder).told()).map(\.id) == [one.id])
+        #expect(try await Readwise.changed([one], said: SentStore(folder: folder).told()).map(\.id) == [one.id])
         #expect(Readwise.changed([one], said: [:]).isEmpty)
     }
 
@@ -205,10 +224,23 @@ struct SentTests {
         let one = UUID(), two = UUID()
         try await SentStore(folder: folder).remember([one], to: "readwise")
         let again = SentStore(folder: folder)
-        #expect(await again.sent(to: "readwise") == [one])
+        #expect(try await again.sent(to: "readwise") == [one])
         try await again.remember([two, one], to: "readwise")
-        #expect(await again.sent(to: "readwise") == [one, two])
-        #expect(await again.sent(to: "notes").isEmpty)
+        #expect(try await again.sent(to: "readwise") == [one, two])
+        #expect(try await again.sent(to: "notes").isEmpty)
+    }
+
+    /// One that could not be read counted as empty: every mark went to Readwise again.
+    @Test func whileWhatWentCannotBeReadNothingIsSent() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), one = UUID()
+        try await SentStore(folder: folder).remember([one], to: "readwise")
+        let file = folder.appending(path: "sent.json")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        let store = SentStore(folder: folder)
+        await #expect(throws: SavedFileUnreadable.self) { try await store.sent(to: "readwise") }
+        await #expect(throws: SavedFileUnreadable.self) { try await store.remember([UUID()], to: "readwise") }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        #expect(try await store.sent(to: "readwise") == [one])
     }
 }
 

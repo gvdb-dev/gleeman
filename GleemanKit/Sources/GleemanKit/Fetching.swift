@@ -80,8 +80,10 @@ extension Keeping {
         case .every: return theirs.filter(wanted).map(\.id)
         case .next:
             var ids: [UUID] = []
+            let all = allSeries(books)
             for book in theirs where started.contains(book.id) {
-                if let following = next(after: book, in: books), wanted(following), !started.contains(following.id), !ids.contains(following.id) { ids.append(following.id) }
+                guard let series = all[seriesKey(book.series ?? "")], let index = series.firstIndex(where: { $0.id == book.id }) else { continue }
+                if let following = series[(index + 1)...].first(where: { !$0.finished }), wanted(following), !started.contains(following.id), !ids.contains(following.id) { ids.append(following.id) }
             }
             return ids
         }

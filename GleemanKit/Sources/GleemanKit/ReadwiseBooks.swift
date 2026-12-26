@@ -449,9 +449,13 @@ public actor ReadwiseListening {
     public func send(now: Date) async throws {
         while let running = sending { _ = try? await running.value }
         guard current().isOn, loaded else { return }
-        let task = Task { try await round(now: now) }
+        // Cleared by the round itself, before anyone who waits for it is told. Cleared by the caller, a second one could look first: it
+        // would find the ended round, wait for it without ever letting go, and look again for ever.
+        let task = Task {
+            defer { sending = nil }
+            try await round(now: now)
+        }
         sending = task
-        defer { sending = nil }
         try await task.value
     }
 

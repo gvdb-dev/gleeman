@@ -49,7 +49,7 @@ struct GoalsScreen: View {
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Done") { model.stats.path.removeLast() }.fontWeight(.semibold)
+                Button("Done") { if model.stats.path.last == .goals { model.stats.path.removeLast() } }.fontWeight(.semibold)
             }
         }
     }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import GleemanKit
 
@@ -368,12 +369,11 @@ import Testing
         let data = Data("{\"results\":[\(items)]}".utf8), listed = try await Shelf.listed(data)
         #expect(listed == (try Shelf.books(inList: data)))
         let all = listed.prefix(300).map { (folder: folder.appending(path: $0.id), said: $0.descriptions) }
-        let before = BookAbout.tidied
-        #expect(await BookAbout.note(all) == 300)
-        #expect(BookAbout.tidied - before <= 300)
-        let after = BookAbout.tidied
-        #expect(await BookAbout.note(all) == 0)
-        #expect(BookAbout.tidied == after, "the same words again are not looked at")
+        let tidied = OSAllocatedUnfairLock(initialState: 0)
+        #expect(await BookAbout.$tidied.withValue(tidied) { await BookAbout.note(all) } == 300)
+        #expect(tidied.withLock { $0 } == 300)
+        #expect(await BookAbout.$tidied.withValue(tidied) { await BookAbout.note(all) } == 0)
+        #expect(tidied.withLock { $0 } == 300, "the same words again are not looked at")
         #expect(BookAbout.read(all[7].folder) == .text(try #require(listed[7].about)))
         try FileManager.default.removeItem(at: all[7].folder)
         #expect(await BookAbout.note([all[7], (all[8].folder, ["<b>New</b>"])]) == 2, "unless they went, or are others")

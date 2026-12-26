@@ -346,8 +346,9 @@ import UIKit
 
     /// Why lining up should wait. The words a listener is looking at are worth some battery; a whole book at 5% is not.
     /// The phone is asked each time whether it is on its charger, so a later unplugging is noticed.
-    func waiting(for book: Book) -> String? {
-        if !canListen { return "Waiting for the phone to be ready" }
+    /// `listening` is false for what is made of words already here, which a phone that cannot turn speech into words can do too.
+    func waiting(for book: Book, listening: Bool = true) -> String? {
+        if listening, !canListen { return "Waiting for the phone to be ready" }
         if !model.library.hasAudio(book) { return "Waiting for the book" }
         let device = UIDevice.current
         if device.batteryState == .unplugged, device.batteryLevel >= 0, device.batteryLevel < 0.2 { return "Waiting for more battery" }

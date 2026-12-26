@@ -128,8 +128,7 @@ enum QuillMood: String {
 
     /// Takes in the library and every book's marks, then looks for new badges.
     func refresh(books: [Book], marks store: MarkStore) async {
-        var all: [Mark] = []
-        for book in books { all += (try? await store.marks(for: book.id)) ?? [] }
+        let here = Set(books.map(\.id)), all = await store.all().filter { here.contains($0.book) }
         // Set together, so a check between them never sees the books without their marks.
         self.books = books
         marks = all
@@ -138,12 +137,14 @@ enum QuillMood: String {
 
     private func reload() async {
         days = await log.days()
-        check()
+        await check()
     }
 
     /// Finds badges just earned, dated when they were earned. The first time, everything already earned is kept quietly, with no screen for each.
-    private func check() {
-        let won = BadgeRules.earned(days: days, books: books, marks: marks, goals: Self.goals, now: .now, calendar: Self.calendar)
+    private func check() async {
+        let days = days, books = books, marks = marks, goals = Self.goals
+        // Away from the screen's own work: it looks at every mark and every day, each minute while a book plays.
+        let won = await Task.detached { BadgeRules.earned(days: days, books: books, marks: marks, goals: goals, now: .now, calendar: Self.calendar) }.value
         let first = saved.object(forKey: "badgesEarned") == nil
         let new = won.keys.filter { earned[$0] == nil }.sorted { (won[$0] ?? .now) < (won[$1] ?? .now) }
         if !new.isEmpty {

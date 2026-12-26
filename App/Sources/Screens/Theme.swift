@@ -122,7 +122,7 @@ struct CoverView: View {
 
     var body: some View {
         GeometryReader { geo in
-            if let image = model.cover(for: book) {
+            if let image = model.cover(for: book, CoverSize(points: geo.size.width)) {
                 let shape = image.size.width / max(1, image.size.height)
                 if shape > 0.93 && shape < 1.08 {
                     Image(uiImage: image).resizable().scaledToFill().frame(width: geo.size.width, height: geo.size.height).clipped()

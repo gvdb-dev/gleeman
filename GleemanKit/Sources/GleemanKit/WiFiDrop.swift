@@ -100,7 +100,8 @@ public enum DropRoom {
 
 /// Files waiting for the rest of their book. A file on its own is a book at once; a folder's files are one book once all have come.
 public struct DropShelf: Sendable {
-    private var waiting: [String: [Int: URL]] = [:]
+    private struct Held { var drop: String, count: Int, files: [Int: URL] }
+    private var waiting: [String: Held] = [:]
 
     public init() {}
 
@@ -111,12 +112,23 @@ public struct DropShelf: Sendable {
         return sent.enumerated().map { "\($0 + 1) \($1)" }
     }
 
-    /// The book's files in order once it is whole, or nil while parts are still to come.
-    public mutating func arrived(_ file: URL, book: String, part: Int, of count: Int) -> [URL]? {
-        guard !book.isEmpty, count > 1 else { return [file] }
-        waiting[book, default: [:]][part] = file
-        guard let parts = waiting[book], parts.count >= count else { return nil }
-        waiting[book] = nil
-        return parts.sorted { $0.key < $1.key }.map(\.value)
+    /// The book's files in order once it is whole, or nil while parts are still to come, and the files that no book waits for any longer.
+    /// `drop` tells one sending from another: what is left of one that failed is never mixed with a later one of the same name.
+    public mutating func arrived(_ file: URL, book: String, part: Int, of count: Int, drop: String = "") -> (whole: [URL]?, left: [URL]) {
+        guard !book.isEmpty, count > 1 else { return ([file], []) }
+        var held = waiting[book] ?? Held(drop: drop, count: count, files: [:]), left: [URL] = []
+        if held.drop != drop || held.count != count {
+            left = Array(held.files.values)
+            held = Held(drop: drop, count: count, files: [:])
+        }
+        if let old = held.files.updateValue(file, forKey: part) { left.append(old) }
+        waiting[book] = held.files.count < count ? held : nil
+        return (held.files.count < count ? nil : held.files.sorted { $0.key < $1.key }.map(\.value), left)
+    }
+
+    /// Forgets every book that is not whole, and says which files it held.
+    public mutating func emptied() -> [URL] {
+        defer { waiting = [:] }
+        return waiting.values.flatMap(\.files.values)
     }
 }

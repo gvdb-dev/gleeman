@@ -96,6 +96,8 @@ import UIKit
         lapsing?.cancel()
         lapsing = nil
         UIApplication.shared.isIdleTimerDisabled = false
+        // What is left of a book that never came whole.
+        for file in shelf.emptied() { try? FileManager.default.removeItem(at: Self.room(of: file)) }
     }
 
     // MARK: From the connections
@@ -177,14 +179,23 @@ import UIKit
     }
 
     /// A file is whole on the phone. Once its book is whole too, the book is added. Answers what the page should say.
-    func arrived(_ file: URL, id: String, name: String, book: String, part: Int, of count: Int) async -> String {
+    func arrived(_ file: URL, id: String, name: String, book: String, part: Int, of count: Int, sending: String) async -> String {
         progress(id, name: name, fraction: Double(part) / Double(max(count, 1)))
-        guard let files = shelf.arrived(file, book: book, part: part, of: count) else { return "waiting" }
+        let held = shelf.arrived(file, book: book, part: part, of: count, drop: sending)
+        for old in held.left { try? FileManager.default.removeItem(at: Self.room(of: old)) }
+        guard let files = held.whole else { return "waiting" }
         set(id, to: .adding)
         let whole = Self.gathered(files, book: book)
         let refusal = await model.add(whole, move: true, quietly: true)
         // Short words, to fit beside the name on the phone and on the page.
-        let why = refusal.map { $0.title == "Already in your library" ? $0.title : $0.title == "This file is protected" ? "Copy protected" : "Not a book Gleeman can play" }
+        let full = whole.contains(where: model.noRoom.contains)
+        let why = refusal.map {
+            switch $0.title {
+            case "Already in your library": $0.title
+            case "This file is protected": "Copy protected"
+            default: full ? "Not enough room on your iPhone" : $0.message.hasSuffix("is not an audio file Gleeman can play.") ? "Not a book Gleeman can play" : "Could not be added"
+            }
+        }
         set(id, to: why.map { .refused($0) } ?? .added)
         for file in files + whole { try? FileManager.default.removeItem(at: Self.room(of: file)) }
         await model.log.write("wi-fi drop", ["files": String(files.count), "added": refusal == nil ? "yes" : "no"])
@@ -340,7 +351,7 @@ private final class DropConnection: @unchecked Sendable {
         guard let name = DropName.safe(head.query["name"] ?? ""), DropName.isAudio(name) else { reply(415, body: Data("not audio".utf8)); return }
         let book = DropName.safe(head.query["book"] ?? "") ?? ""
         guard let which = DropPart(part: head.query["part"], of: head.query["of"]) else { reply(400, body: Data("part".utf8)); return }
-        let part = which.part, count = which.count, total = head.length
+        let part = which.part, count = which.count, total = head.length, sending = String((head.query["drop"] ?? "").prefix(64))
         guard total > 0 else { reply(411, body: Data("empty".utf8)); return }
         // A folder's files are one book, so one line on the phone; a file on its own is its own line.
         let grouped = !book.isEmpty && count > 1
@@ -378,7 +389,7 @@ private final class DropConnection: @unchecked Sendable {
             quiet?.cancel()
             try? handle.close()
             Task { @MainActor in
-                let said = await self.drop.arrived(file, id: id, name: shown, book: book, part: part, of: count)
+                let said = await self.drop.arrived(file, id: id, name: shown, book: book, part: part, of: count, sending: sending)
                 self.reply(200, body: Data(said.utf8))
             }
         }

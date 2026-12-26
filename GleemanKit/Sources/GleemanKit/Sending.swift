@@ -98,17 +98,18 @@ public enum Sending {
         "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
-    static func day(_ date: Date, zone: TimeZone) -> String {
+    /// Says the day of a mark: 3 Dec 2026. One for a whole list, as making it takes far longer than using it.
+    static func days(_ zone: TimeZone) -> DateFormatter {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_GB_POSIX")
         format.timeZone = zone
         format.dateFormat = "d MMM yyyy"
-        return format.string(from: date)
+        return format
     }
 
     /// One book's marks as a Markdown note, laid out as VoxCarrel lays out a book's highlights, with chapters as headings.
     public static func markdown(_ book: Book, _ all: [Mark], zone: TimeZone = .current) -> String {
-        let out = marks(all), names = authors(book.author)
+        let out = marks(all), names = authors(book.author), days = days(zone)
         var lines = ["---", "title: " + quoted(book.title)]
         if !names.isEmpty { lines.append("author: [" + names.map(quoted).joined(separator: ", ") + "]") }
         if let series = book.series, !clean(series).isEmpty { lines.append("series: " + quoted(series)) }
@@ -122,7 +123,7 @@ public enum Sending {
             lines.append("")
             if !text.isEmpty { lines += [text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.isEmpty ? ">" : "> " + $0 }.joined(separator: "\n"), ""] }
             if !note.isEmpty { lines += ["**Note:** " + note.replacingOccurrences(of: "\n", with: "\n\n"), ""] }
-            lines.append([chapter.isEmpty ? clockWords(mark.pressed) : "\(chapter), \(clockWords(mark.pressed))", "Gleeman", day(mark.made, zone: zone)].joined(separator: " \u{00B7} "))
+            lines.append([chapter.isEmpty ? clockWords(mark.pressed) : "\(chapter), \(clockWords(mark.pressed))", "Gleeman", days.string(from: mark.made)].joined(separator: " \u{00B7} "))
         }
         return lines.joined(separator: "\n") + "\n"
     }
@@ -131,11 +132,14 @@ public enum Sending {
 
     /// What each book's note in the folder is called. Of books with one title the first added has the plain name, and the others
     /// say whose they are too: with one name between them, each would write over the other's marks.
-    public static func noteNames(_ books: [Book]) -> [UUID: String] {
-        var names: [UUID: String] = [:], used: Set<String> = []
-        for (index, book) in books.sorted(by: { ($0.added, $0.id.uuidString) < ($1.added, $1.id.uuidString) }).enumerated() {
+    /// `before` is what they were called the last time, those of books no longer here too: a name once given is never another book's,
+    /// so the marks of one never take the place of what the listener wrote under the other's.
+    public static func noteNames(_ books: [Book], before: [UUID: String] = [:]) -> [UUID: String] {
+        var names = before, used = Set(before.values.map { $0.lowercased() })
+        for book in books { if let old = before[book.id], !old.hasPrefix(safe(book.title)) { names[book.id] = nil; used.remove(old.lowercased()) } }
+        for (index, book) in books.filter({ names[$0.id] == nil }).sorted(by: { ($0.added, $0.id.uuidString) < ($1.added, $1.id.uuidString) }).enumerated() {
             let ways = [book.title, "\(book.title) (\(book.author))", "\(book.title) (\(book.author), \(book.narrator))"].map(noteName)
-            let name = ways.first { !used.contains($0.lowercased()) } ?? noteName("\(book.title) \(index + 1)")
+            let name = ways.first { !used.contains($0.lowercased()) } ?? noteName("\(book.title) \(index + 1) \(book.id.uuidString.prefix(4))")
             used.insert(name.lowercased())
             names[book.id] = name
         }
@@ -146,22 +150,36 @@ public enum Sending {
     public enum NoteOnDisk: Equatable, Sendable {
         case none
         case text(String)
+        /// Another app's, or the listener's own: Gleeman's line is not in it.
+        case others
         /// There, but not readable now (in iCloud and not on this phone): it must not be written over.
         case unreadable
     }
 
-    /// The note to write, or nil when the old one could not be read, so what the listener wrote in it is never lost.
+    /// Where a note goes when its name is taken by one that is not Gleeman's, such as VoxCarrel's in the same folder.
+    public static func otherName(_ name: String) -> String {
+        name.replacingOccurrences(of: " highlights.md", with: " Gleeman highlights.md", options: [.backwards, .anchored])
+    }
+
+    /// What a note there says, by whose it is.
+    public static func onDisk(_ text: String) -> NoteOnDisk {
+        text.contains(line) || text.allSatisfy(\.isWhitespace) ? .text(text) : .others
+    }
+
+    /// The note to write, or nil when the old one could not be read or is not Gleeman's, so what the listener wrote in it is never lost.
     public static func note(_ fresh: String, over old: NoteOnDisk) -> String? {
         switch old {
         case .none: kept(fresh, over: nil)
         case .text(let text): kept(fresh, over: text)
-        case .unreadable: nil
+        case .unreadable, .others: nil
         }
     }
 
     /// A note as it is kept in a folder: the marks, the line, then whatever the listener wrote below the line before.
     public static func kept(_ fresh: String, over old: String?) -> String {
-        let own = old.flatMap { $0.range(of: line + "\n").map { String(old![$0.upperBound...]) } } ?? ""
+        // Whatever follows the line, on the same line too, and whichever way the line ends: another editor may have saved it.
+        var own = old.flatMap { $0.range(of: line).map { String(old![$0.upperBound...]) } } ?? ""
+        if own.first?.isNewline == true { own.removeFirst() }
         return fresh + line + "\n" + own
     }
 
@@ -314,30 +332,43 @@ public enum Readwise {
 /// Which marks have gone where, so that nothing is sent twice. One small file.
 public actor SentStore {
     private let file: URL
-    private var all: [String: Set<UUID>]
+    private var all: [String: Set<UUID>] = [:]
     /// What Readwise was told of each mark, in a file of its own, as earlier versions read the first one.
     private let words: URL
-    private var said: [UUID: Readwise.Said]
+    private var said: [UUID: Readwise.Said] = [:]
+    private var read = false
 
     public init(folder: URL) {
         words = folder.appending(path: "sent-words.json")
-        said = (try? Data(contentsOf: words)).flatMap { try? JSONDecoder().decode([UUID: Readwise.Said].self, from: $0) } ?? [:]
         file = folder.appending(path: "sent.json")
-        all = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: Set<UUID>].self, from: $0) } ?? [:]
     }
 
-    public func sent(to place: String) -> Set<UUID> { all[place] ?? [] }
+    /// Reads both files, once. While one is there and cannot be read nothing is known to have gone, so nothing may be sent or written:
+    /// every mark would go again.
+    private func load() throws {
+        guard !read else { return }
+        let gone = SavedFile.read([String: Set<UUID>].self, from: file), told = SavedFile.read([UUID: Readwise.Said].self, from: words)
+        if case .unreadable = gone { throw SavedFileUnreadable(file) }
+        if case .unreadable = told { throw SavedFileUnreadable(words) }
+        if case .kept(let value) = gone { all = value }
+        if case .kept(let value) = told { said = value }
+        read = true
+    }
+
+    public func sent(to place: String) throws -> Set<UUID> { try load(); return all[place] ?? [] }
 
     public func remember(_ marks: [UUID], to place: String) throws {
+        try load()
         all[place, default: []].formUnion(marks)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(all).write(to: file, options: .atomic)
     }
 
-    public func told() -> [UUID: Readwise.Said] { said }
+    public func told() throws -> [UUID: Readwise.Said] { try load(); return said }
 
     public func tell(_ marks: [Mark]) throws {
         guard !marks.isEmpty else { return }
+        try load()
         for mark in marks { said[mark.id] = Readwise.Said(mark) }
         try FileManager.default.createDirectory(at: words.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(said).write(to: words, options: .atomic)

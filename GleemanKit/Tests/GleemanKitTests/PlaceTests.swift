@@ -100,4 +100,14 @@ struct RulesTests {
         #expect(speeds.first == 0.5 && speeds.last == 3.5)
         #expect(speeds.contains(1.25) && speeds.contains(1.2))
     }
+
+    @Test func thePlacesOfManyBooksAreReadTogether() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), store = PlaceStore(folder: folder), one = UUID(), two = UUID()
+        try await store.save(Place(seconds: 10), for: one)
+        #expect(await store.seconds(for: [one, two]) == [one: 10, two: 0])
+        try await store.save(Place(seconds: 20), for: one)
+        #expect(await store.seconds(for: [one]) == [one: 20], "a changed one is read again")
+        try FileManager.default.removeItem(at: folder.appending(path: "Places/\(one.uuidString).json"))
+        #expect(await store.seconds(for: [one]) == [one: 0], "one deleted for good is at the start")
+    }
 }

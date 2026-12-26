@@ -98,6 +98,9 @@ struct Root: View {
         } message: {
             Text(model.importProblem?.message ?? "")
         }
+        .sheet(isPresented: .init(get: { model.textSheet != nil && !model.showingCover }, set: { if !$0 { model.textSheet = nil } })) {
+            if let book = model.books.first(where: { $0.id == model.textSheet }) { TextSheet(model: model, book: book) }
+        }
         .sheet(item: $model.openedMap) { OpenedMapSheet(model: model, opened: $0) }
         // The badge screen never covers a playing book; the cover screen waits until it is closed.
         .fullScreenCover(isPresented: Binding(get: { model.stats.celebrating != nil && !model.player.isPlaying },

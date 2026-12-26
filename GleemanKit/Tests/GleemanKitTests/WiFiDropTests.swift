@@ -64,7 +64,7 @@ struct WiFiDropTests {
         var shelf = DropShelf()
         let url = URL(fileURLWithPath: "/tmp/Walden.m4b")
         let book = shelf.arrived(url, book: "", part: 1, of: 1)
-        #expect(book == [url])
+        #expect(book.whole == [url])
     }
 
     @Test func aFolderIsOneBookOnceEveryPartIsIn() {
@@ -73,11 +73,27 @@ struct WiFiDropTests {
         let a = shelf.arrived(two, book: "Leaves of Grass", part: 2, of: 3)
         let b = shelf.arrived(one, book: "Leaves of Grass", part: 1, of: 3)
         let c = shelf.arrived(three, book: "Leaves of Grass", part: 3, of: 3)
-        #expect(a == nil && b == nil)
-        #expect(c == [one, two, three])
+        #expect(a.whole == nil && b.whole == nil)
+        #expect(c.whole == [one, two, three] && c.left.isEmpty)
         // A second folder with the same name starts afresh.
         let again = shelf.arrived(one, book: "Leaves of Grass", part: 1, of: 2)
-        #expect(again == nil)
+        #expect(again.whole == nil)
+    }
+
+    /// One part of "Disc 1" never came. The next book sent as "Disc 1" was mixed with what was left of the first.
+    @Test func whatIsLeftOfAFailedSendingIsNotMixedWithTheNext() {
+        var shelf = DropShelf()
+        func file(_ name: String) -> URL { URL(fileURLWithPath: "/tmp/\(name).mp3") }
+        _ = shelf.arrived(file("a2"), book: "Disc 1", part: 2, of: 3, drop: "a")
+        _ = shelf.arrived(file("a3"), book: "Disc 1", part: 3, of: 3, drop: "a")
+        let first = shelf.arrived(file("b1"), book: "Disc 1", part: 1, of: 3, drop: "b")
+        #expect(first.whole == nil && Set(first.left) == [file("a2"), file("a3")], "and its files can be deleted")
+        _ = shelf.arrived(file("b2"), book: "Disc 1", part: 2, of: 3, drop: "b")
+        #expect(shelf.arrived(file("b3"), book: "Disc 1", part: 3, of: 3, drop: "b").whole == [file("b1"), file("b2"), file("b3")])
+        _ = shelf.arrived(file("c1"), book: "Disc 1", part: 1, of: 2)
+        #expect(shelf.arrived(file("d1"), book: "Disc 1", part: 1, of: 2).left == [file("c1")], "a part sent again takes the place of the first")
+        #expect(shelf.emptied() == [file("d1")])
+        #expect(shelf.emptied().isEmpty)
     }
 
     /// A length below nothing, sent by anyone on the Wi-Fi, is read as no body: taking that many bytes would end the app.

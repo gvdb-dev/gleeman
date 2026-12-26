@@ -75,8 +75,10 @@ public enum Parts {
     public static func mates(of book: Book, in books: [Book]) -> [Book] {
         guard book.files.count == 1 else { return [] }
         func folder(_ other: Book) -> String? { other.link.map { "\($0.folder)/\(($0.path as NSString).deletingLastPathComponent)" } }
-        let near = books.filter { $0.files.count == 1 && folder($0) == folder(book) }
         func shared(_ other: Book) -> String { "\(other.title)\u{1}\(other.author)".lowercased() }
+        let place = folder(book), mine = shared(book), shape = skeleton(book.files[0].name)
+        // Of a whole library only the ones that could be its parts: this is asked as a menu opens.
+        let near = books.filter { $0.files.count == 1 && folder($0) == place && (place != nil || shared($0) == mine || skeleton($0.files[0].name) == shape) }
         let titles = Dictionary(grouping: near, by: shared)
         // A title counts as the book's name only when another file has it too.
         let parts = near.map { Part(name: $0.files[0].name, album: (titles[shared($0)]?.count ?? 0) > 1 ? shared($0) : nil) }

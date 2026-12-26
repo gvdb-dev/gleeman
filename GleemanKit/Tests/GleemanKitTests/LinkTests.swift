@@ -239,6 +239,14 @@ struct ListingTests {
         #expect(await Set(library.books().map(\.id)).count == 2)
     }
 
+    /// "Stop linking" pressed while the folder was still being looked through: its books came back, with nowhere to be fetched from.
+    @Test func aFolderNoLongerLinkedListsNothing() async throws {
+        try await library.link(shelf)
+        try await library.unlink(shelf.id)
+        await #expect(throws: CancellationError.self) { try await library.list([[FoundFile(path: "A.m4b", size: 1, modified: nil)]], in: shelf) }
+        #expect(await library.books().isEmpty)
+    }
+
     @Test func aFolderFoundAnewKeepsItsBooks() async throws {
         try await library.link(shelf)
         _ = try await library.list([[FoundFile(path: "A.m4b", size: 1, modified: nil)]], in: shelf)

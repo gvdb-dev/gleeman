@@ -313,6 +313,15 @@ private actor Pretend {
     private let one = [(0.0, 10.0, 0.0, 600.0)]
     private let two = [(0.0, 10.0, 0.0, 600.0), (30.0, 40.0, 600.0, 1200.0)]
 
+    /// At launch the app looks twice at once. The second waited in a way that never let the first end, so nothing went again.
+    @Test(.timeLimit(.minutes(1))) func twoSendsAtOnceBothEnd() async throws {
+        let it = make()
+        await it.turnOn(since: at(-1))
+        await it.take([heard(one)], now: at(60), zone: "UTC")
+        await withTaskGroup(of: Void.self) { group in for _ in 0..<5 { group.addTask { try? await it.send(now: at(60)) } } }
+        #expect(await it.current().isOn)
+    }
+
     @Test func nothingIsTakenUntilTheListenerSaysSo() async throws {
         let it = make()
         await it.take([heard(one)], now: at(60), zone: "UTC")

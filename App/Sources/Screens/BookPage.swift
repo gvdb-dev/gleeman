@@ -486,11 +486,18 @@ private struct AboutText: View {
 private struct BookChapters: View {
     let model: Model
     let book: Book
+    /// Made once: the page is drawn again as the book plays.
+    private let rows: [ChapterRow]
     @Environment(\.dismiss) private var dismiss
+
+    init(model: Model, book: Book) {
+        self.model = model
+        self.book = book
+        rows = chapterRows(book, marksPressedAt: model.allMarks.filter { $0.book == book.id }.map(\.pressed))
+    }
 
     var body: some View {
         let place = model.seconds(into: book), now = chapterIndex(at: place, in: book.chapters), begun = place > 0.005 * book.duration
-        let marks = model.allMarks.filter { $0.book == book.id }.map(\.pressed)
         VStack(alignment: .leading, spacing: 0) {
             Text("Chapters").font(.system(size: 22, weight: .bold)).padding(.horizontal, 24).padding(.top, 26)
             Text("\(book.chapters.count) chapters, \(Words.length(listenersTime(book.duration - (begun ? place : 0), speed: model.speed(of: book))))\(begun ? " left" : "")")
@@ -498,7 +505,7 @@ private struct BookChapters: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(chapterRows(book, marksPressedAt: marks).enumerated()), id: \.offset) { index, chapter in
+                        ForEach(Array(rows.enumerated()), id: \.offset) { index, chapter in
                             let here = begun && index == now
                             Button {
                                 dismiss()

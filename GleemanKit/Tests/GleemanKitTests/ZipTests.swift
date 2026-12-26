@@ -56,5 +56,7 @@ struct ZipTests {
         // A few kilobytes that say they are 40 MB: a file made to fill the phone's memory.
         let zip = try makeZip([("bomb.txt", Data(count: 40_000_000), false)])
         #expect(throws: ZipFailure.self) { try ZipFile(zip).data("bomb.txt") }
+        let plain = try makeZip([("plain.txt", Data(count: 40_000_000), true)])
+        #expect(throws: ZipFailure.self) { try ZipFile(plain).data("plain.txt") }
     }
 }

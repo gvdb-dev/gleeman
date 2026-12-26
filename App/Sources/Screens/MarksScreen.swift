@@ -13,6 +13,19 @@ import SwiftUI
     @ObservationIgnored private var end = 0.0
     @ObservationIgnored private var resume = false
     @ObservationIgnored private weak var book: BookPlayer?
+    @ObservationIgnored private var watching: [NSKeyValueObservation] = []
+    /// Whether the mark has been heard yet: only then is a player that stands still one that stopped.
+    @ObservationIgnored private var begun = false
+    /// The one that is playing a mark, on whichever screen.
+    private static weak var sounding: MarkPlayer?
+
+    /// The book is started or paused: a mark playing gives way, and does not start the book itself. Says whether one was playing.
+    @discardableResult static func quiet() -> Bool {
+        guard let sounding else { return false }
+        sounding.resume = false
+        sounding.stop()
+        return true
+    }
 
     init() {
         // Each player hears only its own time, so two screens that play marks never stop each other's.
@@ -20,6 +33,8 @@ import SwiftUI
             let seconds = time.seconds
             MainActor.assumeIsolated { self?.reached(seconds) }
         }
+        // It also stops by itself: at the end of the file, for a call, or when another app plays.
+        watching = [player.observe(\.timeControlStatus) { @Sendable [weak self] _, _ in Task { @MainActor in self?.statusChanged() } }]
     }
 
     func toggle(_ mark: Mark, file: URL, book: BookPlayer) {
@@ -41,7 +56,14 @@ import SwiftUI
         fraction = 0
         time = from
         playing = id
-        player.replaceCurrentItem(with: AVPlayerItem(url: file))
+        begun = false
+        Self.sounding = self
+        let item = AVPlayerItem(url: file)
+        watching = [watching[0], item.observe(\.status) { @Sendable [weak self] item, _ in
+            guard item.status == .failed else { return }
+            Task { @MainActor in if self?.player.currentItem === item { self?.stop() } }
+        }]
+        player.replaceCurrentItem(with: item)
         player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         player.play()
     }
@@ -51,8 +73,22 @@ import SwiftUI
         guard playing != nil else { return }
         player.pause()
         playing = nil
-        if resume { book?.play() }
+        Self.sounding = nil
+        let again = resume
         resume = false
+        if again { book?.play() }
+    }
+
+    private func statusChanged() {
+        guard playing != nil else { return }
+        switch player.timeControlStatus {
+        case .playing: begun = true
+        case .paused where begun:
+            // At the end of its file the mark is over. Cut off by a call or another app, the book does not start over that.
+            if let length = player.currentItem?.duration.seconds, length.isFinite, player.currentTime().seconds < length - 0.5 { resume = false }
+            stop()
+        default: break
+        }
     }
 
     private func reached(_ seconds: Double) {
@@ -363,9 +399,15 @@ struct MarksScreen: View {
         await load(book)
     }
 
+    static let notSaved = (title: "This could not be saved", message: "Check there is a little room on the iPhone, then try again.")
+
     private func bin(_ mark: Mark, in book: Book) async {
         if replay.playing == mark.id { replay.stop() }
-        try? await model.marks.bin(mark.id, in: book.id, at: .now)
+        do { try await model.marks.bin(mark.id, in: book.id, at: .now) } catch {
+            _ = withAnimation { going.remove(mark.id) }
+            model.sendNotice = Self.notSaved
+            return
+        }
         await load(book)
         undo = mark
         try? await Task.sleep(for: .seconds(5))
@@ -373,8 +415,8 @@ struct MarksScreen: View {
     }
 
     private func restore(_ mark: Mark, in book: Book) async {
-        try? await model.marks.restore(mark.id, in: book.id)
         undo = nil
+        do { try await model.marks.restore(mark.id, in: book.id) } catch { model.sendNotice = Self.notSaved; return }
         await load(book)
         going.remove(mark.id)
     }
@@ -395,6 +437,8 @@ private struct MarkRow: View {
     @FocusState private var writing: Bool
     /// The note was changed and has not been sent on yet.
     @State private var noted = false
+    /// The note as it was last saved.
+    @State private var kept = ""
 
     var body: some View {
         let playing = replay.playing == mark.id, gone = model.isGone(book.id)
@@ -460,16 +504,15 @@ private struct MarkRow: View {
         }
         .padding(.bottom, 16)
         .overlay(alignment: .bottom) { Theme.hair.frame(height: 0.5) }
-        .onAppear { note = mark.note }
-        .onChange(of: note) {
-            guard note != mark.note else { return }
-            let note = note
-            Task {
-                try? await model.marks.update(mark.id, in: book.id) { $0.note = note }
-                await model.refreshMarks()
-                saved()
-            }
-            noted = true
+        .onAppear {
+            note = mark.note
+            kept = mark.note
+        }
+        .onChange(of: note) { if note != kept { noted = true } }
+        // Saved at each short pause, not at every letter.
+        .task(id: note) {
+            guard note != kept, (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+            if await keep(note) { saved() }
         }
         // Once the note is written, not at every letter, it goes where the mark went.
         .onChange(of: writing) { if !writing { send() } }
@@ -481,9 +524,21 @@ private struct MarkRow: View {
         noted = false
         let note = note
         Task {
-            try? await model.marks.update(mark.id, in: book.id) { $0.note = note }
+            if await !keep(note) {
+                model.sendNotice = MarksScreen.notSaved
+                return
+            }
+            await model.refreshMarks()
+            saved()
             await model.kept(in: book)
         }
+    }
+
+    private func keep(_ note: String) async -> Bool {
+        if note == kept { return true }
+        guard (try? await model.marks.update(mark.id, in: book.id) { $0.note = note }) != nil else { return false }
+        kept = note
+        return true
     }
 
     private func highlighted(_ text: String) -> AttributedString {

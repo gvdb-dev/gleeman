@@ -24,6 +24,10 @@ struct CoverScreen: View {
     @State private var fit = 1.0
     /// How far a swipe down has pulled the player, which follows the finger.
     @State private var pull: CGFloat = 0
+    /// True while a finger is on the bar, or on the player. iOS can take a touch away without saying it ended.
+    @GestureState private var scrubbing = false
+    @GestureState private var sliding = false
+    @State private var slid = false
 
     enum Popup { case speed, sleep, sound }
     enum Sheet: String, Identifiable {
@@ -48,7 +52,7 @@ struct CoverScreen: View {
                             // The whole width, from the top. A tall cover runs on under the controls and fades there.
                             let height = min(geo.size.width * image.size.height / max(1, image.size.width), geo.size.height * 0.78)
                             if coverDepth {
-                                DepthCover(image: image, id: book.id).frame(width: geo.size.width, height: height, alignment: .top).clipped()
+                                DepthCover(image: image, id: book.id).id(book.id).frame(width: geo.size.width, height: height, alignment: .top).clipped()
                             } else {
                                 Image(uiImage: image).resizable().scaledToFill().frame(width: geo.size.width, height: height, alignment: .top).clipped()
                             }
@@ -145,6 +149,12 @@ struct CoverScreen: View {
             // Made again if the place moves while the book is paused, so the card never shows what comes after the place.
             .task(id: "\(book.id) \(player.isPlaying ? -1 : player.place)") { await model.comeback.prepare(model, book) }
             .onDisappear { pull = 0 }
+            .onChange(of: scrubbing) { if !scrubbing { scrub = nil } }
+            .onChange(of: sliding) {
+                // Not ended by the listener: the player goes back up.
+                if !sliding, !slid, pull > 0 { withAnimation(.spring(duration: 0.3)) { pull = 0 } }
+                slid = false
+            }
             .offset(y: pull)
             .gesture(slide(book, reading: reading))
             .preferredColorScheme(look.pale && !reading ? .light : .dark)
@@ -175,11 +185,12 @@ struct CoverScreen: View {
 
     /// A finger that slides over the player: down pulls it away, or brings the cover back from the words. Any other way it does nothing.
     private func slide(_ book: Book, reading: Bool) -> some Gesture {
-        DragGesture(minimumDistance: 20).onChanged { drag in
+        DragGesture(minimumDistance: 20).updating($sliding) { _, sliding, _ in sliding = true }.onChanged { drag in
             // On the cover the player follows the finger down, with the library behind it.
             guard !reading, drag.translation.height > 0, abs(drag.translation.width) < drag.translation.height else { return }
             pull = drag.translation.height
         }.onEnded { drag in
+            slid = true
             // A skip button held and then slid off is let go of without its action, which would have cleared this.
             held = false
             if reading {
@@ -299,9 +310,10 @@ struct CoverScreen: View {
                 .frame(height: 30)
                 .contentShape(.rect)
                 .gesture(DragGesture(minimumDistance: 0)
+                    .updating($scrubbing) { _, scrubbing, _ in scrubbing = true }
                     .onChanged { scrub = min(1, max(0, $0.location.x / w)) }
-                    .onEnded { _ in
-                        if let scrub { player.seek(to: player.chapterStart + scrub * length, why: "timeline") }
+                    .onEnded {
+                        player.seek(to: player.chapterStart + min(1, max(0, $0.location.x / w)) * length, why: "timeline")
                         scrub = nil
                     })
             }
@@ -418,7 +430,8 @@ struct CoverScreen: View {
     }
 
     private var sleepChip: some View {
-        let left = model.player.sleepLeft
+        // One that ran out while the book is paused is over.
+        let left = model.player.sleepLeft.flatMap { $0 > 0 || model.player.isPlaying ? $0 : nil }
         return Button { menu = .sleep } label: {
             VStack(spacing: 2) {
                 Image(systemName: "moon.fill").font(.system(size: left == nil ? 19 : 14))

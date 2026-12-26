@@ -102,6 +102,9 @@ enum SleepLength: Equatable {
     @ObservationIgnored private(set) var pausedAt = Date.distantPast
     @ObservationIgnored private var wantsToPlay = false
     @ObservationIgnored private var cutOff = false
+    /// Counts the moves, and when the one still under way began: until it is there the player goes on naming the place it left.
+    @ObservationIgnored private var moves = 0
+    @ObservationIgnored private var moving: Date?
     @ObservationIgnored private var stopped = Date.distantPast
     @ObservationIgnored private var sleepStopped = Date.distantPast
     @ObservationIgnored private var lastSleep: SleepLength?
@@ -362,6 +365,9 @@ enum SleepLength: Equatable {
             return
         }
         onWillPlay()
+        cutOff = false
+        // One that ran out while the book was paused has nothing left to stop.
+        if case .minutes = sleepLength, let left = sleepLeft, left <= 0 { sleep(nil) }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try AVAudioSession.sharedInstance().setActive(true)
@@ -396,6 +402,7 @@ enum SleepLength: Equatable {
     private func halt() {
         onWillPause()
         wantsToPlay = false
+        cutOff = false
         player.pause()
     }
 
@@ -574,13 +581,20 @@ enum SleepLength: Equatable {
         endStretch()
         place = seconds
         if isPlaying { stretch.begin(at: seconds) }
-        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        moves += 1
+        moving = .now
+        let move = moves
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { @Sendable [weak self] _ in
+            Task { @MainActor in if self?.moves == move { self?.moving = nil } }
+        }
         showNowPlaying()
     }
 
     private func reached(_ seconds: Double) {
         // A last word of the book before is not a place in this one.
         guard isPlaying, seconds.isFinite, let book, loaded == book.id else { return }
+        // On its way to another place. Not for long, should the player never say it is there.
+        if let began = moving, Date.now.timeIntervalSince(began) < 3 { return }
         let chapterBefore = chapter
         place = seconds
         hear(seconds, in: &heard)
@@ -624,6 +638,7 @@ enum SleepLength: Equatable {
         guard now != isPlaying else { return }
         isPlaying = now
         if now {
+            wantsToPlay = true
             playLog.started(at: place, now: .now, car: inCar)
             stretch.begin(at: place)
         } else {
@@ -707,9 +722,18 @@ enum SleepLength: Equatable {
             Task { @MainActor in
                 guard let player = Self.current else { return }
                 // Only a book the call cut off should start again.
-                if began { player.cutOff = player.wantsToPlay && (player.isPlaying || player.stopped.timeIntervalSinceNow > -3) }
+                if began {
+                    player.cutOff = player.wantsToPlay && (player.isPlaying || player.stopped.timeIntervalSinceNow > -3)
+                    // From here a Play is a new one, which goes back a little as after any pause.
+                    player.wantsToPlay = false
+                }
                 let cutOff = player.cutOff
-                if resume, cutOff { player.play() }
+                if resume, cutOff {
+                    // Started again by itself it goes on where the call cut it off.
+                    player.wantsToPlay = true
+                    player.play()
+                }
+                if !began { player.cutOff = false }
                 await log.write(began ? "interrupted" : "interruption over", ["resume": resume ? "yes" : "no", "wasPlaying": cutOff ? "yes" : "no"])
             }
         }

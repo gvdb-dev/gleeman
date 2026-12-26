@@ -101,7 +101,8 @@ public actor MarkStore {
     /// Deletes marks binned more than `days` ago, in every book, and remembers that they were deleted.
     public func emptyBin(olderThan days: Int = 30, now: Date) throws {
         for book in books() {
-            var kept = try load(book)
+            // One that cannot be read is passed over, so the others are still emptied.
+            guard var kept = try? load(book) else { continue }
             let old = kept.marks.filter { $0.binned.map { now.timeIntervalSince($0) > Double(days) * 86400 } ?? false }
             guard !old.isEmpty else { continue }
             for mark in old { kept.deleted[mark.id] = now }

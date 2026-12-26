@@ -29,4 +29,16 @@ struct EventLogTests {
         let event = try JSONDecoder().decode([String: String].self, from: Data(await log.text().utf8))
         #expect(event["locked"] == "yes")
     }
+
+    @Test func aLogGrownLargeKeepsItsNewerHalf() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).jsonl")
+        let first = EventLog(file: file)
+        for n in 0..<100 { await first.write("event \(n)") }
+        let whole = await first.text().count, next = EventLog(file: file, largest: 1_000)
+        await next.write("newest")
+        let lines = await next.text().split(separator: "\n")
+        #expect(await next.text().count < whole * 2 / 3)
+        #expect(lines.allSatisfy { $0.hasPrefix("{") && $0.hasSuffix("}") }, "cut between two lines")
+        #expect(lines.last?.contains("newest") == true && lines[lines.count - 2].contains("event 99"))
+    }
 }

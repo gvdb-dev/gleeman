@@ -172,7 +172,7 @@ import UIKit
     /// The book the listener last asked for, so a slow fetch does not open over a later choice.
     @ObservationIgnored private var asked: UUID?
     /// Files that could not be added for now, as for want of room.
-    @ObservationIgnored private var noRoom: Set<URL> = []
+    @ObservationIgnored private(set) var noRoom: Set<URL> = []
     /// Those the listener was told of. They are tried at every return to the app, and that is said once.
     @ObservationIgnored private var saidNoRoom: Set<URL> = []
 
@@ -217,10 +217,17 @@ import UIKit
         transcriberKnown = true
         WordsFromAudio.shared.transcriberKnown(self)
     }
-    @ObservationIgnored private var covers: [UUID: UIImage] = [:]
+    /// The pictures last drawn, up to about 150 MB of them; iOS empties it when the phone needs the memory. A whole library's
+    /// covers kept for good, each large enough for the whole screen, once took all there was.
+    @ObservationIgnored private let covers = {
+        let covers = NSCache<NSString, UIImage>()
+        covers.totalCostLimit = 150_000_000
+        return covers
+    }()
+    /// Changes when a cover may have: for what keeps pictures made of them.
+    @ObservationIgnored private(set) var coversChanged = 0
     @ObservationIgnored private var noCover: Set<UUID> = []
     @ObservationIgnored private var looks: [UUID: Look] = [:]
-    @ObservationIgnored private var edges: [UUID: UIImage] = [:]
     @ObservationIgnored private var takingIn = false
     @ObservationIgnored private var refused = Set(UserDefaults.standard.stringArray(forKey: "refusedFiles") ?? [])
 
@@ -244,14 +251,21 @@ import UIKit
         // Before any screen can offer one of them.
         clearOutbox()
         MarkIntent.run = { [weak self] source, pressed in await self?.marking.mark(from: source, pressed: pressed) ?? true }
-        player.onWillPlay = { [weak self] in self?.previously.stop() }
-        player.onWillPause = { [weak self] in self?.previously.stop() }
+        player.onWillPlay = { [weak self] in
+            self?.previously.stop()
+            MarkPlayer.quiet()
+        }
+        player.onWillPause = { [weak self] in
+            self?.previously.stop()
+            MarkPlayer.quiet()
+        }
         let stopReplay = { [weak self] in
             guard let previously = self?.previously, previously.playing || previously.preparing else { return false }
             previously.stop()
             return true
         }
-        player.onRemotePlay = stopReplay
+        // A press while a mark or Previously is heard stops that, and does not start the book.
+        player.onRemotePlay = { MarkPlayer.quiet() || stopReplay() }
         player.onWillSkip = stopReplay
         player.onWillJump = { [weak self] in self?.previously.stop() }
         previously.onFinish = { [weak self] book, range in self?.comeback.replayed(book, range) }
@@ -307,15 +321,32 @@ import UIKit
         }
     }
 
+    /// Reads the library and what goes with it again. Asked for while one is being read, everyone waits for the same next one.
     func refresh() async {
-        let all = await library.books()
-        var seconds: [UUID: Double] = [:]
-        for book in all { seconds[book.id] = await places.place(for: book.id).seconds }
-        books = all
-        progress = seconds
+        if let nextRefresh { return await nextRefresh.value }
+        let before = lastRefresh
+        let task = Task {
+            await before?.value
+            nextRefresh = nil
+            await reread()
+        }
+        nextRefresh = task
+        lastRefresh = task
+        await task.value
+    }
+    @ObservationIgnored private var nextRefresh: Task<Void, Never>?
+    @ObservationIgnored private var lastRefresh: Task<Void, Never>?
+
+    private func reread() async {
+        let all = await library.books(), linked = await library.folders()
+        let seconds = await places.seconds(for: all.map(\.id))
+        // Asks for each file whether it is here, which takes a while with many.
+        let gone = await Task.detached { [library] in Set(all.filter { $0.link != nil && !library.hasAudio($0) }.map(\.id)) }.value
+        if books != all { books = all }
+        if progress != seconds { progress = seconds }
         comeback.keep(only: Set(all.map(\.id)))
-        folders = await library.folders()
-        away = Set(all.filter { $0.link != nil && !library.hasAudio($0) }.map(\.id))
+        folders = linked
+        if away != gone { away = gone }
         // The Library shows now: reading the maps and the removed books takes longer with many.
         loaded = true
         let unread = all.filter { castKinds[$0.id] == nil }
@@ -443,10 +474,13 @@ import UIKit
     /// A book's cover is read again after its file has been fetched.
     func forgetCover(_ id: UUID) {
         noCover.remove(id)
-        covers[id] = nil
-        edges[id] = nil
+        for size in CoverSize.allCases { covers.removeObject(forKey: Self.key(id, size)) }
         looks[id] = nil
+        CoverLayers.shared.forget(id)
+        coversChanged += 1
     }
+
+    private static func key(_ id: UUID, _ size: CoverSize) -> NSString { "\(id.uuidString) \(size.rawValue)" as NSString }
 
     func remove(_ book: Book) async {
         await player.close(book.id)
@@ -454,9 +488,7 @@ import UIKit
         await WordsFromAudio.shared.letGo(self, book.id)
         do {
             let whole = try await library.remove(book.id)
-            covers[book.id] = nil
-            edges[book.id] = nil
-            looks[book.id] = nil
+            forgetCover(book.id)
             await log.write("book removed", ["kept whole": String(whole)])
             if !whole { importProblem = Self.notAllKept }
         } catch {
@@ -549,15 +581,6 @@ import UIKit
         }.value
     }
 
-    /// The top sliver of a cover, to carry it up behind the clock.
-    func topEdge(for book: Book) -> UIImage? {
-        if let edge = edges[book.id] { return edge }
-        guard let cover = cover(for: book)?.cgImage else { return nil }
-        let slice = cover.cropping(to: CGRect(x: 0, y: 0, width: cover.width, height: max(2, cover.height / 50))).map { UIImage(cgImage: $0) }
-        edges[book.id] = slice
-        return slice
-    }
-
     func look(for book: Book) -> Look {
         if let look = looks[book.id] { return look }
         let look = cover(for: book)?.look() ?? Look.drawn(for: book.title)
@@ -637,7 +660,8 @@ import UIKit
                 // A file with only a title of its own does not name a book.
                 parts.append(Part(name: url.lastPathComponent, album: found?.title == found?.part ? nil : found?.title, track: found?.track))
             }
-            for group in Parts.groups(parts) { all.append(group.compactMap { part in same.first { $0.lastPathComponent == part.name } }) }
+            let files = Dictionary(same.map { ($0.lastPathComponent, $0) }) { first, _ in first }
+            for group in Parts.groups(parts) { all.append(group.compactMap { files[$0.name] }) }
         }
         return all.sorted { $0[0].lastPathComponent.compare($1[0].lastPathComponent, options: .numeric) == .orderedAscending }
     }
@@ -672,16 +696,27 @@ import UIKit
         UserDefaults.standard.set(Array(refused), forKey: "refusedFiles")
     }
 
-    func cover(for book: Book) -> UIImage? {
+    /// A book's cover, read no larger than it is drawn.
+    func cover(for book: Book, _ size: CoverSize = .whole) -> UIImage? {
         guard book.hasCover else { return nil }
-        if let cover = covers[book.id] { return cover }
+        let key = Self.key(book.id, size)
+        if let cover = covers.object(forKey: key) { return cover }
         // One that could not be read is not read again at every drawing.
         guard !noCover.contains(book.id) else { return nil }
-        let cover = CoverPicture.read(library.home(for: book.id).appending(path: "cover.jpg")).map { UIImage(cgImage: $0).trimmed() }
-        covers[book.id] = cover
-        if cover == nil { noCover.insert(book.id) }
+        let cover = CoverPicture.read(library.home(for: book.id).appending(path: "cover.jpg"), side: size.side).map { UIImage(cgImage: $0).trimmed() }
+        if let cover, let picture = cover.cgImage { covers.setObject(cover, forKey: key, cost: picture.bytesPerRow * picture.height) } else { noCover.insert(book.id) }
         return cover
     }
+}
+
+/// How large a cover is drawn: in a row, as a tile, or across the screen.
+enum CoverSize: Int, CaseIterable {
+    case row = 480, tile = 800, whole = 0
+
+    var side: Int { self == .whole ? CoverPicture.side : rawValue }
+
+    /// The one to read for so many points across.
+    init(points: CGFloat) { self = points <= 120 ? .row : points <= 210 ? .tile : .whole }
 }
 
 /// What each event says about the phone at the time.

@@ -84,7 +84,7 @@ import GleemanKit
             let open = model.player.book?.id
             for id in Settings.mapsBehind.sorted(by: { $0 == open && $1 != open }) {
                 guard let book = await model.library.book(id) else { continue }
-                while Settings.bookMaps, model.library.hasAudio(book), model.readAlong.waiting(for: book) != nil { try? await Task.sleep(for: .seconds(300)) }
+                while Settings.bookMaps, model.library.hasAudio(book), model.readAlong.waiting(for: book, listening: false) != nil { try? await Task.sleep(for: .seconds(300)) }
                 guard Settings.bookMaps else { break }
                 if model.library.hasAudio(book) { await rebuild(model, book, .ended) }
             }
@@ -134,7 +134,7 @@ import GleemanKit
             let url = model.library.folder(for: book.id).appending(path: Story.fileName)
             if await Task.detached(operation: { Story.read(url)?.musicMeasured == true }).value { return }
         }
-        if let why = model.readAlong.waiting(for: book) {
+        if let why = model.readAlong.waiting(for: book, listening: false) {
             await model.log.write("story waits", ["why": why])
             later(model, book.id, ask)
             return

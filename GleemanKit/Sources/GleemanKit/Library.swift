@@ -138,7 +138,9 @@ public actor Library {
 
     /// Adds the books found in a linked folder, one for each group of files. Returns how many were added.
     public func list(_ groups: [[FoundFile]], in folder: LinkedFolder) throws -> Int {
-        try add(new: groups.filter { !$0.isEmpty }.map { Linking.book(for: $0, in: folder, id: UUID()) })
+        // No longer linked by the time it had been looked through: its books would have nowhere to be fetched from.
+        guard kept.folders?.contains(where: { $0.id == folder.id }) == true else { throw CancellationError() }
+        return try add(new: groups.filter { !$0.isEmpty }.map { Linking.book(for: $0, in: folder, id: UUID()) })
     }
 
     /// Adds many books that are not here yet, with one save. Each gets the ID it had when it was here before, or keeps its own.

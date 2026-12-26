@@ -1,3 +1,4 @@
+import Compression
 import Foundation
 
 /// A book's words as VoxCarrel sends them: made on the Mac from the same audio, timed from the start of the book.
@@ -17,7 +18,7 @@ public struct MacWords: Equatable, Sendable {
     /// Reads what VoxCarrel sends. Throws for anything else, or a version Gleeman does not know.
     public static func read(_ data: Data) throws -> MacWords {
         let unreadable = BookTextFailure("The words from the Mac could not be read.")
-        guard let json = try? (data as NSData).decompressed(using: .zlib) as Data,
+        guard let json = try? unpacked(data),
             let packed = try? JSONDecoder().decode(Packed.self, from: json), packed.v == 1,
             packed.t.count == packed.s.count, packed.t.count == packed.d.count
         else { throw unreadable }
@@ -32,6 +33,26 @@ public struct MacWords: Equatable, Sendable {
         return MacWords(
             engine: packed.engine, locale: packed.locale, madeAt: Date(timeIntervalSince1970: packed.madeAt),
             files: packed.files.map { File(ino: $0.ino, duration: $0.duration) }, words: words.sorted { $0.start < $1.start })
+    }
+
+    /// The most the words may unpack to: ten times those of a very long book. A few bytes can be made to unpack to more than the phone has.
+    static let largest = 200_000_000
+
+    static func unpacked(_ data: Data, largest: Int = largest) throws -> Data {
+        var out = Data()
+        let filter = try OutputFilter(.decompress, using: .zlib) { piece in
+            guard let piece else { return }
+            guard out.count + piece.count <= largest else { throw BookTextFailure("The words from the Mac are too large.") }
+            out.append(piece)
+        }
+        // In pieces, so that it stops at the limit and not after it.
+        var rest = data[...]
+        while !rest.isEmpty {
+            try filter.write(rest.prefix(16_384))
+            rest = rest.dropFirst(16_384)
+        }
+        try filter.finalize()
+        return out
     }
 
     /// What VoxCarrel sends, version 1: three arrays for the words, times in hundredths of a second.

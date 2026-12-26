@@ -24,16 +24,15 @@ public enum BookAbout: Equatable, Sendable {
 
     /// What was said of each folder's book when it was last noted, so the same words are not tidied again at every round.
     private static let noted = OSAllocatedUnfairLock<[String: Int]>(initialState: [:])
-    /// How many were tidied, for the tests.
-    private static let count = OSAllocatedUnfairLock(initialState: 0)
-    static var tidied: Int { count.withLock { $0 } }
+    /// Counts those tidied, for the test that set it. A count for the whole app would take in what other tests tidy.
+    @TaskLocal static var tidied: OSAllocatedUnfairLock<Int>?
 
     /// Keeps what a server says of many books (`ShelfBook.descriptions`), writing only what is new. Says how many were.
     @discardableResult @concurrent public static func note(_ all: [(folder: URL, said: [String])]) async -> Int {
         all.reduce(0) { written, one in
             let said = one.said.hashValue
             if noted.withLock({ $0[one.folder.path] }) == said, FileManager.default.fileExists(atPath: one.folder.appending(path: fileName).path) { return written }
-            count.withLock { $0 += 1 }
+            tidied?.withLock { $0 += 1 }
             guard let text = tidy(all: one.said) else { return written }
             let isNew = read(one.folder) != .text(text)
             guard !isNew || (try? write(text, one.folder)) != nil else { return written }

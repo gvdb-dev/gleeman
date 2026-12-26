@@ -9,7 +9,15 @@ extension Model {
         for book in books {
             await CastLoad.settled(book.id)
             switch SavedFile.read(CastEdits.self, from: library.map(for: book.id)) {
-            case .kept(let edits): all.append(edits)
+            case .kept(var edits):
+                if edits.dropped > 0 {
+                    // Some of it made no sense here: the file is kept as it was beside the new one, or nothing is changed.
+                    let url = library.map(for: book.id)
+                    let aside = url.deletingLastPathComponent().appending(path: "\(url.lastPathComponent).damaged-\(Int(Date.now.timeIntervalSince1970))")
+                    guard (try? FileManager.default.copyItem(at: url, to: aside)) != nil || FileManager.default.fileExists(atPath: aside.path) else { return nil }
+                    edits.dropped = 0
+                }
+                all.append(edits)
             case .missing: all.append(CastEdits())
             case .unreadable: return nil
             }
@@ -132,16 +140,23 @@ extension Model {
         await carry("play log") { try await playLogs.save(played, for: id) }
         for part in parts where part.id != id { await playLogs.remove(for: part.id) }
         try? files.createDirectory(at: home, withIntermediateDirectories: true)
+        // What was heard, and its words, moved on by where each part starts: safe in the whole before the parts' own go.
+        // The people are found again in the whole.
+        let heardAll = Listened.joined(zip(parts, listening).map { ($1.listened, offsets[$0.id] ?? 0) })
+        let words = HeardWords.joined(zip(parts, listening).map { ($1.words, $0.chapters, $0.duration) }, chapters: joined.chapters, duration: joined.duration)
+        func writeHeard() throws {
+            try heardAll.write(to: home.appending(path: Listened.fileName))
+            try words?.write(to: home.appending(path: HeardWords.fileName))
+        }
+        let written = (try? writeHeard()) != nil
         for part in parts where part.id != id {
             let offset = offsets[part.id] ?? 0, from = library.folder(for: part.id)
             await carry("marks") { try await marks.transfer(from: part.id) { Joining.moved($0, into: id, by: offset) } }
             if !files.fileExists(atPath: home.appending(path: "cover.jpg").path) { try? files.moveItem(at: from.appending(path: "cover.jpg"), to: home.appending(path: "cover.jpg")) }
             try? files.removeItem(at: from)
         }
-        // What was heard, and its words, moved on by where each part starts. The people are found again in the whole.
-        await carry("listened") { try Listened.joined(zip(parts, listening).map { ($1.listened, offsets[$0.id] ?? 0) }).write(to: home.appending(path: Listened.fileName)) }
-        let words = HeardWords.joined(zip(parts, listening).map { ($1.words, $0.chapters, $0.duration) }, chapters: joined.chapters, duration: joined.duration)
-        await carry("words") { try words?.write(to: home.appending(path: HeardWords.fileName)) }
+        // With the parts gone there may be room.
+        if !written { await carry("listened and words") { try writeHeard() } }
         try? files.removeItem(at: home.appending(path: Story.fileName))
         for told in extensions.onRemade { await told(self, parts.map(\.id), [joined]) }
         for part in parts { forgetCover(part.id) }
@@ -231,11 +246,12 @@ extension Model {
                 }
             } catch { await log.write("cast edit failed", ["why": "taking apart: \(error)"]) }
         }
-        for index in parts.indices {
+        // The first last: until the others have theirs, it keeps the whole.
+        for index in parts.indices.reversed() {
             let start = book.offset(ofFile: index), range = start..<(start + parts[index].duration), folder = library.folder(for: ids[index])
             await carry("listened") { try listening.listened.part(range).write(to: folder.appending(path: Listened.fileName)) }
-            try? files.removeItem(at: folder.appending(path: HeardWords.fileName))
-            try? listening.words?.part(range, of: book.chapters, duration: book.duration, chapters: parts[index].chapters)?.write(to: folder.appending(path: HeardWords.fileName))
+            let url = folder.appending(path: HeardWords.fileName), mine = listening.words?.part(range, of: book.chapters, duration: book.duration, chapters: parts[index].chapters)
+            await carry("words") { if let mine { try mine.write(to: url) } else if files.fileExists(atPath: url.path) { try files.removeItem(at: url) } }
         }
         try? files.removeItem(at: home.appending(path: Story.fileName))
         for told in extensions.onRemade { await told(self, [book.id], parts) }
