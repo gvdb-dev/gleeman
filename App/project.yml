@@ -34,6 +34,8 @@ targets:
       - package: GleemanKit
       - target: GleemanWidgets
         embed: true
+    scheme:
+      testTargets: [GleemanScreenTests]
     info:
       path: Generated/App-Info.plist
       properties:
@@ -93,3 +95,16 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  # Taps through the app on a simulator: App/ScreenTests/run.sh
+  GleemanScreenTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: ScreenTests
+        excludes: ["*.sh", "*.md"]
+    dependencies:
+      - target: Gleeman
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.gvdb.Gleeman.ScreenTests
+        GENERATE_INFOPLIST_FILE: YES
