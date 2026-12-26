@@ -68,6 +68,29 @@ struct RulesTests {
         #expect(book.playPlace(from: 290, pausedFor: nil) == 290)
     }
 
+    /// The player and the screens ask for the chapter at a place, and one that was not there stopped the app.
+    @Test func aBookWithNoChaptersIsOneChapterWithItsTitle() {
+        var book = Book(title: "Walden", author: "Thoreau", narrator: "", files: [], chapters: [], hasCover: false)
+        #expect(book.chapter(at: 0) == Chapter(title: "Walden", start: 0))
+        #expect(book.chapter(at: 500) == Chapter(title: "Walden", start: 0))
+        book.chapters = chapters
+        #expect(book.chapter(at: 150) == chapters[1])
+    }
+
+    @Test func theLibraryNeverHoldsABookWithNoChapters() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = BookFile(name: "a.m4b", duration: 300, fingerprint: "a"), broken = BookFile(name: "b.m4b", duration: -5, fingerprint: "b")
+        let none = Book(title: "None", author: "", narrator: "", files: [file], chapters: [], hasCover: false)
+        // A length and a place no file has: both are taken out as the library is opened, which left nothing.
+        let odd = Book(title: "Odd", author: "", narrator: "", files: [broken], chapters: [Chapter(title: "One", start: -5)], hasCover: false)
+        let books = try JSONSerialization.jsonObject(with: JSONEncoder().encode([none, odd]))
+        try JSONSerialization.data(withJSONObject: ["books": books, "removed": [String: String]()]).write(to: folder.appending(path: "library.json"))
+        let opened = await (try Library(folder: folder)).books()
+        #expect(opened.map(\.chapters) == [[Chapter(title: "None", start: 0)], [Chapter(title: "Odd", start: 0)]])
+    }
+
     @Test func theSoundFadesOverTheLastTwentySeconds() {
         #expect([30, 20, 10, 0, -1].map { sleepVolume(secondsLeft: $0) } == [1, 1, 0.5, 0, 0])
     }

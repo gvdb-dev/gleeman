@@ -79,7 +79,7 @@ struct FirstMarkView: View {
                             HStack(spacing: 8) {
                                 CoverView(book: book, model: model).frame(width: 22, height: 22).clipShape(.rect(cornerRadius: 4))
                                 (Text(book.title).fontWeight(.semibold).foregroundStyle(Color.primary)
-                                 + Text(" · \(book.chapters[chapterIndex(at: mark.pressed, in: book.chapters)].title) · \(Words.clock(mark.pressed))"))
+                                 + Text(" · \(book.chapter(at: mark.pressed).title) · \(Words.clock(mark.pressed))"))
                                     .font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
                             }
                             MarkWords(mark: mark, size: 16, lines: 4, waiting: model.waiting(mark, in: book))

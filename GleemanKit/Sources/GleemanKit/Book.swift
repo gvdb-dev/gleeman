@@ -104,10 +104,11 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
 
     static let mostChapters = 5_000
 
-    /// Without what no book has and a file or a server can claim: a million chapters, a title as long as a page, a speed of a thousand.
-    var isSane: Bool { chapters.count <= Self.mostChapters && (speed.map((0.5...3.5).contains) ?? true) && chapters.allSatisfy { $0.title.utf8.count <= 500 } }
+    /// Without what no book has and a file or a server can claim: a million chapters, or none, a title as long as a page, a speed of a thousand.
+    var isSane: Bool { !chapters.isEmpty && chapters.count <= Self.mostChapters && (speed.map((0.5...3.5).contains) ?? true) && chapters.allSatisfy { $0.title.utf8.count <= 500 } }
     var sane: Book {
         var out = self
+        if chapters.isEmpty { out.chapters = [Chapter(title: title, start: 0)] }
         if chapters.count > Self.mostChapters { out.chapters = Array(chapters.prefix(Self.mostChapters)) }
         for i in out.chapters.indices where out.chapters[i].title.utf8.count > 500 { out.chapters[i].title = String(out.chapters[i].title.prefix(500)) }
         if let speed, !(0.5...3.5).contains(speed) { out.speed = speed.isFinite ? min(3.5, max(0.5, speed)) : nil }

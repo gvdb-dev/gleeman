@@ -398,7 +398,7 @@ private struct MarkRow: View {
 
     var body: some View {
         let playing = replay.playing == mark.id, gone = model.isGone(book.id)
-        let chapter = book.chapters[chapterIndex(at: mark.pressed, in: book.chapters)].title
+        let chapter = book.chapter(at: mark.pressed).title
         VStack(alignment: .leading, spacing: 9) {
             VStack(alignment: .leading, spacing: 9) {
                 if !mark.text.isEmpty {

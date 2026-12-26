@@ -30,6 +30,11 @@ public func sleepVolume(secondsLeft: Double) -> Double {
 public let speeds: [Double] = (0...60).map { (50 + Double($0) * 5) / 100 }
 
 extension Book {
+    /// The chapter at this place. A book that has none is one chapter, with its title.
+    public func chapter(at seconds: Double) -> Chapter {
+        chapters.isEmpty ? Chapter(title: title, start: 0) : chapters[chapterIndex(at: seconds, in: chapters)]
+    }
+
     /// Where play starts from: the beginning for a book heard to its end, or a little back after a pause. `pausedFor` is nil when it
     /// is not to step back. The end is asked about first, since a step back would leave it.
     public func playPlace(from place: Double, pausedFor: Double?) -> Double {

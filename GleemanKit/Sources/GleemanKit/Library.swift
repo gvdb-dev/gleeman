@@ -43,12 +43,13 @@ public actor Library {
         if FileManager.default.fileExists(atPath: file.path) {
             guard let data = try? Data(contentsOf: file), let kept = try? Self.decoder.decode(Kept.self, from: data) else { throw LibraryError.unreadable }
             self.kept = kept
-            for i in kept.books.indices where !kept.books[i].isSane { self.kept.books[i] = kept.books[i].sane }
             // Lengths taken from files before they were looked at.
             for (index, book) in self.kept.books.enumerated() where book.files.contains(where: { AVBookReader.length($0.duration) != $0.duration }) {
                 for file in book.files.indices { self.kept.books[index].files[file].duration = AVBookReader.length(book.files[file].duration) }
                 self.kept.books[index].chapters = book.chapters.filter { AVBookReader.length($0.start) == $0.start }
             }
+            // After the lengths, which can take out every chapter a book had.
+            for i in self.kept.books.indices where !self.kept.books[i].isSane { self.kept.books[i] = self.kept.books[i].sane }
         } else {
             kept = Kept()
         }

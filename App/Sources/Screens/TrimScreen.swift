@@ -54,7 +54,7 @@ struct TrimScreen: View {
             .font(.system(size: 17)).frame(height: 52)
             .overlay { Text("Trim").font(.system(size: 17, weight: .semibold)) }
             .padding(.top, 18)
-            Text("\(book.chapters[chapterIndex(at: mark.pressed, in: book.chapters)].title) · \(Words.clock(start))")
+            Text("\(book.chapter(at: mark.pressed).title) · \(Words.clock(start))")
                 .font(.system(size: 13.5)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).padding(.top, 6)
             ScrollView {
                 Group {

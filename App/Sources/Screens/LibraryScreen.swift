@@ -226,7 +226,7 @@ struct LibraryScreen: View {
                     VStack(alignment: .leading, spacing: 3) {
                         if let line = model.seriesLine(first) { Text(line).font(.system(size: 13, weight: .semibold)).lineLimit(1) }
                         Text(first.title).font(.system(size: 19, weight: .bold)).lineLimit(2)
-                        Text(first.chapters[index].title == first.title ? first.author : first.chapters[index].title).font(.system(size: 14.5)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(first.chapter(at: seconds).title == first.title ? first.author : first.chapter(at: seconds).title).font(.system(size: 14.5)).foregroundStyle(.secondary).lineLimit(1)
                         Text("\(Words.length(listenersTime(end - seconds, speed: model.speed(of: first)))) left\(first.sample == true ? " \u{00B7} Sample" : " in chapter")").font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                         ProgressView(value: model.fraction(of: first)).tint(.primary).padding(.top, 6)
                     }

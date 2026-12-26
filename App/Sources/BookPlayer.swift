@@ -101,12 +101,12 @@ enum SleepLength: Equatable {
     @ObservationIgnored private static weak var current: BookPlayer?
 
     var chapter: Int { book.map { chapterIndex(at: place, in: $0.chapters) } ?? 0 }
-    var chapterStart: Double { book?.chapters[chapter].start ?? 0 }
+    var chapterStart: Double { book?.chapter(at: place).start ?? 0 }
     var chapterEnd: Double {
         guard let book else { return 0 }
         return chapter + 1 < book.chapters.count ? book.chapters[chapter + 1].start : book.duration
     }
-    var chapterTitle: String { book?.chapters[chapter].title ?? "" }
+    var chapterTitle: String { book?.chapter(at: place).title ?? "" }
     /// The file a place in the open book is in, and where that file starts in the book.
     func file(at seconds: Double) -> (url: URL, start: Double)? {
         guard let book, !book.files.isEmpty else { return nil }

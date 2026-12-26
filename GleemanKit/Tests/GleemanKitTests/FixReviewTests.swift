@@ -207,7 +207,7 @@ import Testing
         return url
     }
     private func kept(_ title: String, _ names: [String]) -> Book {
-        Book(title: title, author: "", narrator: "", files: names.enumerated().map { BookFile(name: $1, duration: 600, fingerprint: "shelf:\(title)/\($0)") }, chapters: [], hasCover: false)
+        Book(title: title, author: "", narrator: "", files: names.enumerated().map { BookFile(name: $1, duration: 600, fingerprint: "shelf:\(title)/\($0)") }, chapters: [Chapter(title: title, start: 0)], hasCover: false)
     }
 
     @Test func aFileThatMayBeOfTwoBooksIsGivenToNeither() async throws {
