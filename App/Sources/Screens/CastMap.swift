@@ -10,6 +10,14 @@ struct CastMap: View {
     let member: CastEntry
     /// Everyone, for the links between those round the middle.
     let members: [CastEntry]
+    /// The colour each has, and the most any two in the book are together, as on the whole map.
+    let groups: [Int: Int]
+    let closest: Double
+    let colours: MapColours
+    /// Where everyone was on the whole map, when it was opened from there. Taken once.
+    @Binding var glide: MapGlide?
+    /// Which way round each ring is, once drawn.
+    @Binding var turned: [String: Bool]
     let centre: (Int) -> Void
     let open: (Int) -> Void
     let link: (Int) -> Void
@@ -18,7 +26,10 @@ struct CastMap: View {
     /// The one kind shown round the middle, or all.
     @State private var filter: MapKind?
     /// Those round the middle in the order that puts linked ones side by side, and the links between them.
-    @State private var ring: (ids: [Int], lines: [MapLine]) = ([], [])
+    @State private var kept: (middle: Int?, ids: [Int], lines: [MapLine], turned: Bool) = (nil, [], [], false)
+    /// What it began from, and whether everyone has gone to their places.
+    @State private var from: MapGlide?
+    @State private var arrived = false
     /// Who is being dragged, and how far from their place.
     @GestureState(resetTransaction: Transaction(animation: UIAccessibility.isReduceMotionEnabled ? nil : .spring(duration: 0.55, bounce: 0.35)))
     private var dragging: (id: Int, pull: CGSize)?
@@ -27,57 +38,114 @@ struct CastMap: View {
     var body: some View {
         let kinds = MapKind.allCases.filter { k in member.linked.contains { $0.what == k } }, only = filter.flatMap { kinds.contains($0) ? $0 : nil }
         let around = Array(member.linked.filter { only == nil || $0.what == only }.prefix(8)), chosen = around.first { $0.id == picked } ?? around.first
+        // Made at once when others show, not after: a place that changed on the way would send them off the map.
+        let ring = Set(kept.ids) == Set(around.map(\.id)) && kept.middle == member.person.id ? kept : ring(around)
         VStack(spacing: 0) {
             if kinds.count > 1 { KindFilter(kinds: kinds, chosen: $filter).padding(.top, 4) }
             GeometryReader { geo in
-                let spots = places(around, in: geo.size), middle = moved(member.person.id, CGPoint(x: geo.size.width / 2, y: geo.size.height / 2))
+                let origin = geo.frame(in: .global).origin, home = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2), start = (from ?? glide).map { g in g.points.mapValues { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) } } ?? [:]
+                let began = began(around, start, home), spots = arrived || still ? places(ring.ids, in: geo.size) : began, middle = moved(member.person.id, arrived || still ? home : start[member.person.id] ?? home)
                 let said = around.filter { $0.label != nil }
                 let words = mapWordSpots(said.map { (middle, moved($0.id, spots[$0.id] ?? middle), WholeMap.width($0.label ?? "") + 16) }, clear: [CGRect(x: middle.x - 38, y: middle.y - 38, width: 76, height: 76)]
                     + around.map { let p = spots[$0.id] ?? middle; return CGRect(x: p.x - 29, y: p.y - 29, width: 58, height: 58) })
                 ZStack {
+                    // The rest of the whole map goes as these find their places.
+                    ForEach(left(start, around), id: \.id) { other in
+                        Circle().fill(colours.fill(groups[other.id])).frame(width: other.size, height: other.size).position(other.at).opacity(arrived ? 0 : 1)
+                    }
+                    .accessibilityHidden(true)
                     ForEach(ring.lines, id: \.self) { line in
                         if let a = spots[line.a], let b = spots[line.b] {
-                            LinkLine(from: moved(line.a, a), to: moved(line.b, b)).stroke(Color.primary.opacity(0.16), style: StrokeStyle(lineWidth: 1.2 + min(1.6, line.strength / 4), lineCap: .round))
+                            LinkLine(from: moved(line.a, a), to: moved(line.b, b)).stroke(colours.line(group(line.a)).opacity(0.2), style: StrokeStyle(lineWidth: min(2.8, LineLook(line.strength, most: closest).width), lineCap: .round)).opacity(arrived ? 1 : 0).animation(settling, value: arrived)
                         }
                     }
                     ForEach(around) { other in
                         let end = moved(other.id, spots[other.id] ?? middle)
+                        let line = LineLook(Double(other.scenes) / (other.moments == nil ? 3 : 1), most: closest)
                         LinkLine(from: middle, to: end)
-                            .stroke(other.label == nil ? Color.primary.opacity(0.25) : Color.primary, style: StrokeStyle(lineWidth: 1.2 + min(5, CGFloat(other.scenes) / (other.moments == nil ? 3 : 1)), lineCap: .round))
+                            .stroke(other.label == nil ? colours.line(group(other.id)).opacity(line.opacity) : Theme.ink, style: StrokeStyle(lineWidth: other.label == nil ? line.width : max(2, line.width), lineCap: .round))
+                            .opacity(arrived || start[other.id] != nil && !still ? 1 : 0)
                     }
                     ForEach(Array(zip(said, words)), id: \.0.id) { other, spot in
                         if let label = other.label {
                             Text(label).font(.system(size: 12, weight: .semibold)).lineLimit(1).padding(.horizontal, 8).frame(maxWidth: 130).frame(height: 22).fixedSize()
                                 .background(Theme.ground, in: .capsule).overlay(Capsule().stroke(.primary))
-                                .position(spot)
+                                .position(spot).opacity(arrived ? 1 : 0)
                                 .allowsHitTesting(false)
                         }
                     }
-                    ForEach(around) { other in
-                        let spot = spots[other.id] ?? middle
-                        node(other.name, other.what, size: 58, fill: chosen?.id == other.id ? Theme.mark : other.what == .idea ? .primary : Theme.node,
-                             ink: chosen?.id == other.id ? Theme.markInk : other.what == .idea ? Theme.ground : .primary, above: spot.y < geo.size.height / 2 - 1)
-                            .position(moved(other.id, spot))
-                            .gesture(drag(other.id))
-                            .onTapGesture { if chosen?.id == other.id { centre(other.id) } else { picked = other.id } }
-                            .accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
-                            .accessibilityLabel([other.name, other.what == .person ? "" : other.what.title, other.phrase, other.moments == nil && !other.saysHowOften ? scenes(other.scenes) : ""].filter { !$0.isEmpty }.joined(separator: ". "))
-                            .accessibilityAction(named: "Put in the middle") { centre(other.id) }
+                    // One list, with the one in the middle, so one put there goes there and the one before it goes out to the ring.
+                    ForEach(around.map { Sign(id: $0.id, name: $0.name, kind: $0.what, link: $0) } + [Sign(id: member.person.id, name: member.person.name, kind: member.person.kind)]) { one in
+                        let spot = one.link == nil ? middle : moved(one.id, spots[one.id] ?? middle), size: CGFloat = one.link == nil ? 76 : 58, was = (from ?? glide)?.sizes[one.id], on = chosen?.id == one.id
+                        node(one.name, one.kind, size: size, fill: one.link == nil ? colours.line(group(one.id) ?? 0) : on ? Theme.mark : one.kind == .idea ? Theme.ink : colours.fill(group(one.id)),
+                             ink: one.link == nil || one.kind == .idea && !on ? Theme.ground : on ? Theme.markInk : .primary, above: one.link == nil ? nil : (spots[one.id] ?? middle).y < home.y - 1, named: arrived)
+                            .scaleEffect(arrived || still ? 1 : (was ?? size * 0.4) / size)
+                            .opacity(arrived || start[one.id] != nil && !still ? 1 : 0)
+                            .position(spot)
+                            .zIndex(one.link == nil ? 1 : 0)
+                            .gesture(drag(one.id))
+                            .onTapGesture { if one.link != nil { if on { centre(one.id) } else { picked = one.id } } }
+                            .accessibilityElement(children: .ignore).accessibilityAddTraits(one.link == nil ? [] : .isButton)
+                            .accessibilityLabel(spoken(one))
+                            .accessibilityActions { if one.link != nil { Button("Put in the middle") { centre(one.id) } } }
                     }
-                    node(member.person.name, member.person.kind, size: 76, fill: .primary, ink: Theme.ground, above: nil)
-                        .position(middle)
-                        .gesture(drag(member.person.id))
-                        .accessibilityLabel("\(member.person.name), in the middle")
                 }
             }
             .padding(.vertical, 18)
             if let chosen { panel(chosen) }
         }
+        .sensoryFeedback(.selection, trigger: picked) { _, now in now != nil }
+        .sensoryFeedback(.selection, trigger: member.person.id)
+        .onAppear {
+            from = glide
+            glide = nil
+            withAnimation(still ? .easeOut(duration: 0.25) : .spring(duration: 0.6, bounce: 0.18)) { arrived = true }
+        }
         .onChange(of: member.person.id) { picked = nil }
         .onChange(of: [member.person.id] + around.map(\.id), initial: true) {
-            let ids = Set(around.map(\.id)), lines = mapLines(among: members.filter { ids.contains($0.id) }).filter(\.strong)
-            ring = (mapRing(around.map(\.id), links: lines.map { ($0.a, $0.b) }), lines)
+            kept = ring
+            if ring.ids.count > 2, turned[member.person.name] == nil { turned[member.person.name] = ring.turned }
         }
+    }
+
+    /// One on the map: in the middle, or linked to it.
+    private struct Sign: Identifiable {
+        var id: Int
+        var name: String
+        var kind: MapKind
+        var link: CastLinked?
+    }
+
+    private func spoken(_ one: Sign) -> String {
+        guard let other = one.link else { return "\(one.name), in the middle" }
+        return [other.name, other.what == .person ? "" : other.what.title, other.phrase, other.moments == nil && !other.saysHowOften ? scenes(other.scenes) : ""].filter { !$0.isEmpty }.joined(separator: ". ")
+    }
+
+    /// The colour they have on the whole map; the book's own where nobody has one.
+    private func group(_ id: Int) -> Int? { groups.isEmpty ? 0 : groups[id] }
+
+    /// Names, and the thin lines at the edge, come when those they belong to are nearly there.
+    private var settling: Animation { .easeOut(duration: 0.25).delay(still ? 0 : 0.25) }
+
+    /// The ring, or the ring the other way round, whichever leaves more of them on the side they come from.
+    private func facing(_ ids: [Int]) -> (ids: [Int], turned: Bool) {
+        guard let first = ids.first else { return (ids, false) }
+        if let known = turned[member.person.name] { return (known ? [first] + ids.dropFirst().reversed() : ids, known) }
+        guard let points = (from ?? glide)?.points, let home = points[member.person.id] else { return (ids, false) }
+        let back = [first] + ids.dropFirst().reversed(), places = castMapPlaces(ids.count)
+        func near(_ ring: [Int]) -> Double { zip(ring, places).reduce(0) { sum, one in sum + (points[one.0].map { p in one.1.x * (p.x - home.x) + one.1.y * (p.y - home.y) } ?? 0) } }
+        return near(back) > near(ids) ? (back, true) : (ids, false)
+    }
+
+    /// Where each begins: where they were on the whole map, or in the middle.
+    private func began(_ around: [CastLinked], _ start: [Int: CGPoint], _ home: CGPoint) -> [Int: CGPoint] {
+        Dictionary(around.map { ($0.id, start[$0.id] ?? start[member.person.id] ?? home) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Those on the whole map with no place here.
+    private func left(_ start: [Int: CGPoint], _ around: [CastLinked]) -> [(id: Int, at: CGPoint, size: CGFloat)] {
+        let here = Set(around.map(\.id) + [member.person.id])
+        return start.filter { !here.contains($0.key) }.map { ($0.key, $0.value, (from ?? glide)?.sizes[$0.key] ?? 30) }.sorted { $0.id < $1.id }
     }
 
     // MARK: The two together
@@ -128,7 +196,7 @@ struct CastMap: View {
 
     // MARK: Pieces
 
-    private func node(_ name: String, _ kind: MapKind, size: CGFloat, fill: Color, ink: Color, above: Bool?) -> some View {
+    private func node(_ name: String, _ kind: MapKind, size: CGFloat, fill: Color, ink: Color, above: Bool?, named: Bool) -> some View {
         let letters = initials(name)
         let sign = kind == .person ? Text(letters).font(.system(size: size * 0.28, weight: .semibold))
             : Text(Image(systemName: kind == .place ? "mappin" : kind.icon)).font(.system(size: size * 0.34, weight: .semibold))
@@ -136,16 +204,21 @@ struct CastMap: View {
             .background(fill, in: KindShape(kind: kind)).background(KindShape(kind: kind).stroke(Theme.ground, lineWidth: 8))
             .overlay {
                 if let above {
-                    Text(name).font(.system(size: 14, weight: .semibold)).lineLimit(1).frame(width: 112).offset(y: (above ? -1 : 1) * (size / 2 + 12))
+                    Text(name).font(.system(size: 14, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85).frame(width: 122).offset(y: (above ? -1 : 1) * (size / 2 + 12))
+                        .opacity(named ? 1 : 0).animation(settling, value: named)
                 }
             }
             .contentShape(.circle)
     }
 
-    private func places(_ around: [CastLinked], in size: CGSize) -> [Int: CGPoint] {
-        let spots = castMapPlaces(around.count)
-        let ids = around.map(\.id), order = Set(ring.ids) == Set(ids) ? ring.ids : ids
-        return Dictionary(zip(order, spots).map { id, s in
+    private func ring(_ around: [CastLinked]) -> (middle: Int?, ids: [Int], lines: [MapLine], turned: Bool) {
+        let ids = Set(around.map(\.id)), lines = mapLines(among: members.filter { ids.contains($0.id) }).filter(\.strong)
+        let faced = facing(mapRing(around.map(\.id), links: lines.map { ($0.a, $0.b) }))
+        return (member.person.id, faced.ids, lines, faced.turned)
+    }
+
+    private func places(_ ids: [Int], in size: CGSize) -> [Int: CGPoint] {
+        Dictionary(zip(ids, castMapPlaces(ids.count)).map { id, s in
             (id, CGPoint(x: size.width / 2 + s.x * (size.width / 2 - 62), y: size.height / 2 + s.y * (size.height / 2 - 52)))
         }, uniquingKeysWith: { a, _ in a })
     }
@@ -163,7 +236,7 @@ struct CastMap: View {
 }
 
 /// A line whose ends move with whatever they join.
-private struct LinkLine: Shape {
+struct LinkLine: Shape {
     var from: CGPoint
     var to: CGPoint
     var animatableData: AnimatablePair<CGPoint.AnimatableData, CGPoint.AnimatableData> {

@@ -388,10 +388,10 @@ public func bookMap(_ story: Story, listened: Listened, place: Double, edits: Ca
                 if tie == nil { room -= 1 }
                 let first = there.first.map { mine[$0] }
                 ideas[i].entry.linked.append(CastLinked(id: who.id, name: who.person.name, scenes: there.count, label: tie?.label, kind: tie?.kind, together: first,
-                                                        from: .idea, what: who.person.kind, mine: tie?.mine ?? false, theirs: tie?.theirs ?? false, moments: mine.count))
+                                                        from: .idea, what: who.person.kind, mine: tie?.mine ?? false, theirs: tie?.theirs ?? false, moments: mine.count, times: there.map { mine[$0].at }))
                 let back = own.flatMap { edits.said($0, from: who.person) }
                 all[j].linked.append(CastLinked(id: p.id, name: p.name, scenes: there.count, label: back?.label, kind: back?.kind, together: first,
-                                                from: who.person.kind, what: .idea, mine: back?.mine ?? false, theirs: back?.theirs ?? false, moments: mine.count))
+                                                from: who.person.kind, what: .idea, mine: back?.mine ?? false, theirs: back?.theirs ?? false, moments: mine.count, times: there.map { mine[$0].at }))
             }
             for k in ideas.indices where k != i {
                 let tie = said[i][all.count + k].flatMap { edits.said($0, from: p) }
@@ -402,7 +402,7 @@ public func bookMap(_ story: Story, listened: Listened, place: Double, edits: Ca
                 guard tie != nil || !here.isEmpty else { continue }
                 if tie == nil { room -= 1 }
                 ideas[i].entry.linked.append(CastLinked(id: other.entry.id, name: other.idea.name, scenes: min(here.count, there.count), label: tie?.label, kind: tie?.kind,
-                                                        together: here.first, from: .idea, what: .idea, mine: tie?.mine ?? false, theirs: tie?.theirs ?? false, moments: mine.count))
+                                                        together: here.first, from: .idea, what: .idea, mine: tie?.mine ?? false, theirs: tie?.theirs ?? false, moments: mine.count, times: here.map(\.at)))
             }
         }
         for i in ideas.indices { ideas[i].entry.linked.sort(by: CastLinked.before) }

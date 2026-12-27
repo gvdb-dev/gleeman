@@ -38,6 +38,8 @@ public struct MapNode: Sendable, Identifiable, Equatable {
     public var radius: Double
     /// The spellings its place is kept by, the most said first.
     var keys: [String]
+    /// When it was heard, in order. Empty for an idea with no moment.
+    var times: [Double] = []
 }
 
 /// A link between two on the map.
@@ -46,6 +48,10 @@ public struct MapLine: Sendable, Hashable {
     public var b: Int
     /// Scenes shared, three to one moment of an idea's.
     public var strength: Double
+    /// Scenes shared, or moments of an idea's.
+    public var scenes = 0
+    /// When they were together, in order.
+    var times: [Double] = []
     /// What the listener said they are, read from the side it was said of.
     public var label: String?
     /// The same, read from each end.
@@ -56,6 +62,8 @@ public struct MapLine: Sendable, Hashable {
     /// The word on it, read from this one's side where they are at an end of it.
     public func word(from id: Int?) -> String? { id.flatMap { labels[$0] } ?? label }
 
+    /// The two it joins, to know it by.
+    public var ends: [Int] { [a, b] }
     public func joins(_ id: Int) -> Bool { a == id || b == id }
     public func other(_ id: Int) -> Int { a == id ? b : a }
 }
@@ -72,7 +80,7 @@ public func mapLines(among entries: [CastEntry]) -> [MapLine] {
                 out[i].labels[e.id] = o.label
             } else {
                 at[pair] = out.count
-                out.append(MapLine(a: pair[0], b: pair[1], strength: Double(o.scenes) / (o.moments == nil ? 3 : 1), label: o.label, labels: o.label.map { [e.id: $0] } ?? [:]))
+                out.append(MapLine(a: pair[0], b: pair[1], strength: Double(o.scenes) / (o.moments == nil ? 3 : 1), scenes: o.scenes, times: o.times, label: o.label, labels: o.label.map { [e.id: $0] } ?? [:]))
             }
         }
     }
@@ -97,6 +105,8 @@ public struct WholeMap: Sendable {
     public private(set) var crowded = false
     /// How many there are of what was asked for, shown or not.
     public private(set) var total = 0
+    /// The smallest a sign is drawn.
+    private(set) var least = 0.0
 
     /// Whether any of them were kept by the listener, and whether every one shown has a link.
     public private(set) var hasKept = false, allLinked = true
@@ -145,10 +155,11 @@ public struct WholeMap: Sendable {
         let small = shown.count > max(Self.few, min(24, Int(size.width * size.height / Self.room)))
         crowded = small
         let (least, range) = small ? (6.0, 15.0) : (15.0, 12.0)
+        self.least = least
         nodes = shown.map { e in
             let idea = e.person.kind == .idea, share = (Double(e.count) / (idea ? mostIdea : most)).squareRoot()
             let r = least + range * min(1, share)
-            return MapNode(id: e.id, name: e.person.name, kind: e.person.kind, radius: e.person.kind == .person ? r : max(small ? 12 : idea ? 15 : 13, r * (idea ? 0.85 : 1)), keys: CastEdits.ordered(e.person))
+            return MapNode(id: e.id, name: e.person.name, kind: e.person.kind, radius: e.person.kind == .person ? r : max(small ? 12 : idea ? 15 : 13, r * (idea ? 0.85 : 1)), keys: CastEdits.ordered(e.person), times: !e.times.isEmpty ? e.times : idea ? e.person.mentions.sorted() : [e.first])
         }
     }
 
@@ -212,7 +223,8 @@ public struct WholeMap: Sendable {
 
     /// The names that can be read with everything at these points, and where each goes: under its sign, inside `bounds`. `always`
     /// shows, then those in `first`, then the ones heard most, none over another's name or sign, or over what is in `clear`.
-    public func named(at points: [Int: CGPoint], in bounds: CGRect, always: Int? = nil, first: Set<Int>, clear: [CGRect] = []) -> [Int: CGRect] {
+    /// A name one of `lines` would run through goes over its sign or beside it, where it is clear of everything there.
+    public func named(at points: [Int: CGPoint], in bounds: CGRect, always: Int? = nil, first: Set<Int>, clear: [CGRect] = [], lines: [(from: CGPoint, to: CGPoint)] = []) -> [Int: CGRect] {
         var out: [Int: CGRect] = [:], taken = clear
         let signs = nodes.compactMap { n in points[n.id].map { (n.id, CGRect(x: $0.x - n.radius + 2, y: $0.y - n.radius + 2, width: n.radius * 2 - 4, height: n.radius * 2 - 4)) } }
         func rank(_ n: MapNode) -> Int { n.id == always ? 0 : first.contains(n.id) ? 1 : 2 }
@@ -224,6 +236,15 @@ public struct WholeMap: Sendable {
             out[n.id] = box
             taken.append(box)
         }
+        for n in nodes {
+            guard !lines.isEmpty, let p = points[n.id], let under = out[n.id], lines.contains(where: { mapCrosses($0.from, $0.to, under) }) else { continue }
+            let w = under.width, r = n.radius + 3
+            let others = [CGRect(x: under.minX, y: p.y - r - 16, width: w, height: 16), CGRect(x: p.x + r, y: p.y - 8, width: w, height: 16), CGRect(x: p.x - r - w, y: p.y - 8, width: w, height: 16)]
+            if let free = others.first(where: { box in
+                bounds.contains(box) && !clear.contains(where: box.intersects) && !signs.contains { $0.0 != n.id && $0.1.intersects(box) }
+                    && !out.contains { $0.key != n.id && $0.value.intersects(box) } && !lines.contains { mapCrosses($0.from, $0.to, box) }
+            }) { out[n.id] = free }
+        }
         return out
     }
 }
@@ -231,7 +252,7 @@ public struct WholeMap: Sendable {
 /// Where everyone was on a book's maps, kept beside the book so each opens looking as it did. One at a time, so two maps laid at
 /// once do not lose each other's places.
 public actor MapPlaces {
-    public static let fileName = "map-places.json"
+    public static let fileName = "map-places.json", seenName = "map-seen.json"
     public static let shared = MapPlaces()
 
     public init() {}
@@ -250,6 +271,23 @@ public actor MapPlaces {
             try? JSONEncoder().encode(all).write(to: url, options: .atomic)
         }
         return spots
+    }
+
+    private struct Seen: Codable {
+        var last: Double, at: Date
+        var before: Double?, beforeAt: Date?
+    }
+
+    /// The map was opened with the listener at `place`. How far they were the last time, and when that was; nil the first time.
+    /// Opened again within three hours it is still the same time.
+    public func opened(at place: Double, now: Date = .now, folder: URL) -> (place: Double, when: Date)? {
+        let url = folder.appending(path: Self.seenName)
+        var seen = (try? JSONDecoder().decode(Seen.self, from: Data(contentsOf: url))) ?? Seen(last: place, at: now)
+        if now.timeIntervalSince(seen.at) > 3 * 3600 { (seen.before, seen.beforeAt) = (seen.last, seen.at) }
+        // Back at the start, those met before are not new.
+        (seen.last, seen.at) = (max(seen.last, place), now)
+        try? JSONEncoder().encode(seen).write(to: url, options: .atomic)
+        return seen.before.flatMap { b in seen.beforeAt.map { (b, $0) } }
     }
 }
 

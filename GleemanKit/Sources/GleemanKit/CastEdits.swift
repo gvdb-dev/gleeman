@@ -639,6 +639,8 @@ func castEntries(_ edited: Story, in book: CastBook, edits: CastEdits, passages:
     for i in people.indices { people[i].name = heardName(people[i], said[i], book: book) }
     let times = said.map { $0.map(\.t).sorted() }
     var shared = [[Int: Int]](repeating: [:], count: people.count), met = [[Int: Double]](repeating: [:], count: people.count)
+    // When each two were together, kept with the lower of them.
+    var when = [[Int: [Double]]](repeating: [:], count: passages ? people.count : 0)
     // As `Story.links`: a map someone sent can put any number of people in a scene, and their pairs grow with the square of them.
     var left = Story.mostShared, pairs = Story.mostPairs
     for scene in edited.scenes {
@@ -656,6 +658,7 @@ func castEntries(_ edited: Story, in book: CastBook, edits: CastEdits, passages:
                 }
                 shared[a][b, default: 0] += 1
                 shared[b][a, default: 0] += 1
+                if passages { when[a][b, default: []].append(max(ta, tb)) }
             }
         }
     }
@@ -708,8 +711,10 @@ func castEntries(_ edited: Story, in book: CastBook, edits: CastEdits, passages:
                 let spelling = (said[i] + said[j]).first { $0.t == t }?.spelling ?? ""
                 together = book.passage(t, spelling) ?? CastPassage(at: t, text: "", range: t...(t + 10))
             }
-            return CastLinked(id: people[j].id, name: people[j].name, scenes: scenes, label: tie?.label ?? made?.label, kind: tie?.kind ?? made?.kind, together: together,
+            var link = CastLinked(id: people[j].id, name: people[j].name, scenes: scenes, label: tie?.label ?? made?.label, kind: tie?.kind ?? made?.kind, together: together,
                               from: people[i].kind, what: people[j].kind, mine: tie?.mine ?? false, theirs: tie?.theirs ?? false, made: key, of: made?.turned == true ? people[i].name : nil)
+            if passages { link.times = (when[pair[0]][pair[1]] ?? []).sorted() }
+            return link
         }
         .sorted(by: CastLinked.before)
         return (i, entry)

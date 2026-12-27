@@ -34,6 +34,7 @@ struct RemovedBooksTests {
         var e = CastEdits(); e.setNote("Kind", for: person())
         try e.write(to: library.map(for: book.id))
         let before = (Listened.read(folder.appending(path: Listened.fileName)), HeardWords.read(folder.appending(path: HeardWords.fileName)), Story.read(folder.appending(path: Story.fileName)))
+        _ = await MapPlaces().opened(at: 1200, now: .now.addingTimeInterval(-86400), folder: folder)
         try await library.remove(book.id)
         #expect(!FileManager.default.fileExists(atPath: folder.path))
         let gone = try #require(await library.removedBooks().first)
@@ -57,6 +58,8 @@ struct RemovedBooksTests {
         #expect(Story.read(folder.appending(path: Story.fileName)) == before.2)
         #expect(CastEdits.read(library.map(for: id)).notes == ["Anna": "Kind"])
         #expect(library.home(for: id) == folder)
+        // Who is new on its map is still counted from when it was last open.
+        #expect(await MapPlaces().opened(at: 2500, folder: folder)?.place == 1200)
     }
 
     @Test func aBookWithNothingKeptLeavesNothing() async throws {

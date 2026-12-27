@@ -79,7 +79,7 @@ public struct RemovedBook: Codable, Equatable, Identifiable, Sendable {
 /// Keeping what a removed book leaves behind, in `Maps/<book id>/`, beside the listener's edits. In the iPhone's backup.
 enum RemovedKeep {
     /// As they are in the book's folder. The words of a long book are most of it, so they are kept small.
-    static let small = [HeardWords.fileName, Story.fileName], plain = [Listened.fileName, MapPlaces.fileName, "cover.jpg"]
+    static let small = [HeardWords.fileName, Story.fileName], plain = [Listened.fileName, MapPlaces.fileName, MapPlaces.seenName, "cover.jpg"]
 
     /// Keeps a book that has marks or a map, and of one with neither only what was heard. Nothing of the sample.
     /// `from` is its folder and `to` where its map is. What says what was heard and that it was here is written first, and it throws

@@ -35,6 +35,8 @@ struct Look {
     var edge: Color
     /// A pale top edge wants a dark clock.
     var pale: Bool
+    /// Another colour of the cover, where it has one: the second on its book map.
+    var second: Color?
 
     private static let inks: [(Double, Double, Double)] = [
         (0.165, 0.184, 0.400), (0.133, 0.220, 0.173), (0.227, 0.059, 0.078), (0.114, 0.227, 0.310),
@@ -86,8 +88,11 @@ extension UIImage {
         let top = average(rows: 0..<1), bottom = colour(rows: (n * 2 / 3)..<n)
         let scale = min(1, 0.11 / max(0.001, light(bottom)))
         let edge = top
+        var all: [(red: Double, green: Double, blue: Double)] = []
+        for i in stride(from: 0, to: pixels.count, by: 4) { all.append((Double(pixels[i]) / 255, Double(pixels[i + 1]) / 255, Double(pixels[i + 2]) / 255)) }
+        let second = mapSecond(all, tone: bottom).map { Color(red: $0.red, green: $0.green, blue: $0.blue) }
         return Look(tone: Color(red: bottom.0 * scale, green: bottom.1 * scale, blue: bottom.2 * scale),
-                    edge: Color(red: edge.0, green: edge.1, blue: edge.2), pale: light(edge) > 0.6)
+                    edge: Color(red: edge.0, green: edge.1, blue: edge.2), pale: light(edge) > 0.6, second: second)
     }
 }
 

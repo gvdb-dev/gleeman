@@ -175,6 +175,8 @@ public struct CastLinked: Equatable, Sendable, Identifiable {
     public var isYours: Bool { label != nil && made == nil && !theirs }
     /// For a link from an idea's moments: how many the idea has. `scenes` is then how many of them the two share.
     public var moments: Int?
+    /// When they were together, scene by scene or moment by moment, in order. Empty where only the count is known.
+    var times: [Double] = []
     /// The link is the Mac's map's, not the listener's: what it is known by.
     public var made: String?
     /// For a link only known from its other side, whose name its words go before.

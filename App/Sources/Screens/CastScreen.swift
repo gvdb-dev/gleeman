@@ -9,6 +9,9 @@ struct CastLoad: Sendable {
     var members: [CastEntry]
     /// Those taken out, by the name they had, to put back.
     var takenOut: [CastFixLine] = []
+    /// The colour each has on the maps, and the most any two are together: the same on every map of this reading.
+    var groups: [Int: Int] = [:]
+    var closest = 0.0
     /// The story's people before the edits, which the edits are made against.
     var story: Story
     var edits: CastEdits
@@ -46,7 +49,11 @@ struct CastLoad: Sendable {
         out.story = story
         // What was kept by hand shows at once; the people wait for the book rule.
         out.members = bookMap(story, listened: listened, place: place, edits: edits, words: words, marks: marks, showPeople: state == .shown, passages: passages, memo: out.uses)
-        if passages { out.takenOut = castTakenOut(story: story, listened: listened, place: place, edits: edits, words: words, members: out.members, memo: out.uses) }
+        if passages {
+            out.takenOut = castTakenOut(story: story, listened: listened, place: place, edits: edits, words: words, members: out.members, memo: out.uses)
+            out.groups = mapGroups(out.members, place: place, known: Set(edits.known))
+            out.closest = mapClosest(out.members)
+        }
         return out
     }
 
@@ -173,6 +180,10 @@ struct CastScreen: View {
     @State private var newName = ""
     /// How the whole map was left.
     @State private var look = MapLook()
+    /// Where everyone was on the whole map, for the map round the one put in the middle to begin from.
+    @State private var glide: MapGlide?
+    /// Which way round the ring of each is drawn, by name, so it is the same when they are seen again.
+    @State private var turned: [String: Bool] = [:]
 
     /// A change could not be kept.
     @State private var notKept = false
@@ -643,9 +654,12 @@ struct CastScreen: View {
 
     private func whole(_ load: CastLoad) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            header("Whole map", "\(book.title) · up to \(placeWords(load.place))") {}
-            WholeMapView(book: book, load: load, folder: model.library.home(for: book.id), look: $look, centre: { entry in
-                if let key = lead(entry.person), member(key, in: load) != nil { trail.append(.map(key)) }
+            header("Whole map", "\(book.title) · \(look.back(from: load.place).map { "at \(book.chapters.isEmpty ? Words.clock($0) : book.chapters[chapterIndex(at: $0, in: book.chapters)].title)" } ?? "up to \(placeWords(load.place))")") {}
+            WholeMapView(book: book, load: load, folder: model.library.home(for: book.id), colours: MapColours(model.look(for: book)), look: $look, centre: { entry, from in
+                if let key = lead(entry.person), member(key, in: load) != nil {
+                    glide = from
+                    trail.append(.map(key))
+                }
             }, open: { entry in
                 if let key = lead(entry.person), member(key, in: load) != nil { trail.append(.person(key)) }
             })
@@ -655,9 +669,9 @@ struct CastScreen: View {
     private func map(_ member: CastEntry, _ load: CastLoad) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             header(member.person.name, "Links so far, up to \(placeWords(load.place))") {}
-            CastMap(model: model, book: book, member: member, members: load.members, centre: { id in
+            CastMap(model: model, book: book, member: member, members: load.members, groups: load.groups, closest: load.closest, colours: MapColours(model.look(for: book)), glide: $glide, turned: $turned, centre: { id in
                 if let found = load.members.first(where: { $0.person.id == id }), !found.linked.isEmpty, let key = lead(found.person) {
-                    withAnimation(.spring(duration: 0.5)) { trail[trail.count - 1] = .map(key) }
+                    withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .spring(duration: 0.55, bounce: 0.18)) { trail[trail.count - 1] = .map(key) }
                 }
             }, open: { open($0, in: load) }, link: { id in
                 if let found = load.members.first(where: { $0.person.id == id }), let key = lead(found.person) { sheet = .link(key) }
