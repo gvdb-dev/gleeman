@@ -132,7 +132,7 @@ extension Model {
             linked.inCloud = folder.inCloud
         }
         do { try await library.link(linked) } catch {
-            importProblem = ("This folder could not be linked", error.localizedDescription)
+            importProblem = ("This folder could not be linked", plainReason(error))
             await log.write("link failed", ["why": "\(error)"])
             return
         }
@@ -307,7 +307,7 @@ extension Model {
             case ImportError.notAudio: ("not audio", "This book could not be played", "\(name) is not an audio file Gleeman can play.")
             case let error as CocoaError where [.fileReadNoSuchFile, .fileNoSuchFile].contains(error.code):
                 ("missing", "This book is no longer in its folder", "\(name) was moved or deleted from \(place). Your place and your marks are kept.")
-            default: ("\(error)", "This book could not be fetched", "\(name): \(error.localizedDescription)")
+            default: ("\(error)", "This book could not be fetched", "\(name): \(plainReason(error))")
             }
             if Task.isCancelled || error is CancellationError { stoppedFetches.insert(book.id) }
             if Task.isCancelled || error is CancellationError { await log.write("fetch stopped") } else { await log.write("fetch failed", ["why": why]) }

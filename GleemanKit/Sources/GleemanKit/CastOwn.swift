@@ -181,7 +181,7 @@ public struct CastLinked: Equatable, Sendable, Identifiable {
     var of: String?
     public var isTurned: Bool { of != nil }
 
-    /// "Niece or nephew of Brandt", "Lodger", "Often together", or "There in 4 of your 5 moments".
+    /// "Niece or nephew of Brandt", "Lodger", "Together twice", "Often together", or "There in 4 of your 5 moments".
     public var phrase: String {
         guard let label, let first = label.first else { return shared }
         let said = first.uppercased() + label.dropFirst()
@@ -194,6 +194,9 @@ public struct CastLinked: Equatable, Sendable, Identifiable {
         return (from == .idea || what == .idea ? first.uppercased() + label.dropFirst() : phrase) + (isYours ? ", you said" : "")
     }
 
+    /// The words are "Together twice", which hold the number of scenes themselves.
+    public var saysHowOften: Bool { label == nil && moments == nil && (1..<5).contains(scenes) }
+
     /// What they share, where no link was named.
     private var shared: String {
         guard scenes > 0 else { return "" }
@@ -202,7 +205,10 @@ public struct CastLinked: Equatable, Sendable, Identifiable {
             if from == .idea, what == .idea { return "Together in \(some)" }
             return from != .idea ? "In \(some)" : moments == 1 ? "There at your one moment" : "There in \(scenes) of your \(moments) moments"
         }
-        return (from == .place) != (what == .place) ? "Often there" : "Often together"
+        // Two are linked from the second scene they share, which is not yet often.
+        let there = (from == .place) != (what == .place)
+        guard saysHowOften else { return there ? "Often there" : "Often together" }
+        return "\(there ? "There" : "Together") \(scenes == 1 ? "once" : scenes == 2 ? "twice" : "\(scenes) times")"
     }
 
     /// Links the listener named first, then the most shared.

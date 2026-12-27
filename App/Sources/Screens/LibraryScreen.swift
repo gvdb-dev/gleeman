@@ -324,7 +324,7 @@ private struct ContinueShelf: View {
                         if let line = model.seriesLine(first) { Text(line).font(.system(size: 13, weight: .semibold)).lineLimit(1) }
                         Text(first.title).font(.system(size: 19, weight: .bold)).lineLimit(2)
                         Text(first.chapter(at: seconds).title == first.title ? first.author : first.chapter(at: seconds).title).font(.system(size: 14.5)).foregroundStyle(.secondary).lineLimit(1)
-                        Text("\(Words.length(listenersTime(end - seconds, speed: model.speed(of: first)))) left\(first.sample == true ? " \u{00B7} Sample" : " in chapter")").font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                        Text("\(Words.length(listenersTime(end - seconds, speed: model.speed(of: first)))) left\(first.sample == true ? "\u{00A0}\u{00B7} Sample" : " in chapter")").font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         ProgressView(value: model.fraction(of: first)).tint(.primary).padding(.top, 6)
                     }
                     Spacer(minLength: 0)

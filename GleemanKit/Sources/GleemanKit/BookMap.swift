@@ -543,3 +543,8 @@ public func isEnglishWord(_ text: String) -> Bool {
     tagger.setLanguage(.english, range: text.startIndex..<text.endIndex)
     return tagger.tag(at: text.startIndex, unit: .word, scheme: .lemma).0 != nil
 }
+
+/// Under a name in the book map's list: "First heard Ch 1 · last heard Ch 9", or "Heard in Ch 1" when that is the only one.
+public func heardWords(first: String, last: String) -> String {
+    first == last ? "Heard in \(first)" : "First heard \(first) · last heard \(last)"
+}

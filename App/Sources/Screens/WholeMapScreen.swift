@@ -242,7 +242,7 @@ struct WholeMapView: View {
                 capsule("Open \(picked.person.kind == .person ? shortName(picked.person.name) : picked.person.inline)") { open(picked) }
             }
         } else if let laid {
-            let shown = laid.map.nodes.count, total = laid.map.total, everyone = laid.kind == nil || laid.kind == .person ? "Everyone" : "All", left = total - shown
+            let shown = laid.map.nodes.count, total = laid.map.total, everyone = laid.members.values.allSatisfy { $0.person.kind == .person } || laid.kind == .person ? "Everyone" : "All", left = total - shown
             let more = !laid.everyone && laid.all > shown, count = left == 0 ? "\(total)" : "\(shown) of \(total)"
             row(more ? "\(shown) of \(total) shown" : "\(everyone): \(count) \(laid.map.allLinked ? "linked so far" : "shown")",
                 more ? (laid.map.hasKept ? "The ones heard most, and all that you kept" : "The ones heard most")

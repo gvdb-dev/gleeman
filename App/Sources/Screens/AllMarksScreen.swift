@@ -30,8 +30,16 @@ struct MarksCard: View {
                             .frame(width: 34, height: 34).background(Theme.mark, in: .rect(cornerRadius: 10))
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Newest").font(.system(size: 17, weight: .semibold))
-                            Text([book.title, chapter(of: newest, in: book), MarkDays.label(newest.made, now: .now).lowercased()].joined(separator: " · "))
-                                .font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                            let day = MarkDays.label(newest.made, now: .now).lowercased()
+                            // Where not all of it fits, the chapter goes first and the day stays whole.
+                            ViewThatFits(in: .horizontal) {
+                                Text([book.title, chapter(of: newest, in: book), day].joined(separator: " · ")).lineLimit(1)
+                                HStack(spacing: 0) {
+                                    Text(book.title).lineLimit(1)
+                                    Text(" · \(day)").lineLimit(1).fixedSize()
+                                }
+                            }
+                            .font(.system(size: 13)).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 6)
                         if new > 0 {

@@ -499,12 +499,12 @@ public enum Step {
 
     /// Why a round did not finish, in words for the listener.
     public static func trouble(mac: Bool, problem: StepTrouble, at address: URL? = nil) -> String {
-        guard mac else { return problem == .refused ? "The server has signed Gleeman out. Add it again\(address.map { " as \($0.absoluteString)" } ?? ""): nothing here is lost." : "The server cannot be reached just now." }
+        guard mac else { return problem == .refused ? "The server has signed Gleeman out. Add it again\(address.map { " as \($0.absoluteString)" } ?? ""): nothing here is lost." : "The server cannot be reached just now. Check that it is running, and that this iPhone is on a network that reaches it." }
         switch problem {
         case .refused: return "VoxCarrel no longer knows this iPhone. Add it there again, then connect with the new code. Do not disconnect first: books that are not on this iPhone would lose their marks."
         case .notServing: return "VoxCarrel on your Mac is not serving players just now."
         case .noLibrary: return "No library is open in VoxCarrel on your Mac."
-        case .unreachable: return "Your Mac cannot be reached just now."
+        case .unreachable: return "Your Mac cannot be reached just now. Check that it is awake and that VoxCarrel is open."
         }
     }
 

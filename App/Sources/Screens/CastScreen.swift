@@ -504,7 +504,7 @@ struct CastScreen: View {
 
     private func under(_ member: CastEntry) -> String? {
         if member.person.kind == .idea { return member.about ?? (member.count > 0 ? "First kept \(ch(member.first))" : nil) }
-        return "First heard \(ch(member.first)) · last heard \(ch(member.last))"
+        return heardWords(first: ch(member.first), last: ch(member.last))
     }
 
     /// Why the people are not here, or not all of them.

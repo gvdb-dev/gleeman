@@ -625,7 +625,7 @@ import UIKit
         }
         for (url, why) in back.failed {
             noRoom.insert(url)
-            refuse(("This file could not be added", "\u{201C}\(url.lastPathComponent)\u{201D}: \(why.localizedDescription)"), told: toldNoRoom([url], again: move))
+            refuse(("This file could not be added", "\u{201C}\(url.lastPathComponent)\u{201D}: \(plainReason(why))"), told: toldNoRoom([url], again: move))
             await log.write("audio not given back", ["why": "\(why)"])
         }
         var groups = await books(in: back.left)[...]
@@ -650,7 +650,7 @@ import UIKit
             } catch {
                 let full = (error as? CocoaError)?.code == .fileWriteOutOfSpace
                 if full { noRoom.formUnion(group) }
-                refuse(("This file could not be added", "\u{201C}\(name)\u{201D}: \(error.localizedDescription)"), told: full && toldNoRoom(group, again: move))
+                refuse(("This file could not be added", "\u{201C}\(name)\u{201D}: \(plainReason(error))"), told: full && toldNoRoom(group, again: move))
                 await log.write("book refused", ["why": "\(error)"])
             }
         }

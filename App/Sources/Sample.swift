@@ -82,7 +82,7 @@ struct SampleOffer: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Walden").font(.system(size: 18, weight: .semibold))
                         Text("Henry David Thoreau").font(.system(size: 13.5)).foregroundStyle(.secondary)
-                        Text("A 5-minute sample, read for LibriVox").font(.system(size: 13.5)).foregroundStyle(.secondary)
+                        Text("A 5-minute sample, read for LibriVox").font(.system(size: 13.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
                 }

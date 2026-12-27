@@ -47,35 +47,35 @@ struct SettingsScreen: View {
                 .padding(.bottom, 22)
 
                 group("Listening", [
-                    ("Skip back", AnyView(choice($skipBack, lengths) { "\(Int($0)) s" }), nil),
-                    ("Skip forward", AnyView(choice($skipForward, lengths) { "\(Int($0)) s" }), "Hold either skip button to change chapter."),
-                    ("Speed for new books", AnyView(choice($defaultSpeed, [0.8, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2]) { Words.speed($0) }), nil),
-                    ("Sleep timer starts at", AnyView(choice($sleepDefault, [5, 15, 30, 45, 60]) { "\($0) min" }), nil),
-                    ("Sound for all books", AnyView(choice($allSound, SoundPreset.allCases.filter { $0 != .custom || allSound == .custom }) { $0.name }.onChange(of: allSound) {
+                    ("Skip back", AnyView(choice("Skip back", $skipBack, lengths) { "\(Int($0)) s" }), nil),
+                    ("Skip forward", AnyView(choice("Skip forward", $skipForward, lengths) { "\(Int($0)) s" }), "Hold either skip button to change chapter."),
+                    ("Speed for new books", AnyView(choice("Speed for new books", $defaultSpeed, [0.8, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2]) { Words.speed($0) }), nil),
+                    ("Sleep timer starts at", AnyView(choice("Sleep timer starts at", $sleepDefault, [5, 15, 30, 45, 60]) { "\($0) min" }), nil),
+                    ("Sound for all books", AnyView(choice("Sound for all books", $allSound, SoundPreset.allCases.filter { $0 != .custom || allSound == .custom }) { $0.name }.onChange(of: allSound) {
                         guard allSound != Settings.sounds.all.preset else { return }
                         var sounds = Settings.sounds
                         sounds.all = Sound(allSound)
                         Settings.sounds = sounds
                         model.player.soundSettingsChanged()
                     }), "A book can have its own, chosen on the player."),
-                    ("Even out the volume", AnyView(toggle($evenVolume).onChange(of: evenVolume) { model.player.soundSettingsChanged() }), "Quiet parts are turned up and loud ones down. The file is not changed."),
-                    ("Louder", AnyView(toggle($louder).onChange(of: louder) { model.player.soundSettingsChanged() }), "For when full volume is not enough. The loudest moments are held back."),
-                    ("Smart rewind", AnyView(toggle($restartEarlier)), "After a pause, start a few seconds earlier, more after a day."),
+                    ("Even out the volume", AnyView(toggle("Even out the volume", $evenVolume).onChange(of: evenVolume) { model.player.soundSettingsChanged() }), "Quiet parts are turned up and loud ones down. The file is not changed."),
+                    ("Louder", AnyView(toggle("Louder", $louder).onChange(of: louder) { model.player.soundSettingsChanged() }), "For when full volume is not enough. The loudest moments are held back."),
+                    ("Smart rewind", AnyView(toggle("Smart rewind", $restartEarlier)), "After a pause, start a few seconds earlier, more after a day."),
                 ])
                 group("Listening stats", [
-                    ("Show the listening card", AnyView(toggle($listeningCard)), "Your time, goals and badges, at the bottom of the Library. Kept on this iPhone."),
-                    ("A raven called \(quillName.isEmpty ? "Quill" : quillName)", AnyView(toggle($quill)), "Says an odd fact each week."),
-                ] + (quill ? [("Name", AnyView(TextField("Quill", text: $quillName).multilineTextAlignment(.trailing).autocorrectionDisabled().frame(maxWidth: 160)), nil)] : []))
+                    ("Show the listening card", AnyView(toggle("Show the listening card", $listeningCard)), "Your time, goals and badges, at the bottom of the Library. Kept on this iPhone."),
+                    ("A raven called \(quillName.isEmpty ? "Quill" : quillName)", AnyView(toggle("A raven called \(quillName.isEmpty ? "Quill" : quillName)", $quill)), "Says an odd fact each week."),
+                ] + (quill ? [("Name", AnyView(TextField("Quill", text: $quillName).multilineTextAlignment(.trailing).autocorrectionDisabled().frame(maxWidth: 160).accessibilityLabel("Name")), nil)] : []))
                 group("Book maps", [
-                    ("Show book maps", AnyView(toggle(.init(get: { model.bookMaps }, set: { model.setBookMaps($0) }))),
+                    ("Show book maps", AnyView(toggle("Show book maps", .init(get: { model.bookMaps }, set: { model.setBookMaps($0) }))),
                      model.bookMaps ? "The people, places and ideas in a book, as far as you have listened." : "No map is shown or made. What you added is kept for when you turn this on."),
                 ])
                 group("Marks", [
-                    ("Mark button for new books", AnyView(choice($markButton, MarkButton.allCases.map(\.rawValue)) { MarkButton(saved: $0).name }), "Each book can have its own size, chosen at the top of its marks."),
-                    ("A mark keeps the last", AnyView(choice($markLength, [15.0, 30, 45, 60]) { "\(Int($0)) s" }), nil),
-                    ("Sound when a mark is made", AnyView(toggle($markSound)), nil),
-                    ("Next track on headphones makes a mark", AnyView(toggle($nextTrackMarks)), "Instead of going to the next chapter."),
-                    ("Mark button on the lock screen", AnyView(toggle($lockScreenMark).onChange(of: lockScreenMark) {
+                    ("Mark button for new books", AnyView(choice("Mark button for new books", $markButton, MarkButton.allCases.map(\.rawValue)) { MarkButton(saved: $0).name }), "Each book can have its own size, chosen at the top of its marks."),
+                    ("A mark keeps the last", AnyView(choice("A mark keeps the last", $markLength, [15.0, 30, 45, 60]) { "\(Int($0)) s" }), nil),
+                    ("Sound when a mark is made", AnyView(toggle("Sound when a mark is made", $markSound)), nil),
+                    ("Next track on headphones makes a mark", AnyView(toggle("Next track on headphones makes a mark", $nextTrackMarks)), "Instead of going to the next chapter."),
+                    ("Mark button on the lock screen", AnyView(toggle("Mark button on the lock screen", $lockScreenMark).onChange(of: lockScreenMark) {
                         Task { lockScreenMark ? await model.activity.show(why: "setting") : await model.activity.hide() }
                     }), "Off, the lock screen shows only the system\u{2019}s player. The Action Button and headphones can still make marks."),
                 ])
@@ -100,8 +100,8 @@ struct SettingsScreen: View {
                 group("Storage", [
                     ("Books on this iPhone", AnyView(Text(bytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "").foregroundStyle(.secondary).monospacedDigit()), nil),
                     ("Linked folders", AnyView(folderMenu), folderNote),
-                    ("Keep the books I am listening to", AnyView(toggle($keepStarted).onChange(of: keepStarted) { tidy() }), "A linked book is copied to this iPhone when you start it."),
-                    ("Free the space when I finish a book", AnyView(toggle($freeFinished).onChange(of: freeFinished) { tidy() }), "The book stays in your library and in its folder."),
+                    ("Keep the books I am listening to", AnyView(toggle("Keep the books I am listening to", $keepStarted).onChange(of: keepStarted) { tidy() }), "A linked book is copied to this iPhone when you start it."),
+                    ("Free the space when I finish a book", AnyView(toggle("Free the space when I finish a book", $freeFinished).onChange(of: freeFinished) { tidy() }), "The book stays in your library and in its folder."),
                 ])
                 if shows("Advanced") || shows("Cover depth") || shows("Show the tips again") || shows("Share the log") || (Self.developing && shows("Detailed log")) {
                     VStack(spacing: 0) {
@@ -122,7 +122,7 @@ struct SettingsScreen: View {
                                     Text("The cover moves a little as you tilt the iPhone. Off when Reduce Motion is on.").font(.system(size: 13)).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                toggle($coverDepth)
+                                toggle("Cover depth", $coverDepth)
                             }
                             .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 52)
                             if Self.developing {
@@ -133,7 +133,7 @@ struct SettingsScreen: View {
                                         Text(detailedLogNote).font(.system(size: 13)).foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                    toggle($detailedLog).onChange(of: detailedLog) { DetailedLog.shared.turn(detailedLog) }
+                                    toggle("Detailed log", $detailedLog).onChange(of: detailedLog) { DetailedLog.shared.turn(detailedLog) }
                                 }
                                 .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 52)
                             }
@@ -253,7 +253,7 @@ struct SettingsScreen: View {
             }
             .foregroundStyle(.secondary).font(.system(size: 17))
         }
-        .tint(.secondary)
+        .tint(.secondary).accessibilityLabel("Linked folders").accessibilityValue(model.folders.isEmpty ? "None" : "\(model.folders.count)")
     }
 
     private var folderNote: String {
@@ -289,14 +289,15 @@ struct SettingsScreen: View {
         }
     }
 
-    private func toggle(_ value: Binding<Bool>) -> some View {
+    /// The name is not drawn, as the row says it: VoiceOver reads it.
+    private func toggle(_ name: String, _ value: Binding<Bool>) -> some View {
         // Dark when on, never yellow: yellow means a mark.
-        Toggle("", isOn: value).labelsHidden().tint(Color.primary.opacity(0.85))
+        Toggle(name, isOn: value).labelsHidden().tint(Color.primary.opacity(0.85))
     }
 
-    private func choice<Value: Hashable>(_ value: Binding<Value>, _ options: [Value], _ name: @escaping (Value) -> String) -> some View {
+    private func choice<Value: Hashable>(_ title: String, _ value: Binding<Value>, _ options: [Value], _ name: @escaping (Value) -> String) -> some View {
         Menu {
-            Picker("", selection: value) { ForEach(options, id: \.self) { Text(name($0)).tag($0) } }
+            Picker(title, selection: value) { ForEach(options, id: \.self) { Text(name($0)).tag($0) } }
         } label: {
             HStack(spacing: 4) {
                 Text(name(value.wrappedValue)).monospacedDigit()
@@ -304,6 +305,6 @@ struct SettingsScreen: View {
             }
             .foregroundStyle(.secondary).font(.system(size: 17))
         }
-        .tint(.secondary)
+        .tint(.secondary).accessibilityLabel(title).accessibilityValue(name(value.wrappedValue))
     }
 }

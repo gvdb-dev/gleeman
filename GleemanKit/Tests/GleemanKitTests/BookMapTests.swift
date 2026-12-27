@@ -278,7 +278,7 @@ struct BookMapTests {
         edits.keep("Pier", at: 12, as: .place)
         edits.keep("Pier", at: 112, as: .place)
         var pier = only(map(base, edits), "Pier")
-        #expect(pier?.linked.map(\.row) == ["Often there"])
+        #expect(pier?.linked.map(\.row) == ["There twice"])
         edits.tie(base.people[1], to: pier!.person, .livesIn)
         pier = only(map(base, edits), "Pier")
         #expect(pier?.linked.first?.row == "Lives here, you said")

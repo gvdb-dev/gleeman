@@ -1,11 +1,20 @@
 import CoreGraphics
 import Foundation
 
-/// A person's initials: "C" for Clark, "MQ" for Mara Quint, "S" for The stranger.
+/// A person's initials: "C" for Clark, "MQ" for Mara Quint, "S" for The stranger. "We" for Mr. Weston: with a title and one name,
+/// the title says little and one letter less.
 public func initials(_ name: String) -> String {
-    let words = withoutThe(name).split(separator: " ")
+    let all = withoutThe(name).split(separator: " "), words = all.drop(while: isTitle)
+    if words.isEmpty { return all.first?.first.map { String($0).uppercased() } ?? "" }
+    if words.count == 1, all.count > 1, let only = words.first { return only.prefix(1).uppercased() + only.dropFirst().prefix(1).lowercased() }
     return [words.first, words.count > 1 ? words.last : nil].compactMap { $0?.first.map { String($0).uppercased() } }.joined()
 }
+
+/// Said before a name, and no part of it.
+private let titles = Spelling.titles.union(["mr", "mrs", "miss", "ms", "sir", "lady", "lord", "dame", "madame", "monsieur", "mademoiselle", "madam", "frau", "senor", "senora",
+                                            "professor", "prof", "reverend", "rev", "capt", "col", "gen", "lt", "sgt", "uncle", "aunt"])
+
+private func isTitle(_ word: Substring) -> Bool { titles.contains(word.lowercased().filter { $0 != "." }) }
 
 /// "A" and "An" are left out only before a word that is no name: An Nguyen is called An.
 private func withoutThe(_ name: String) -> String {
@@ -15,7 +24,9 @@ private func withoutThe(_ name: String) -> String {
 
 /// "Mara" for Mara Quint, and "The stranger" whole.
 public func shortName(_ name: String) -> String {
-    withoutThe(name) == name ? name.split(separator: " ").first.map(String.init) ?? name : name
+    guard withoutThe(name) == name else { return name }
+    let words = name.split(separator: " "), titled = words.prefix(while: isTitle).count
+    return words.isEmpty ? name : words.prefix(titled + 1).joined(separator: " ")
 }
 
 /// One on the whole map.

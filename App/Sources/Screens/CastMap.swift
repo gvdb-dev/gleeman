@@ -61,7 +61,7 @@ struct CastMap: View {
                             .gesture(drag(other.id))
                             .onTapGesture { if chosen?.id == other.id { centre(other.id) } else { picked = other.id } }
                             .accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
-                            .accessibilityLabel([other.name, other.what == .person ? "" : other.what.title, other.phrase, other.moments == nil ? scenes(other.scenes) : ""].filter { !$0.isEmpty }.joined(separator: ". "))
+                            .accessibilityLabel([other.name, other.what == .person ? "" : other.what.title, other.phrase, other.moments == nil && !other.saysHowOften ? scenes(other.scenes) : ""].filter { !$0.isEmpty }.joined(separator: ". "))
                             .accessibilityAction(named: "Put in the middle") { centre(other.id) }
                     }
                     node(member.person.name, member.person.kind, size: 76, fill: .primary, ink: Theme.ground, above: nil)
@@ -115,6 +115,8 @@ struct CastMap: View {
             let first = other.together.map { "irst at \(castPlace($0.at, in: book, joiner: " · "))" }
             return [!other.isYours ? nil : "You said", first.map { (!other.isYours ? "F" : "f") + $0 }].compactMap(\.self).joined(separator: " · ")
         }
+        // "Together twice" is said already: where the first was says more.
+        if other.saysHowOften { return other.together.map { "First at \(castPlace($0.at, in: book, joiner: " · "))" } ?? "" }
         return [!other.isYours ? nil : "You said", other.scenes > 0 ? "\(!other.isYours ? "Together" : "together") in \(scenes(other.scenes))" : nil].compactMap(\.self).joined(separator: " · ")
     }
 

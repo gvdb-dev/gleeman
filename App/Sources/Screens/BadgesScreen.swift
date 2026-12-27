@@ -31,12 +31,12 @@ struct GoalsScreen: View {
                     .font(.system(size: 14)).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.top, 12)
                 label("Show")
                 card {
-                    row("Goals", nil) { toggle($showGoals) }
+                    row("Goals", nil) { toggle("Goals", $showGoals) }
                     Divider().padding(.horizontal, 16)
-                    row("Badges", nil) { toggle($showBadges) }
+                    row("Badges", nil) { toggle("Badges", $showBadges) }
                     Divider().padding(.horizontal, 16)
                     row("A note when a goal is met", "On the lock screen, once") {
-                        toggle($goalNote).onChange(of: goalNote) {
+                        toggle("A note when a goal is met", $goalNote).onChange(of: goalNote) {
                             if goalNote { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
                         }
                     }
@@ -84,8 +84,8 @@ struct GoalsScreen: View {
         .background(Theme.field, in: .rect(cornerRadius: 10))
     }
 
-    private func toggle(_ value: Binding<Bool>) -> some View {
-        Toggle("", isOn: value).labelsHidden().tint(Color.primary.opacity(0.85))
+    private func toggle(_ name: String, _ value: Binding<Bool>) -> some View {
+        Toggle(name, isOn: value).labelsHidden().tint(Color.primary.opacity(0.85))
     }
 }
 
