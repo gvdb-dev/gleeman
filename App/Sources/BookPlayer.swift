@@ -51,10 +51,10 @@ enum SleepLength: Equatable {
     /// Play or pause was asked for, before anything is done: Previously stops.
     @ObservationIgnored var onWillPlay: () -> Void = {}
     @ObservationIgnored var onWillPause: () -> Void = {}
-    /// A skip, or the next or previous chapter, was asked for. True when it was taken (Previously stopped): the book, which was not what
+    /// A skip, or the next or previous chapter, was asked for. True when it was taken (Previously or a mark stopped): the book, which was not what
     /// was heard, stays where it is.
     @ObservationIgnored var onWillSkip: () -> Bool = { false }
-    /// The book is about to go to a place that was chosen: Previously stops.
+    /// The book is about to go to a place that was chosen: Previously stops, and a mark gives way to the book.
     @ObservationIgnored var onWillJump: () -> Void = {}
     /// A play or play/pause press from headphones, the lock screen or the car. True when it was taken (Previously stopped),
     /// and the book is not started.
@@ -188,6 +188,8 @@ enum SleepLength: Equatable {
     /// Another book is chosen, and may have to be fetched first: one still being opened no longer plays by itself.
     func chosen(_ id: UUID) { wish.chosen(id) }
 
+    /// Whether no book is open or being opened.
+    var isFree: Bool { book == nil && openings.wanted == nil }
     /// Whether a book is open or being opened, so its files must stay.
     func holds(_ id: UUID) -> Bool { book?.id == id || openings.isWanted(id) }
 
@@ -228,7 +230,7 @@ enum SleepLength: Equatable {
         let cover = await Task.detached { CoverPicture.read(coverFile) }.value
         guard openings.isWanted(book.id) else { return false }
         // Nothing is heard again of the one before.
-        onWillJump()
+        onWillPause()
         // From here nothing waits until the book, its place and its records are all the new book's. The sound of the one before goes first.
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -356,7 +358,8 @@ enum SleepLength: Equatable {
         }
     }
 
-    func play() {
+    /// `byItself`: nobody pressed Play. The book goes on after a call or a mark, unless the sleep timer ran out meanwhile.
+    func play(byItself: Bool = false) {
         // Play asked for before any book is open (the car or headphones, as the app starts again), or while its files are put together:
         // it plays once one is. Asked for with a book on the screen it is waited for, however long that takes.
         guard let book, loaded == book.id else {
@@ -364,10 +367,14 @@ enum SleepLength: Equatable {
             Task { await log.write("play waits for the book") }
             return
         }
+        if case .minutes = sleepLength, let left = sleepLeft, left <= 0 {
+            // The listener is asleep by now: the book stays stopped, as it would have been.
+            if byItself { stopForSleep(); return }
+            // One that ran out while the book was paused has nothing left to stop.
+            sleep(nil)
+        }
         onWillPlay()
         cutOff = false
-        // One that ran out while the book was paused has nothing left to stop.
-        if case .minutes = sleepLength, let left = sleepLeft, left <= 0 { sleep(nil) }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try AVAudioSession.sharedInstance().setActive(true)
@@ -731,7 +738,7 @@ enum SleepLength: Equatable {
                 if resume, cutOff {
                     // Started again by itself it goes on where the call cut it off.
                     player.wantsToPlay = true
-                    player.play()
+                    player.play(byItself: true)
                 }
                 if !began { player.cutOff = false }
                 await log.write(began ? "interrupted" : "interruption over", ["resume": resume ? "yes" : "no", "wasPlaying": cutOff ? "yes" : "no"])

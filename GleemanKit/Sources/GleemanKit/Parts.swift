@@ -79,9 +79,16 @@ public enum Parts {
         let place = folder(book), mine = shared(book), shape = skeleton(book.files[0].name)
         // Of a whole library only the ones that could be its parts: this is asked as a menu opens.
         let near = books.filter { $0.files.count == 1 && folder($0) == place && (place != nil || shared($0) == mine || skeleton($0.files[0].name) == shape) }
-        let titles = Dictionary(grouping: near, by: shared)
-        // A title counts as the book's name only when another file has it too.
-        let parts = near.map { Part(name: $0.files[0].name, album: (titles[shared($0)]?.count ?? 0) > 1 ? shared($0) : nil) }
+        // A title counts as the book's name only when another file has it too, whether or not that one could be its part.
+        // Not so for "Chapter 1", "Chapter 2": those name the chapters, and another book has them too.
+        let numbered = Dictionary(grouping: Set(near.map(shared)), by: skeleton)
+        let named = Set(near.map(shared).filter { numbered[skeleton($0)]?.count == 1 })
+        var titles = Dictionary(near.map { (shared($0), 1) }, uniquingKeysWith: +).filter { !named.contains($0.key) }
+        for other in books where other.files.count == 1 && folder(other) == place {
+            let title = shared(other)
+            if named.contains(title) { titles[title, default: 0] += 1 }
+        }
+        let parts = near.map { Part(name: $0.files[0].name, album: (titles[shared($0)] ?? 0) > 1 ? shared($0) : nil) }
         guard let group = groups(parts, leading: book.link != nil).first(where: { $0.contains { $0.name == book.files[0].name } }), group.count > 1 else { return [] }
         return group.compactMap { part in near.first { $0.files[0].name == part.name && $0.id != book.id } }
     }

@@ -27,6 +27,9 @@ import SwiftUI
         return true
     }
 
+    /// The book is about to be moved: a mark playing gives way, and the book goes on if it was playing before.
+    static func giveWay() { sounding?.stop() }
+
     init() {
         // Each player hears only its own time, so two screens that play marks never stop each other's.
         player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self] time in
@@ -76,7 +79,7 @@ import SwiftUI
         Self.sounding = nil
         let again = resume
         resume = false
-        if again { book?.play() }
+        if again { book?.play(byItself: true) }
     }
 
     private func statusChanged() {

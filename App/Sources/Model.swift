@@ -169,6 +169,8 @@ import UIKit
     /// The size of each linked book's file, as last seen in its folder.
     @ObservationIgnored var sizes: [UUID: Int64] = [:]
     @ObservationIgnored var syncing = false
+    /// True while books are joined or split. One at a time: a second would work on books the first has replaced.
+    @ObservationIgnored var remaking = false
     /// The book the listener last asked for, so a slow fetch does not open over a later choice.
     @ObservationIgnored private var asked: UUID?
     /// Files that could not be added for now, as for want of room.
@@ -266,8 +268,11 @@ import UIKit
         }
         // A press while a mark or Previously is heard stops that, and does not start the book.
         player.onRemotePlay = { MarkPlayer.quiet() || stopReplay() }
-        player.onWillSkip = stopReplay
-        player.onWillJump = { [weak self] in self?.previously.stop() }
+        player.onWillSkip = { MarkPlayer.quiet() || stopReplay() }
+        player.onWillJump = { [weak self] in
+            self?.previously.stop()
+            MarkPlayer.giveWay()
+        }
         previously.onFinish = { [weak self] book, range in self?.comeback.replayed(book, range) }
         player.onPlay = { [weak self] in
             self?.justFinished = nil
@@ -288,7 +293,11 @@ import UIKit
             self?.stats.flush()
         }
         player.onWillOpen = { [weak self] book in await self?.withChapters(book) ?? book }
-        player.onOpen = { [weak self] book in Task { await self?.readAlong.opened(book) } }
+        player.onOpen = { [weak self] book in
+            // Joined or split, the open book is closed for a moment: its panel waits for what comes of it.
+            if let self, book != nil || !remaking { Task { await self.activity.opened(book) } }
+            Task { await self?.readAlong.opened(book) }
+        }
         Task {
             await log.write("launched")
             // Before the Library shows, so no fetch can have begun.

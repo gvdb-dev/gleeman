@@ -47,6 +47,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             }
             Task {
                 if phase == .active {
+                    // Another book may have been opened behind the lock screen, where its panel could not be made.
+                    if let book = model.player.book { await model.activity.opened(book) }
                     // Back after a break with the cover left open: the card may be due now.
                     if let book = model.player.book, !model.player.isPlaying { Task { await model.comeback.prepare(model, book) } }
                     model.stats.celebrateIfDue(playing: model.player.isPlaying, covered: model.showingCover)

@@ -114,6 +114,8 @@ extension Model {
     func link(_ url: URL) async {
         let scoped = url.startAccessingSecurityScopedResource()
         let folder = FolderAccess.remember(url)
+        // While it may be looked at, as the other one's is: its path can read differently from outside.
+        let here = url.resolvingSymlinksInPath().path
         if scoped { url.stopAccessingSecurityScopedResource() }
         guard let folder else {
             importProblem = ("This folder could not be linked", "Gleeman was not given a way to find \u{201C}\(url.lastPathComponent)\u{201D} again.")
@@ -122,9 +124,8 @@ extension Model {
         var linked = folder
         if let same = await library.folders().first(where: { $0.name == folder.name }) {
             // Books are known by the name of their folder, so a second one of that name would take the place of the first.
-            let here = url.resolvingSymlinksInPath().path
             if let there = FolderAccess.with(same, { (try? $0.checkResourceIsReachable()) == true ? $0.resolvingSymlinksInPath().path : nil }) ?? nil, there != here {
-                importProblem = ("This folder could not be linked", "Another folder called \u{201C}\(folder.name)\u{201D} is linked already. Rename one of them, then link it again.")
+                importProblem = ("This folder could not be linked", "Another folder called \u{201C}\(folder.name)\u{201D} is linked already. If this is the same folder in a new place, choose Stop linking for the other one in Settings, then link this one: your places and marks are kept. If they are two different folders, rename this one first.")
                 return
             }
             linked = LinkedFolder(id: same.id, name: same.name, bookmark: folder.bookmark, added: same.added)

@@ -54,6 +54,18 @@ extension Model {
     /// Until this is through, nothing else of the old books is touched.
     private func remake(_ old: [Book], as new: [Book], moving: [Moves.Move], leading problem: String) async -> Bool {
         var moved: [Moves.Move] = []
+        // The files of a long book take a while to read. One that was removed or changed meanwhile must not be put back as it was.
+        for book in old where await library.book(book.id)?.files.map(\.name) != book.files.map(\.name) {
+            await log.write("books not remade", ["why": "changed meanwhile"])
+            importProblem = (problem, "Something about them changed while they were read. Nothing was changed. Try again.")
+            return false
+        }
+        // Opened by the listener meanwhile: its file cannot be moved from under the player.
+        guard !old.contains(where: { player.holds($0.id) }) else {
+            await log.write("books not remade", ["why": "opened meanwhile"])
+            importProblem = (problem, "One of them was opened while they were read. Nothing was changed. Try again.")
+            return false
+        }
         do {
             moved = try Moves.all(moving)
             try await library.replace(old.map(\.id), with: new)
@@ -71,8 +83,29 @@ extension Model {
         do { try await work() } catch { await log.write("not carried over", ["what": what, "why": "\(error)"]) }
     }
 
+    /// Says so when another is still at work.
+    private func beginRemaking() -> Bool {
+        guard !remaking else {
+            importProblem = ("One at a time", "Gleeman is still joining or splitting a book. Try again when it is done.")
+            return false
+        }
+        remaking = true
+        return true
+    }
+
+    private func endRemaking() {
+        remaking = false
+        // The open one could not be opened again: nothing is left for its panel to tell of.
+        if player.isFree { Task { await activity.opened(nil) } }
+    }
+
     /// Joins a one-file book with the other files that are parts of the same book. Places and marks come along.
     func join(_ book: Book) async {
+        // A second press while the files are still being read.
+        guard beginRemaking() else { return }
+        defer { endRemaking() }
+        let time = BackgroundTime("join")
+        defer { time.end() }
         guard let book = await library.book(book.id) else { return }
         let found = ([book] + Parts.mates(of: book, in: await library.books()))
             .sorted { $0.files[0].name.compare($1.files[0].name, options: [.numeric, .caseInsensitive]) == .orderedAscending }
@@ -93,12 +126,12 @@ extension Model {
         // Read last, so a change made while the files were looked at is in it.
         guard let edits = await castEdits(of: found) else {
             importProblem = ("These files could not be joined", "The book map of one of them could not be read. Nothing was changed.")
-            if wasOpen, let open = found.first(where: library.hasAudio) { await player.open(open) }
+            if wasOpen, player.isFree, let open = found.first(where: library.hasAudio) { await player.open(open) }
             return
         }
         guard await marksRead(of: found) else {
             importProblem = ("These files could not be joined", "The marks of one of them could not be read. Nothing was changed.")
-            if wasOpen, let open = found.first(where: library.hasAudio) { await player.open(open) }
+            if wasOpen, player.isFree, let open = found.first(where: library.hasAudio) { await player.open(open) }
             return
         }
         let listening = await heardOf(parts)
@@ -111,7 +144,7 @@ extension Model {
             } catch {
                 await log.write("cast edit failed", ["why": "joining: \(error)"])
                 importProblem = ("These files could not be joined", "Their book map could not be saved. Nothing was changed.")
-                if wasOpen, let open = found.first(where: library.hasAudio) { await player.open(open) }
+                if wasOpen, player.isFree, let open = found.first(where: library.hasAudio) { await player.open(open) }
                 return
             }
         }
@@ -121,8 +154,13 @@ extension Model {
         guard await remake(parts, as: [joined], moving: moving, leading: "These files could not be joined") else {
             // The first part has its own map again.
             if !kept.isEmpty { try? edits[0].write(to: library.map(for: id)) }
-            if wasOpen, let open = found.first(where: library.hasAudio) { await player.open(open) }
+            if wasOpen, player.isFree, let open = found.first(where: library.hasAudio) { await player.open(open) }
             return
+        }
+        // Marks first: if the app is ended before the rest is done, they are in the whole.
+        for part in parts where part.id != id {
+            let offset = offsets[part.id] ?? 0
+            await carry("marks") { try await marks.transfer(from: part.id) { Joining.moved($0, into: id, by: offset) } }
         }
         var heard: [ClosedRange<Double>] = [], latest: (saved: Date, seconds: Double)?
         for part in parts {
@@ -150,8 +188,7 @@ extension Model {
         }
         let written = (try? writeHeard()) != nil
         for part in parts where part.id != id {
-            let offset = offsets[part.id] ?? 0, from = library.folder(for: part.id)
-            await carry("marks") { try await marks.transfer(from: part.id) { Joining.moved($0, into: id, by: offset) } }
+            let from = library.folder(for: part.id)
             if !files.fileExists(atPath: home.appending(path: "cover.jpg").path) { try? files.moveItem(at: from.appending(path: "cover.jpg"), to: home.appending(path: "cover.jpg")) }
             try? files.removeItem(at: from)
         }
@@ -173,22 +210,26 @@ extension Model {
         if words != nil { StoryService.shared.ask(self, joined, .ended) }
         await log.write("books joined", ["files": String(joined.files.count)])
         await refresh()
-        if wasOpen, library.hasAudio(joined) { await player.open(joined) }
+        if wasOpen, player.isFree, library.hasAudio(joined) { await player.open(joined) }
         await refreshMarks()
     }
 
     /// Makes a book for each file of a book of several. Places and marks go to the file they were in.
     func split(_ book: Book) async {
+        guard beginRemaking() else { return }
+        defer { endRemaking() }
+        let time = BackgroundTime("split")
+        defer { time.end() }
         guard let book = await library.book(book.id), book.files.count > 1 else { return }
         let wasOpen = await player.close(book.id)
         guard let kept = await castEdits(of: [book])?.first else {
             importProblem = ("This book could not be taken apart", "Its book map could not be read. Nothing was changed.")
-            if wasOpen, library.hasAudio(book) { await player.open(book) }
+            if wasOpen, player.isFree, library.hasAudio(book) { await player.open(book) }
             return
         }
         guard await marksRead(of: [book]) else {
             importProblem = ("This book could not be taken apart", "Its marks could not be read. Nothing was changed.")
-            if wasOpen, library.hasAudio(book) { await player.open(book) }
+            if wasOpen, player.isFree, library.hasAudio(book) { await player.open(book) }
             return
         }
         let listening = await heardOf([book])[0]
@@ -208,9 +249,11 @@ extension Model {
             (from: home.appending(path: file.name), to: library.folder(for: ids[index]).appending(path: file.name))
         }
         guard await remake([book], as: parts, moving: moving, leading: "This book could not be taken apart") else {
-            if wasOpen, library.hasAudio(book) { await player.open(book) }
+            if wasOpen, player.isFree, library.hasAudio(book) { await player.open(book) }
             return
         }
+        let whole = book, all = ids
+        await carry("marks") { try await marks.transfer(from: book.id) { Joining.moved($0, outOf: whole, to: all) } }
         for index in parts.indices {
             let start = book.offset(ofFile: index), end = start + parts[index].duration
             let heard = place.heard.compactMap { range -> ClosedRange<Double>? in
@@ -226,8 +269,6 @@ extension Model {
         }
         // The whole book's log is in whole-book seconds, which mean nothing in a part: each part starts afresh.
         for part in ids { await playLogs.remove(for: part) }
-        let whole = book, all = ids
-        await carry("marks") { try await marks.transfer(from: book.id) { Joining.moved($0, outOf: whole, to: all) } }
         for id in ids.dropFirst() {
             let to = library.folder(for: id)
             try? files.createDirectory(at: to, withIntermediateDirectories: true)
@@ -260,7 +301,7 @@ extension Model {
         // One after another: each is a while's work on a long part.
         if listening.words != nil { Task { for part in parts { await StoryService.shared.rebuild(self, part, .ended) } } }
         await refresh()
-        if wasOpen, library.hasAudio(parts[at.file]) { await player.open(parts[at.file]) }
+        if wasOpen, player.isFree, library.hasAudio(parts[at.file]) { await player.open(parts[at.file]) }
         await refreshMarks()
     }
 }

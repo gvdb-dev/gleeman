@@ -99,6 +99,19 @@ struct JoiningTests {
              chapters: chapters ?? [Chapter(title: title, start: 0)], hasCover: false)
     }
 
+    @Test func aFileOfAnotherBookIsNotOffered() {
+        let dune = single("Chapter 1.mp3", title: "Dune")
+        let all = [dune, single("Chapter 2.mp3", title: "Emma"), single("Extras.mp3", title: "Emma")]
+        #expect(Parts.mates(of: dune, in: all).isEmpty)
+        #expect(Parts.mates(of: all[1], in: all).map(\.id) == [all[2].id])
+    }
+
+    @Test func aChapterOfAnotherBookWithTheSameTitleTakesNoPartAway() {
+        let dune = (1...3).map { single("Dune \($0).mp3", title: "Chapter \($0)") }
+        let all = dune + [single("Emma b.mp3", title: "Chapter 2")]
+        #expect(Parts.mates(of: dune[0], in: all).map(\.id) == [dune[1].id, dune[2].id])
+    }
+
     @Test func booksThatShareATitleOrANumberedNameGoTogether() {
         let a = single("x1.mp3"), b = single("y.mp3"), c = single("z.mp3", title: "Emma"), d = single("Emma 1.mp3", title: "Emma 1"), e = single("Emma 2.mp3", title: "Emma 2")
         var joined = single("p.mp3")
