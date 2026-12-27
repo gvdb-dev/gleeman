@@ -591,7 +591,7 @@ struct CastScreen: View {
                                             Text(other.row).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                                         }
                                         Spacer(minLength: 6)
-                                        if other.scenes > 0, other.moments == nil { Text(scenes(other.scenes)).font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit() }
+                                        if other.scenes > 0, other.moments == nil, !other.saysHowOften { Text(scenes(other.scenes)).font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit() }
                                     }
                                     .padding(.vertical, 8).contentShape(.rect)
                                 }

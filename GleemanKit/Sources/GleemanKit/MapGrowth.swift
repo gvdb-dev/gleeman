@@ -71,12 +71,6 @@ extension WholeMap {
         return MapEarlier(present: present, lines: there, radius: radius, latest: nodes.compactMap { n in n.times.first.flatMap { $0 <= t ? (at: $0, id: n.id) : nil } }.max { ($0.at, $0.id) < ($1.at, $1.id) }?.id)
     }
 
-    /// Those who first came in after `place`. Ideas are the listener's own, and no news to them.
-    public func fresh(since place: Double?) -> Set<Int> {
-        guard let place else { return [] }
-        return Set(nodes.filter { $0.kind != .idea && ($0.times.first ?? 0) > place }.map(\.id))
-    }
-
     /// Those who belong together, by the links drawn: the group each is in, the one with whoever was heard most first. Nobody without a link is in one.
     public var groups: [Int: Int] {
         // Each on their own, then the two groups joined that gain most by it, while any do.
@@ -204,15 +198,17 @@ public func mapStep(_ comings: [Double], from now: Double?, place: Double, on: B
 public func mapGroups(_ entries: [CastEntry], place: Double, known: Set<String>) -> [Int: Int] {
     var out = WholeMap(entries, kind: nil, everyone: false, place: place, known: known).groups
     let strength = { (o: CastLinked) in Double(o.scenes) / (o.moments == nil ? 3 : 1) }
-    // Those linked to them first, then those linked to these, a step at a time.
-    var left = entries.filter { out[$0.id] == nil && !$0.linked.isEmpty }
-    while !left.isEmpty {
-        let found = left.compactMap { e in
-            e.linked.filter { out[$0.id] != nil }.max { (strength($0), $1.id) < (strength($1), $0.id) }.map { (e.id, out[$0.id]!) }
+    // Those linked to them first, then those linked to these, a step at a time. Each step looks only at who is linked to the last, as a map someone sent can be a very long chain.
+    let left = entries.filter { out[$0.id] == nil && !$0.linked.isEmpty }
+    var near: [Int: [Int]] = [:], last = Array(out.keys)
+    for (i, e) in left.enumerated() { for o in e.linked { near[o.id, default: []].append(i) } }
+    while !last.isEmpty, !Task.isCancelled {
+        let found = Set(last.flatMap { near[$0] ?? [] }).compactMap { i -> (Int, Int)? in
+            guard out[left[i].id] == nil else { return nil }
+            return left[i].linked.filter { out[$0.id] != nil }.max { (strength($0), $1.id) < (strength($1), $0.id) }.map { (left[i].id, out[$0.id]!) }
         }
-        guard !found.isEmpty else { break }
         for (id, g) in found { out[id] = g }
-        left.removeAll { out[$0.id] != nil }
+        last = found.map(\.0)
     }
     return out
 }
@@ -220,4 +216,23 @@ public func mapGroups(_ entries: [CastEntry], place: Double, known: Set<String>)
 /// The most any two in the book are together, which every line on its maps is drawn beside.
 public func mapClosest(_ entries: [CastEntry]) -> Double {
     entries.reduce(0) { most, e in e.linked.reduce(most) { max($0, Double($1.scenes) / ($1.moments == nil ? 3 : 1)) } }
+}
+
+/// Those not on the map before, when these were the spellings of everyone who was: each spelling belongs to whoever is called by it most,
+/// and one with none of them is new. By name and not by place, as the words of a book are not made in order. What the listener keeps by
+/// hand, or typed as in `own`, is no news to them.
+public func mapFresh(_ entries: [CastEntry], known: Set<String>, own: Set<String> = []) -> Set<Int> {
+    var most: [String: (count: Int, id: Int)] = [:]
+    for e in entries.sorted(by: { $0.id < $1.id }) where e.person.kind != .idea {
+        for (spelling, n) in e.person.spellings where known.contains(spelling) && n > most[spelling]?.count ?? -1 { most[spelling] = (n, e.id) }
+    }
+    let met = Set(most.values.map(\.id))
+    return Set(entries.filter { $0.person.kind != .idea && $0.person.kept.isEmpty && !met.contains($0.id) && own.isDisjoint(with: $0.person.spellings.keys) }.map(\.id))
+}
+
+/// How large the signs round one in the middle are drawn, 1 as they are meant: smaller where half the height is so little that the one at
+/// the top would hide its own line. Never too small for a finger.
+public func mapRingScale(half: Double) -> Double {
+    // The middle is 38 from its centre to its edge, the others 29, and a name takes 23: 18 is left for the line.
+    min(1, max(44.0 / 58, (half - 23 - 18) / (38 + 29 + 29)))
 }

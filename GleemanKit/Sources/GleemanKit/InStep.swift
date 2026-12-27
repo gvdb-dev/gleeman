@@ -92,6 +92,15 @@ public struct Invitation: Equatable, Sendable {
     public var token: String
 }
 
+extension Connection {
+    /// With no password left in an address, as one saved by an earlier version may have.
+    public var plain: Connection {
+        var out = self
+        out.addresses = addresses.map { URLComponents(url: $0, resolvingAgainstBaseURL: false).flatMap(Connecting.plain) ?? $0 }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+        return out
+    }
+}
+
 public enum Connecting {
     /// What the listener typed, as an address. A bare name gets http and the usual port.
     public static func address(_ typed: String, port: Int) -> URL? {
@@ -110,6 +119,14 @@ public enum Connecting {
         }
         parts.query = nil
         parts.fragment = nil
+        return plain(parts)
+    }
+
+    /// Without a name and password typed into it: an address is kept and shown in the open, and the sign-in is what is used.
+    static func plain(_ address: URLComponents) -> URL? {
+        var parts = address
+        parts.user = nil
+        parts.password = nil
         return parts.url
     }
 
@@ -499,6 +516,7 @@ public enum Step {
 
     /// Why a round did not finish, in words for the listener.
     public static func trouble(mac: Bool, problem: StepTrouble, at address: URL? = nil) -> String {
+        let address = address.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }.flatMap(Connecting.plain)
         guard mac else { return problem == .refused ? "The server has signed Gleeman out. Add it again\(address.map { " as \($0.absoluteString)" } ?? ""): nothing here is lost." : "The server cannot be reached just now. Check that it is running, and that this iPhone is on a network that reaches it." }
         switch problem {
         case .refused: return "VoxCarrel no longer knows this iPhone. Add it there again, then connect with the new code. Do not disconnect first: books that are not on this iPhone would lose their marks."

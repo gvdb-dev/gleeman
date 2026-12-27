@@ -71,4 +71,10 @@ import Testing
             #expect(plainReason(error) == "It could not be read or saved. Try again. If it fails again, choose Email us in Settings.")
         }
     }
+
+    @Test func aFullPhoneIsOneThingHoweverItIsSaid() {
+        let deep = NSError(domain: NSCocoaErrorDomain, code: CocoaError.fileWriteUnknown.rawValue, userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))])
+        #expect(noRoomLeft(deep) && noRoomLeft(CocoaError(.fileWriteOutOfSpace)) && !noRoomLeft(CocoaError(.fileReadNoPermission)))
+        #expect(plainReason(deep).hasPrefix("There is not enough room"))
+    }
 }

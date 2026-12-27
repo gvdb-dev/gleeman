@@ -164,19 +164,22 @@ struct BadgeEarned: View {
                 .clipped()
                 .ignoresSafeArea()
             VStack(spacing: 0) {
-                Text("NEW BADGE").font(.system(size: 15, weight: .medium)).kerning(2.4).foregroundStyle(.white.opacity(0.6)).padding(.top, 70)
-                MedalView(badge: badge).frame(width: 180, height: 180).padding(.top, 40)
+                // Less room above on a short screen, so the words below are not cut.
+                Spacer(minLength: 24).frame(maxHeight: 70)
+                Text("NEW BADGE").font(.system(size: 15, weight: .medium)).kerning(2.4).foregroundStyle(.white.opacity(0.6))
+                Spacer(minLength: 16).frame(maxHeight: 40)
+                MedalView(badge: badge).frame(width: 180, height: 180)
                     .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
                     .scaleEffect(shown ? 1 : 0.6).opacity(shown ? 1 : 0)
                 if Stats.quill { LiveQuill(mood: .cheer).frame(width: 96, height: 96).padding(.top, 6) }
                 Text(badge.name).font(.system(size: 34, weight: .bold)).foregroundStyle(.white).padding(.top, Stats.quill ? 8 : 30)
                 Text(stats.story(badge)).font(.system(size: 17)).foregroundStyle(.white.opacity(0.85)).multilineTextAlignment(.center)
-                    .padding(.horizontal, 40).padding(.top, 8)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 40).padding(.top, 8)
                 if let when = stats.earned[badge] {
                     Text(when.formatted(.dateTime.weekday(.wide).day().month(.wide))).font(.system(size: 14))
                         .foregroundStyle(.white.opacity(0.55)).padding(.top, 10)
                 }
-                Spacer()
+                Spacer(minLength: 16)
                 Button { stats.seen(badge) } label: {
                     Text("Lovely").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color(red: 0.07, green: 0.09, blue: 0.09))
                         .frame(maxWidth: .infinity).frame(height: 54).background(.white, in: .capsule)

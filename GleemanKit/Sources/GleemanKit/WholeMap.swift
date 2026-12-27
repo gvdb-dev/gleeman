@@ -274,20 +274,35 @@ public actor MapPlaces {
     }
 
     private struct Seen: Codable {
-        var last: Double, at: Date
-        var before: Double?, beforeAt: Date?
+        /// Every spelling of everyone ever on it, and when it was last open.
+        var names: Set<String>, at: Date
+        /// Whose map it was: another one spells its people its own way.
+        var source: String?
+        var before: Set<String>?, beforeAt: Date?
     }
 
-    /// The map was opened with the listener at `place`. How far they were the last time, and when that was; nil the first time.
-    /// Opened again within three hours it is still the same time.
-    public func opened(at place: Double, now: Date = .now, folder: URL) -> (place: Double, when: Date)? {
+    /// The map was opened with these on it. Who was on it the last time, by their spellings, and when that was; nil the first time, and
+    /// with nobody on it yet, or when another map took its place. Opened again within three hours it is still the same time.
+    public func opened(with entries: [CastEntry], from source: String = "phone", now: Date = .now, folder: URL) -> (known: Set<String>, when: Date)? {
+        let here = entries.filter { $0.person.kind != .idea }.reduce(into: Set<String>()) { $0.formUnion($1.person.spellings.keys) }
+        guard !here.isEmpty else { return nil }
         let url = folder.appending(path: Self.seenName)
-        var seen = (try? JSONDecoder().decode(Seen.self, from: Data(contentsOf: url))) ?? Seen(last: place, at: now)
-        if now.timeIntervalSince(seen.at) > 3 * 3600 { (seen.before, seen.beforeAt) = (seen.last, seen.at) }
+        var seen = (try? JSONDecoder().decode(Seen.self, from: Data(contentsOf: url))).flatMap { $0.source == source ? $0 : nil } ?? Seen(names: here, at: now, source: source)
+        if now.timeIntervalSince(seen.at) > 3 * 3600 { (seen.before, seen.beforeAt) = (seen.names, seen.at) }
         // Back at the start, those met before are not new.
-        (seen.last, seen.at) = (max(seen.last, place), now)
+        seen.names.formUnion(here)
+        seen.at = now
         try? JSONEncoder().encode(seen).write(to: url, options: .atomic)
         return seen.before.flatMap { b in seen.beforeAt.map { (b, $0) } }
+    }
+
+    /// The book's own text gave some names another spelling: whoever was met by the old one is met by the new.
+    public func respelled(_ new: [String: String], folder: URL) {
+        let url = folder.appending(path: Self.seenName)
+        guard var seen = try? JSONDecoder().decode(Seen.self, from: Data(contentsOf: url)) else { return }
+        seen.names.formUnion(seen.names.compactMap { new[$0] })
+        seen.before = seen.before.map { b in b.union(b.compactMap { new[$0] }) }
+        try? JSONEncoder().encode(seen).write(to: url, options: .atomic)
     }
 }
 
@@ -317,6 +332,8 @@ private struct MapLayout {
     private let half: [Double], down: [Double]
     /// Those with no link between them at all count as this far, so groups apart still share the map.
     private static let far = 4.0, none = 2.5
+    /// Each of the 300 a map can hold has its two strongest, and this leaves as many again to name.
+    private static let most = 1000
     /// How far one link is, made to fit the map.
     private var step = 100.0
 
@@ -333,7 +350,9 @@ private struct MapLayout {
         down = map.nodes.enumerated().map { i, node in many && i >= 12 ? node.radius + 2 : node.radius + 20 }
         let at = Dictionary(map.nodes.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         let r = radius
-        links = map.lines.filter(\.strong).map { l in
+        // A map someone sent can name a link between any two: past what a book has, the strongest place everyone.
+        let drawn = map.lines.filter(\.strong), most = drawn.count > Self.most ? Array(drawn.sorted { ($0.strength, $1.a, $1.b) > ($1.strength, $0.a, $0.b) }.prefix(Self.most)) : drawn
+        links = most.map { l in
             let a = at[l.a]!, b = at[l.b]!
             // Either way it may be read.
             let word = l.label.map { label in (l.labels.values.map(WholeMap.width).max() ?? WholeMap.width(label)) + 16 } ?? 0

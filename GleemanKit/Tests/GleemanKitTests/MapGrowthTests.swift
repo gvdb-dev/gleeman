@@ -163,6 +163,20 @@ struct MapGrowthTests {
         #expect(clock.measure { _ = map.groups } < .seconds(2))
     }
 
+    /// A map someone sends can be a long chain that ends in a crowd: each is looked at once, not at every step along it.
+    @Test(.timeLimit(.minutes(1))) func aLongChainIsColouredQuickly() {
+        let crowd = 300, chain = 1500
+        var all = (0..<(crowd + chain)).map { entry($0, "P\($0)", at: Array(repeating: 1, count: $0 < 40 ? 100 : 1)) }
+        let start = crowd + chain - 1
+        all[start].times = Array(repeating: 1, count: 500)
+        for i in 40..<crowd { for j in (i + 1)..<min(crowd, i + 80) { all[i].linked.append(CastLinked(id: j, name: "P\(j)", scenes: 2)); all[j].linked.append(CastLinked(id: i, name: "P\(i)", scenes: 2)) } }
+        for i in (crowd - 1)..<start { all[i].linked.append(CastLinked(id: i + 1, name: "P\(i + 1)", scenes: 2)); all[i + 1].linked.append(CastLinked(id: i, name: "P\(i)", scenes: 2)) }
+        var groups: [Int: Int] = [:]
+        let clock = ContinuousClock(), took = clock.measure { groups = mapGroups(all, place: 1000, known: []) }
+        #expect(groups[start] != nil && groups[60] == groups[start])
+        #expect(took < .seconds(2), "\(took)")
+    }
+
     /// What is done again at each step of the bar and of a pinch, with the most a map can hold.
     @Test(.timeLimit(.minutes(1))) func aFrameOfTheLargestMapIsQuick() {
         var random = MapRandom(seed: 3), all = (0..<300).map { entry($0, "Person \($0)", at: (0..<max(1, 3000 / ($0 + 1))).map(Double.init)) }
@@ -208,28 +222,47 @@ struct MapGrowthTests {
 
     private func day(_ d: Int, _ h: Int = 12) -> Date { Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: d, hour: h))! }
 
-    @Test func thoseHeardSinceTheMapWasLastOpenAreNew() async throws {
+    @Test func thoseNotOnTheMapWhenItWasLastOpenAreNew() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        // The first time everyone is new, so nobody is.
-        #expect(await MapPlaces().opened(at: 100, now: day(20), folder: folder) == nil)
-        let next = await MapPlaces().opened(at: 600, now: day(21), folder: folder)
-        #expect(next?.place == 100 && next?.when == day(20))
+        let all = three, debt = entry(-1, "Debt", at: [650], .idea)
+        // With nobody on it but the listener's own idea it was not seen at all. The first time everyone is new, so nobody is.
+        #expect(await MapPlaces().opened(with: [debt], now: day(19), folder: folder) == nil)
+        #expect(await MapPlaces().opened(with: [all[0]], now: day(20), folder: folder) == nil)
+        let next = await MapPlaces().opened(with: [all[0], all[2]], now: day(21), folder: folder)
+        #expect(next?.known == ["Ada"] && next?.when == day(20))
         // Opened again soon after, the same ones are still new.
-        #expect(await MapPlaces().opened(at: 650, now: day(21, 13), folder: folder)?.place == 100)
-        #expect(await MapPlaces().opened(at: 700, now: day(23), folder: folder)?.place == 650)
+        #expect(await MapPlaces().opened(with: all, now: day(21, 13), folder: folder)?.known == ["Ada"])
         // Listening again from the start, those met before are not new.
-        #expect(await MapPlaces().opened(at: 50, now: day(24), folder: folder)?.place == 700)
-        #expect(await MapPlaces().opened(at: 60, now: day(25), folder: folder)?.place == 700)
+        #expect(await MapPlaces().opened(with: [all[0]], now: day(23), folder: folder)?.known == ["Ada", "Ben", "Cy"])
+        #expect(await MapPlaces().opened(with: all, now: day(24), folder: folder)?.known == ["Ada", "Ben", "Cy"])
+        // A map from the Mac may spell everyone its own way: it is begun afresh, and nobody met is called new.
+        let mac = folder.appending(path: "mac")
+        try FileManager.default.createDirectory(at: mac, withIntermediateDirectories: true)
+        _ = await MapPlaces().opened(with: all, now: day(20), folder: mac)
+        #expect(await MapPlaces().opened(with: [all[0]], from: "mac", now: day(22), folder: mac) == nil)
+        #expect(await MapPlaces().opened(with: all, from: "mac", now: day(23), folder: mac)?.known == ["Ada"])
+        // The EPUB spells one of them another way.
+        await MapPlaces().respelled(["Cy": "Sy", "Other": "Another"], folder: folder)
+        #expect(await MapPlaces().opened(with: all, now: day(25), folder: folder)?.known == ["Ada", "Ben", "Cy", "Sy"])
     }
 
-    @Test func newOnesAreThoseWhoCameInSince() {
+    @Test func newOnesAreThoseItDidNotHave() {
         var all = three
         all.append(entry(-1, "Debt", at: [650], .idea))
-        let map = WholeMap(all, kind: nil, everyone: true)
-        // An idea is the listener's own: no news to them.
-        #expect(map.fresh(since: 400) == [3] && map.fresh(since: 5) == [1, 2, 3] && map.fresh(since: nil).isEmpty)
+        // Ben is heard before Cy: his words may still be made after hers.
+        #expect(mapFresh(all, known: ["Ada", "Cy"]) == [2] && mapFresh(all, known: ["Ada", "Ben", "Cy"]).isEmpty)
+        // Called something else from now on, she is no other person; his wife, who shares his name now and then, is.
+        all[0].person.name = "Mrs. Lovelace"
+        all[0].person.spellings = ["Ada": 9, "Mrs. Lovelace": 4]
+        all[2].person.spellings = ["Mrs. Benson": 5, "Ben": 1]
+        #expect(mapFresh(all, known: ["Ada", "Ben"]) == [3])
+        // Most of what she is called now may be a name the map did not have: she was met all the same.
+        all[0].person.spellings = ["Ada": 2, "Mrs. Lovelace": 9]
+        #expect(mapFresh(all, known: ["Ada", "Ben"]) == [3] && mapFresh(all, known: ["Ada", "Ben"], own: ["Mrs. Benson"]).isEmpty)
+        all[2].person.kept = [CastKept(at: 1, spelling: "Mrs. Benson")]
+        #expect(mapFresh(all, known: ["Ada", "Ben"]).isEmpty)
     }
 
     @Test func sinceWhenInWords() {

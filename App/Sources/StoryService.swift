@@ -241,6 +241,7 @@ import GleemanKit
             model.storyMade(book.id, kind: await Task.detached { door.kind }.value ?? story.kind)
             // What the listener kept goes with a name to its spelling in the book.
             if !changed.isEmpty {
+                await MapPlaces.shared.respelled(changed, folder: folder)
                 let url = model.library.map(for: book.id)
                 let moves = await Task.detached { let edits = CastEdits.read(url); return edits.following(changed, people: story.people) != edits }.value
                 if moves { await CastLoad.change(model, book, ownOnly: true) { $0 = $0.following(changed, people: story.people) } }

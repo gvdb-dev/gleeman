@@ -173,15 +173,16 @@ import UIKit
     @ObservationIgnored var remaking = false
     /// The book the listener last asked for, so a slow fetch does not open over a later choice.
     @ObservationIgnored private var asked: UUID?
-    /// Files that could not be added for now, as for want of room.
+    /// Files that could not be added for want of room, and all that could not be added for now, room or not.
     @ObservationIgnored private(set) var noRoom: Set<URL> = []
+    @ObservationIgnored private var later: Set<URL> = []
     /// Those the listener was told of. They are tried at every return to the app, and that is said once.
-    @ObservationIgnored private var saidNoRoom: Set<URL> = []
+    @ObservationIgnored private var saidLater: Set<URL> = []
 
     /// Whether the listener knows of these already. One they add themselves is always answered.
-    private func toldNoRoom(_ urls: [URL], again: Bool) -> Bool {
-        defer { saidNoRoom.formUnion(urls) }
-        return again && saidNoRoom.isSuperset(of: urls)
+    private func toldLater(_ urls: [URL], again: Bool) -> Bool {
+        defer { saidLater.formUnion(urls) }
+        return again && saidLater.isSuperset(of: urls)
     }
     /// False on a phone, or for a language, that cannot turn speech into words.
     var canTranscribe = false
@@ -624,8 +625,9 @@ import UIKit
             await log.write("audio given back", ["files": String(book.files.count), "whole": String(library.hasAudio(book))])
         }
         for (url, why) in back.failed {
-            noRoom.insert(url)
-            refuse(("This file could not be added", "\u{201C}\(url.lastPathComponent)\u{201D}: \(plainReason(why))"), told: toldNoRoom([url], again: move))
+            later.insert(url)
+            if noRoomLeft(why) { noRoom.insert(url) }
+            refuse(("This file could not be added", "\u{201C}\(url.lastPathComponent)\u{201D}: \(plainReason(why))"), told: toldLater([url], again: move))
             await log.write("audio not given back", ["why": "\(why)"])
         }
         var groups = await books(in: back.left)[...]
@@ -648,9 +650,9 @@ import UIKit
                 if new.isEmpty { refusal = ("Already in your library", "") } else if new.count < group.count { groups.append(new) }
                 if move { await Importer(library: library, reader: AVBookReader()).clearCopies(group) }
             } catch {
-                let full = (error as? CocoaError)?.code == .fileWriteOutOfSpace
-                if full { noRoom.formUnion(group) }
-                refuse(("This file could not be added", "\u{201C}\(name)\u{201D}: \(plainReason(error))"), told: full && toldNoRoom(group, again: move))
+                later.formUnion(group)
+                if noRoomLeft(error) { noRoom.formUnion(group) }
+                refuse(("This file could not be added", "\u{201C}\(name)\u{201D}: \(plainReason(error))"), told: toldLater(group, again: move))
                 await log.write("book refused", ["why": "\(error)"])
             }
         }
@@ -694,11 +696,14 @@ import UIKit
             if refused.contains("\(url.lastPathComponent)|\(size)") { continue }
             ready.append(url)
         }
+        // One taken away and put back is answered again.
+        saidLater = saidLater.filter { files.fileExists(atPath: $0.path) }
         guard !ready.isEmpty else { return }
-        noRoom = []
+        noRoom.subtract(ready)
+        later.subtract(ready)
         await add(ready, move: true)
-        // One there was no room for is tried again the next time.
-        for url in ready where !noRoom.contains(url) && files.fileExists(atPath: url.path) {
+        // One that could not be added for now is tried again the next time. Only one that is no book is not.
+        for url in ready where !later.contains(url) && files.fileExists(atPath: url.path) {
             let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             refused.insert("\(url.lastPathComponent)|\(size)")
         }

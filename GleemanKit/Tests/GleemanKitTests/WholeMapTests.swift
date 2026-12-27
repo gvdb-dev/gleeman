@@ -350,4 +350,28 @@ struct WholeMapTests {
         #expect(mapWordSpots([links[0]], clear: []) == [CGPoint(x: 185, y: 200)])
         #expect(mapWordSpots([], clear: []).isEmpty)
     }
+
+    /// A map someone sends can name a link between almost any two.
+    @Test(.timeLimit(.minutes(1))) func veryManyNamedLinksAreLaidInGoodTime() {
+        func named(_ each: Int) -> WholeMap {
+            var all = (0..<100).map { entry($0, "Person \($0)", 100 - $0) }
+            for a in 0..<100 { for b in (a + 1)..<min(100, a + 1 + each) { join(&all, a, b, 1 + (a + b) % 9, "friend") } }
+            return WholeMap(all, kind: nil, everyone: true)
+        }
+        let few = named(10), many = named(99), clock = ContinuousClock()
+        #expect(many.lines.filter(\.strong).count == 4950)
+        var spots: [Int: CGPoint] = [:]
+        let usual = clock.measure { _ = few.spots(in: size) }, took = clock.measure { spots = many.spots(in: size) }
+        #expect(spots.count == 100 && took < usual * 4, "\(took) against \(usual)")
+    }
+
+    /// On a short screen the signs round the one in the middle are smaller, so the line between them still shows.
+    @Test func theRingLeavesRoomForItsLines() {
+        for half in stride(from: 100.0, through: 260, by: 5) {
+            let s = mapRingScale(half: half), across = half - 23 - 29 * s
+            #expect(s <= 1 && 58 * s >= 44)
+            if half >= 125 { #expect(across - (38 + 29) * s >= 17.9, "\(half)") }
+        }
+        #expect(mapRingScale(half: 160) == 1)
+    }
 }

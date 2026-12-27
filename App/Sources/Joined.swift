@@ -195,6 +195,8 @@ extension Model {
         // With the parts gone there may be room.
         if !written { await carry("listened and words") { try writeHeard() } }
         try? files.removeItem(at: home.appending(path: Story.fileName))
+        // Who had been seen on its map was of the book it was.
+        try? files.removeItem(at: home.appending(path: MapPlaces.seenName))
         for told in extensions.onRemade { await told(self, parts.map(\.id), [joined]) }
         for part in parts { forgetCover(part.id) }
         // The parts' own maps are in the whole's now. One put aside for making no sense is kept with it.
@@ -295,6 +297,8 @@ extension Model {
             await carry("words") { if let mine { try mine.write(to: url) } else if files.fileExists(atPath: url.path) { try files.removeItem(at: url) } }
         }
         try? files.removeItem(at: home.appending(path: Story.fileName))
+        // Who had been seen on its map was of the book it was.
+        try? files.removeItem(at: home.appending(path: MapPlaces.seenName))
         for told in extensions.onRemade { await told(self, [book.id], parts) }
         forgetCover(book.id)
         await log.write("book split", ["files": String(parts.count)])

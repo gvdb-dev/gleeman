@@ -662,6 +662,8 @@ func castEntries(_ edited: Story, in book: CastBook, edits: CastEdits, passages:
             }
         }
     }
+    // In order once, for both ends of the link.
+    for a in when.indices { for b in Array(when[a].keys) { when[a][b]!.sort() } }
     let told = edited.madeTies(among: people), own = edits.ties(among: people)
     // Only those with something between them are looked at, not everyone with everyone.
     var linked = shared.map { Set($0.lazy.filter { $0.value >= 2 }.map(\.key)) }
@@ -713,7 +715,7 @@ func castEntries(_ edited: Story, in book: CastBook, edits: CastEdits, passages:
             }
             var link = CastLinked(id: people[j].id, name: people[j].name, scenes: scenes, label: tie?.label ?? made?.label, kind: tie?.kind ?? made?.kind, together: together,
                               from: people[i].kind, what: people[j].kind, mine: tie?.mine ?? false, theirs: tie?.theirs ?? false, made: key, of: made?.turned == true ? people[i].name : nil)
-            if passages { link.times = (when[pair[0]][pair[1]] ?? []).sorted() }
+            if passages { link.times = when[pair[0]][pair[1]] ?? [] }
             return link
         }
         .sorted(by: CastLinked.before)

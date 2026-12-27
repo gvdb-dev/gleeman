@@ -43,11 +43,12 @@ struct CastMap: View {
         VStack(spacing: 0) {
             if kinds.count > 1 { KindFilter(kinds: kinds, chosen: $filter).padding(.top, 4) }
             GeometryReader { geo in
+                let scale = mapRingScale(half: geo.size.height / 2), big = 76 * scale, small = 58 * scale
                 let origin = geo.frame(in: .global).origin, home = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2), start = (from ?? glide).map { g in g.points.mapValues { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) } } ?? [:]
-                let began = began(around, start, home), spots = arrived || still ? places(ring.ids, in: geo.size) : began, middle = moved(member.person.id, arrived || still ? home : start[member.person.id] ?? home)
+                let began = began(around, start, home), spots = arrived || still ? places(ring.ids, in: geo.size, scale) : began, middle = moved(member.person.id, arrived || still ? home : start[member.person.id] ?? home)
                 let said = around.filter { $0.label != nil }
-                let words = mapWordSpots(said.map { (middle, moved($0.id, spots[$0.id] ?? middle), WholeMap.width($0.label ?? "") + 16) }, clear: [CGRect(x: middle.x - 38, y: middle.y - 38, width: 76, height: 76)]
-                    + around.map { let p = spots[$0.id] ?? middle; return CGRect(x: p.x - 29, y: p.y - 29, width: 58, height: 58) })
+                let words = mapWordSpots(said.map { (middle, moved($0.id, spots[$0.id] ?? middle), WholeMap.width($0.label ?? "") + 16) }, clear: [CGRect(x: middle.x - big / 2, y: middle.y - big / 2, width: big, height: big)]
+                    + around.map { let p = spots[$0.id] ?? middle; return CGRect(x: p.x - small / 2, y: p.y - small / 2, width: small, height: small) })
                 ZStack {
                     // The rest of the whole map goes as these find their places.
                     ForEach(left(start, around), id: \.id) { other in
@@ -76,7 +77,7 @@ struct CastMap: View {
                     }
                     // One list, with the one in the middle, so one put there goes there and the one before it goes out to the ring.
                     ForEach(around.map { Sign(id: $0.id, name: $0.name, kind: $0.what, link: $0) } + [Sign(id: member.person.id, name: member.person.name, kind: member.person.kind)]) { one in
-                        let spot = one.link == nil ? middle : moved(one.id, spots[one.id] ?? middle), size: CGFloat = one.link == nil ? 76 : 58, was = (from ?? glide)?.sizes[one.id], on = chosen?.id == one.id
+                        let spot = one.link == nil ? middle : moved(one.id, spots[one.id] ?? middle), size = one.link == nil ? big : small, was = (from ?? glide)?.sizes[one.id], on = chosen?.id == one.id
                         node(one.name, one.kind, size: size, fill: one.link == nil ? colours.line(group(one.id) ?? 0) : on ? Theme.mark : one.kind == .idea ? Theme.ink : colours.fill(group(one.id)),
                              ink: one.link == nil || one.kind == .idea && !on ? Theme.ground : on ? Theme.markInk : .primary, above: one.link == nil ? nil : (spots[one.id] ?? middle).y < home.y - 1, named: arrived)
                             .scaleEffect(arrived || still ? 1 : (was ?? size * 0.4) / size)
@@ -217,9 +218,9 @@ struct CastMap: View {
         return (member.person.id, faced.ids, lines, faced.turned)
     }
 
-    private func places(_ ids: [Int], in size: CGSize) -> [Int: CGPoint] {
+    private func places(_ ids: [Int], in size: CGSize, _ scale: CGFloat) -> [Int: CGPoint] {
         Dictionary(zip(ids, castMapPlaces(ids.count)).map { id, s in
-            (id, CGPoint(x: size.width / 2 + s.x * (size.width / 2 - 62), y: size.height / 2 + s.y * (size.height / 2 - 52)))
+            (id, CGPoint(x: size.width / 2 + s.x * (size.width / 2 - 62), y: size.height / 2 + s.y * (size.height / 2 - 23 - 29 * scale)))
         }, uniquingKeysWith: { a, _ in a })
     }
 

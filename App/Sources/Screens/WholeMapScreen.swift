@@ -40,8 +40,8 @@ struct WholeMapView: View {
         var members: [Int: CastEntry]
         /// What VoiceOver says of each.
         var spoken: [Int: String]
-        /// How many there are with everyone, however few show now.
-        var all: Int
+        /// The map with everyone, however few show now.
+        var every: WholeMap
         var kind: MapKind?
         var everyone: Bool
         /// Which group each belongs to, when each came in, and the most any two in the book are together.
@@ -60,6 +60,7 @@ struct WholeMapView: View {
         struct Words: Equatable { var laid: UUID; var zoom: CGFloat; var size: CGSize; var picked: Int?; var lit: Set<Int>?; var said: [String] }
         var words: (from: Words, names: [Int: CGRect], spots: [CGPoint?], crossed: Set<Int>)?
         var then: (laid: UUID, at: Double, map: MapEarlier)?
+        var fresh: (laid: UUID, when: Date, ids: Set<Int>)?
     }
 
     @State private var laid: Laid?
@@ -70,8 +71,8 @@ struct WholeMapView: View {
     @State private var pinched = false
     /// A new layout is taking long enough to say so.
     @State private var working = false
-    /// How far the listener was the last time the map was open, and when.
-    @State private var since: (place: Double, when: Date)?
+    /// Who was on the map the last time it was open, by their spellings, and when that was.
+    @State private var since: (known: Set<String>, when: Date)?
     /// Where the map is on the screen.
     @State private var frame = CGRect.zero
     @Environment(\.accessibilityReduceMotion) private var still
@@ -113,7 +114,10 @@ struct WholeMapView: View {
         .sensoryFeedback(.selection, trigger: look.picked)
         .sensoryFeedback(trigger: then?.present) { before, now in before != nil && now != nil && before != now ? .selection : nil }
         .onChange(of: load.place, initial: true) { if look.back(from: load.place) == nil { look.at = nil } }
-        .task(id: load.place) { since = await MapPlaces.shared.opened(at: load.place, folder: folder) }
+        .task(id: load.reading) {
+            let seen = await MapPlaces.shared.opened(with: load.members, from: load.isSent ? "sent" : load.isMade ? "mac" : "phone", folder: folder)
+            if !Task.isCancelled { since = seen }
+        }
     }
 
     private func earlier(_ at: Double) -> MapEarlier? {
@@ -122,6 +126,15 @@ struct WholeMapView: View {
         let map = laid.map.at(at)
         worked.then = (laid.id, at, map)
         return map
+    }
+
+    /// Who is new since the map was last open, among those it was drawn with.
+    private func fresh(_ laid: Laid) -> Set<Int> {
+        guard let since else { return [] }
+        if let last = worked.fresh, last.laid == laid.id, last.when == since.when { return last.ids }
+        let ids = mapFresh(Array(laid.members.values), known: since.known, own: Set(load.edits.lines.compactMap(\.to)))
+        worked.fresh = (laid.id, since.when, ids)
+        return ids
     }
 
     private func lay(_ kind: MapKind?, in size: CGSize) async {
@@ -136,7 +149,7 @@ struct WholeMapView: View {
         let map = everyone ? every : WholeMap(load.members, kind: kind, everyone: false, place: load.place, known: known, size: size)
         let members = Dictionary(load.members.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         guard let spots = await MapPlaces.shared.lay(map, in: size, folder: folder, key: "\(kind?.rawValue ?? "all")\(everyone ? " everyone" : "")"), !Task.isCancelled else { return }
-        let made = Laid(map: map, spots: spots, members: members, spoken: spoken(map, members), all: every.nodes.count, kind: kind, everyone: everyone, groups: load.groups, comings: map.comings, closest: load.closest,
+        let made = Laid(map: map, spots: spots, members: members, spoken: spoken(map, members), every: every, kind: kind, everyone: everyone, groups: load.groups, comings: map.comings, closest: load.closest,
                         order: Dictionary(map.nodes.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a }))
         withAnimation(still || laid == nil ? nil : .spring(duration: 0.5)) { laid = made }
     }
@@ -184,7 +197,7 @@ struct WholeMapView: View {
         let names = worked.words?.names ?? [:], spots = worked.words?.spots ?? [], crossed = worked.words?.crossed ?? []
         // For VoiceOver, what the numbers on the lines say.
         let shared = picked.map { p in Dictionary(now.filter { $0.joins(p.id) && $0.scenes > 0 }.map { l in (l.other(p.id), "\(howMany(l, laid.members)) with \(p.person.name)") }, uniquingKeysWith: { a, _ in a }) } ?? [:]
-        let fresh = then == nil ? map.fresh(since: since?.place) : []
+        let fresh = then == nil ? fresh(laid) : []
         return ZStack(alignment: .topLeading) {
             if !map.crowded {
                 MapGround(groups: grounds(laid, points, present), points: points, reach: 24, colours: colours, pan: pan).opacity(look.opened && picked == nil ? 1 : 0)
@@ -221,7 +234,8 @@ struct WholeMapView: View {
                         .padding(.horizontal, 2)
                         // Lifted off a line only where one had to run through it.
                         .background(Theme.ground.opacity(crossed.contains(node.id) ? 0.8 : 0), in: .rect(cornerRadius: 4))
-                        .frame(width: box.width, height: box.height).opacity(shown ? 1 : 0).animation(coming(node.id, laid), value: shown)
+                        // Beside its sign it is kept to that side of its room.
+                        .frame(width: box.width, height: box.height, alignment: points[node.id].map { box.minX > $0.x ? .leading : box.maxX < $0.x ? .trailing : .center } ?? .center).opacity(shown ? 1 : 0).animation(coming(node.id, laid), value: shown)
                         .position(x: box.midX, y: box.midY).offset(pan)
                         .transition(.opacity)
                 }
@@ -251,9 +265,10 @@ struct WholeMapView: View {
 
     /// The words on the lines: what the listener named, and with someone picked how many scenes each of their links is, the strongest eight.
     private func words(_ lines: [MapLine], _ picked: CastEntry?, _ points: [Int: CGPoint], _ map: WholeMap) -> [(line: MapLine, word: String)] {
-        let here = lines.filter { l in points[l.a] != nil && points[l.b] != nil }
-        guard let picked else { return here.filter { $0.label != nil && $0.strong }.map { ($0, $0.word(from: nil) ?? "") } }
-        let radius = Dictionary(map.nodes.map { ($0.id, $0.radius) }, uniquingKeysWith: { a, _ in a }), mine = here.filter { $0.joins(picked.id) }
+        // Asked of every line at every frame, so where they are is looked up only for those with a word.
+        let mine = lines.filter { l in (picked.map { l.joins($0.id) } ?? (l.label != nil && l.strong)) && points[l.a] != nil && points[l.b] != nil }
+        guard let picked else { return mine.map { ($0, $0.word(from: nil) ?? "") } }
+        let radius = Dictionary(map.nodes.map { ($0.id, $0.radius) }, uniquingKeysWith: { a, _ in a })
         let counted = mine.filter { l in
             let a = points[l.a]!, b = points[l.b]!
             // A line too short to hold it goes without.
@@ -423,9 +438,9 @@ struct WholeMapView: View {
             }
         } else if let laid {
             let shown = laid.map.nodes.count, total = laid.map.total, everyone = laid.members.values.allSatisfy { $0.person.kind == .person } || laid.kind == .person ? "Everyone" : "All", left = total - shown
-            let more = !laid.everyone && laid.all > shown, count = left == 0 ? "\(total)" : "\(shown) of \(total)", new = laid.map.fresh(since: since?.place)
+            let more = !laid.everyone && laid.every.nodes.count > shown, count = left == 0 ? "\(total)" : "\(shown) of \(total)", fresh = fresh(laid), new = laid.every.nodes.filter { fresh.contains($0.id) }
             if let since, !new.isEmpty {
-                row("\(new.count) new \(sinceWords(since.when))", namesInWords(laid.map.nodes.filter { new.contains($0.id) }.map(\.name))) { sign } buttons: {
+                row("\(new.count) new \(sinceWords(since.when))", namesInWords(new.map(\.name))) { sign } buttons: {
                     if more { capsule("Show \(everyone.lowercased())") { change(true) } } else if laid.everyone { capsule("Show fewer") { change(false) } }
                 }
             } else {
