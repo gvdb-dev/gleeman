@@ -31,6 +31,19 @@ struct StoryFamiliesTests {
         #expect(named(people(quills)) == ["Mr. Quill": 6, "Mrs. Quill": 5, "Miss Quill": 4])
     }
 
+    /// Said alone in a chapter of its own, "Quill" is still him, though Nora has a Quill of her own.
+    @Test func aScrapOfHisIsHis() {
+        func c(_ said: [String], _ chapter: Int) -> StoryPeople.Cluster {
+            StoryPeople.Cluster(sp: Tally(said.map { ($0, 1) }), chapters: [chapter], times: said.indices.map { Double(100 * chapter + $0) }, said: said)
+        }
+        let him = c(Array(repeating: "Quill", count: 20), 0), scrap = c(["Quill", "Quill"], 1), nora = c(["Nora", "Nora", "Quill"], 2)
+        var all = [him, scrap, nora]
+        let lines = quills.enumerated().map { i, l in (text: l.text, start: Double(i), end: Double(i) + 1) }
+        StoryPeople.addApart(&all, [], families: Families(lines: lines, names: quills.map(\.names)), lines: [])
+        #expect(all.map(\.said.count) == [23, 2])
+        #expect(him.chapters == [0, 1])
+    }
+
     /// The tagger misses some of them: what is left is not all taken for his wife.
     @Test func aHusbandTheTaggerMissedIsThere() {
         let lines = rep(2, "Then Mr. Quill said no.", "Quill") + rep(5, "Then Mr. Quill said no.") + rep(8, "Then Mrs. Quill said yes.")
@@ -117,6 +130,82 @@ struct StoryFamiliesTests {
         let read = try JSONDecoder().decode(Person.self, from: JSONEncoder().encode(man))
         #expect(read == man)
         #expect(heardName(read, [(0, "Quill")]) == "Mr. Quill")
+    }
+
+    private func one(_ id: Int, _ spellings: [String: Int]) -> Person {
+        Person(id: id, name: "\(id)", spellings: spellings, mentions: [], narrator: false, narrated: [])
+    }
+
+    /// Nora was her father and Ada too when these were made: joined with Bettina, and taken out.
+    @Test func whatWasMadeOnTheOldMapIsOfWhoWasMeant() {
+        let old = [one(1, ["Nora": 9, "Quill": 6, "Nora Quill": 4, "Ada": 1]), one(2, ["Bettina": 5]), one(3, ["Cole": 4])]
+        var father = one(1, ["Quill": 6])
+        father.titled = ["Mr Quill": 5]
+        let new = [father, one(2, ["Nora": 9, "Nora Quill": 4]), one(3, ["Ada": 7]), one(4, ["Bettina": 5]), one(5, ["Cole": 4])]
+        var e = CastEdits()
+        let group = ["Nora", "Quill", "Nora Quill", "Ada", "Bettina"]
+        e.split = [group]
+        e.hidden = [["Nora", "Quill", "Nora Quill", "Ada"]]
+        e.merged = [["Cole", "Nora", "Quill", "Nora Quill", "Ada"]]
+        e.when[CastFix.split(group).key] = Date(timeIntervalSince1970: 5)
+        let now = e.carried(from: old, to: new)
+        #expect(now.split == [["Nora", "Nora Quill", "Bettina"]])
+        #expect(now.hidden == [["Nora", "Nora Quill"]])
+        #expect(now.merged == [["Cole", "Nora", "Nora Quill"]])
+        #expect(now.when == [CastFix.split(["Nora", "Nora Quill", "Bettina"]).key: Date(timeIntervalSince1970: 5)])
+        #expect(now.carried(from: old, to: new) == now)
+        // Ticked by hand out of one person, both stay.
+        e = CastEdits()
+        e.split = [["Ada", "Nora Quill", "Quill"]]
+        #expect(e.carried(from: old, to: new).split == [["Ada", "Nora Quill"]])
+        // Bettina is called so by two of them: taking the father out does not take her.
+        let shared = [one(1, ["Bettina": 90]), one(2, ["Quill": 9, "Bettina": 2])]
+        e = CastEdits()
+        e.hidden = [["Quill", "Bettina"]]
+        #expect(e.carried(from: shared, to: new).hidden == [["Quill"]])
+    }
+
+    @Test func aMisterKeptByHandIsNotThereTwice() {
+        for typed in ["Mr. Quill", "Mr Quill"] {
+            var e = CastEdits()
+            e.kept = [CastKept(at: 0.4, spelling: typed)]
+            #expect(named(e.apply(to: people(quills))) == ["Mr. Quill": 6, "Mrs. Quill": 5, "Miss Quill": 4])
+            e.kept = []
+            e.lines = [CastLineFix(times: [9], said: ["Quill"], to: typed, kept: [])]
+            #expect(named(e.apply(to: people(quills))) == ["Mr. Quill": 7, "Mrs. Quill": 4, "Miss Quill": 4])
+        }
+    }
+
+    @Test func aLineIsFoundWithWhoeverSaysIt() {
+        var a = one(1, ["Quill": 1, "Tim": 5]), b = one(2, ["Quill": 2])
+        (a.mentions, a.mentionSpellings) = ([1], ["Quill"])
+        (b.mentions, b.mentionSpellings) = ([50, 60], ["Quill", "Quill"])
+        var e = CastEdits()
+        e.lines = [CastLineFix(times: [60], said: ["Quill"], to: nil, kept: [])]
+        #expect(e.apply(to: [a, b]).first { $0.id == 2 }?.mentions == [50])
+        // Slowly read: her title was said over half a second before.
+        var her = one(3, ["Mrs Quill": 1])
+        (her.mentions, her.mentionSpellings) = ([20], ["Mrs Quill"])
+        e.lines = [CastLineFix(times: [20.9], said: ["Quill"], to: nil, kept: [])]
+        #expect(e.apply(to: [her, b]).first { $0.id == 3 }?.mentions == [])
+    }
+
+    /// The same from the first use heard to the last.
+    @Test func heIsMisterThroughout() {
+        for (uses, mister) in [(24, false), (25, true), (26, true), (60, true)] {
+            var p = one(1, ["Quill": 100])
+            p.titled = ["Mr Quill": uses]
+            let names = Set((1...100).map { n in heardName(p, (0..<n).map { (Double($0), "Quill") }) })
+            #expect(names == [mister ? "Mr. Quill" : "Quill"])
+        }
+    }
+
+    @Test func aLongLineWithADaughterIsQuick() {
+        let nora = rep(4, "Then Nora said that her mind was made up.", "Nora") + rep(3, "Then Nora Quill said that her mind was made up.", "Nora Quill")
+        let long = (text: String(repeating: "then Miss Quill came and Mrs. Quill went ", count: 9_000), names: Array(repeating: "Quill", count: 18_000))
+        let start = ContinuousClock.now
+        #expect(people(quills + nora + [long]).count >= 3)
+        #expect(ContinuousClock.now - start < .seconds(8))
     }
 
     /// A map made before families were told apart has his wife's uses as his. What this app finds adds her for what came after.

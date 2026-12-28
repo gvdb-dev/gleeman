@@ -174,7 +174,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
         out = finish(out)
         var names = names
         for (s, name) in self.names {
-            guard let her = Self.hers(s, name), let found = [her, name].first(where: { h in out.contains { $0.spellings[h] != nil && $0.spellings[s] == nil } }) else { continue }
+            guard let her = Self.hers(s, name), let found = [her, StoryPeople.dotted(her), name].first(where: { h in out.contains { $0.spellings[h] != nil && $0.spellings[s] == nil } }) else { continue }
             names[s] = nil
             if names[found] == nil { names[found] = name }
         }
@@ -224,12 +224,14 @@ public struct CastEdits: Codable, Equatable, Sendable {
 
     /// With "Mrs Bennet" of the story spelled as the listener kept her, "Mrs. Bennet", so she is not there twice.
     private func titled(_ people: [Person]) -> [Person] {
-        let mine = Set((kept.map(\.spelling) + lines.compactMap(\.to) + known).filter { $0.contains(". ") })
+        let mine = Set((kept.map(\.spelling) + lines.compactMap(\.to) + known).filter { $0.contains(". ") || $0.hasPrefix("Mr ") })
         guard !mine.isEmpty else { return people }
         var out = people
         let have = Set(people.flatMap(\.spellings.keys))
         for name in mine.subtracting(have).sorted() {
-            let old = name.replacingOccurrences(of: ". ", with: " ")
+            let old = Self.undotted(name)
+            // His uses are kept as the surname alone.
+            if let i = out.firstIndex(where: { $0.titled[old] != nil }) { out[i].spellings[name] = 0; continue }
             guard let i = out.firstIndex(where: { $0.spellings[old] != nil }) else { continue }
             out[i].spellings[name] = out[i].spellings.removeValue(forKey: old)
             // What is written about her by the story's spelling still finds her.
@@ -244,10 +246,13 @@ public struct CastEdits: Codable, Equatable, Sendable {
         displayName(p.spellings.filter { from?.contains($0.key) ?? true }, narrator: p.narrator, titled: p.titled, of: p.spellings)
     }
 
+    static func undotted(_ name: String) -> String { name.replacingOccurrences(of: ". ", with: " ") }
+
     /// The woman of the family a name typed for a surname alone is of: "Mrs Bennet" for "Mrs. Bennet", typed when all the family was "Bennet".
     static func hers(_ surname: String, _ typed: String) -> String? {
-        let name = typed.replacingOccurrences(of: ". ", with: " ")
-        return Families.call(name, surname).map { $0 == .man ? nil : name } ?? nil
+        let w = Spelling.words(undotted(typed))
+        guard w.count >= 2, w[w.count - 1].caseInsensitiveCompare(surname) == .orderedSame, let call = Families.calls[w[0].capitalized], call != .man else { return nil }
+        return "\(w[0].capitalized) \(surname)"
     }
 
     /// A join without the surname alone that one of them had when the join was made, where it has since been found to be someone else's.
@@ -258,6 +263,50 @@ public struct CastEdits: Codable, Equatable, Sendable {
             guard let his = people.firstIndex(where: { $0.spellings[s] != nil && $0.titled.keys.contains { Spelling.words($0).last == s } }), out.isDisjoint(with: people[his].spellings.keys.filter { $0 != s }) else { continue }
             if people.indices.count(where: { $0 != his && !out.isDisjoint(with: people[$0].spellings.keys) }) >= 2 { out.remove(s) }
         }
+        return out
+    }
+
+    /// These fixes for a story made in a new way, by the one they were made on. A join, or taking someone out, is of every spelling
+    /// they had then, and some of those may be someone else's now: only what is still theirs, by the spelling they were said most by, stays.
+    public func carried(from old: [Person], to new: [Person]) -> CastEdits {
+        var had: [String: [Int]] = [:], now: [String: Set<Int>] = [:]
+        for (i, p) in old.enumerated() { for s in p.spellings.keys { had[s, default: []].append(i) } }
+        for (i, p) in new.enumerated() { for s in p.spellings.keys { now[s, default: []].insert(i) } }
+        func still(_ group: [String], ticked: Bool) -> [String] {
+            // Whose each was, of those a spelling was shared by: someone already in it, or one who is in it whole, or who was called it most.
+            let whole = Set(group)
+            var was: [String: Int] = [:], lead: [Int: Int] = [:]
+            for s in group {
+                guard let some = had[s] else { continue }
+                was[s] = some.first { lead[$0] != nil } ?? some.max { a, b in
+                    let x = whole.isSuperset(of: old[a].spellings.keys), y = whole.isSuperset(of: old[b].spellings.keys)
+                    return x != y ? y : old[a].spellings[s]! != old[b].spellings[s]! ? old[a].spellings[s]! < old[b].spellings[s]! : a > b
+                }
+                if let who = now[s]?.max(by: { new[$0].spellings[s]! != new[$1].spellings[s]! ? new[$0].spellings[s]! < new[$1].spellings[s]! : $0 > $1 }), lead[was[s]!] == nil { lead[was[s]!] = who }
+            }
+            // Taken out of one person by hand: what was chosen stays, but for a surname that is a man's of his own now.
+            let one = ticked && Set(was.values).count <= 1
+            return group.filter { s in
+                guard let p = was[s], let who = now[s], let theirs = lead[p] else { return true }
+                return who.contains(theirs) || one && !who.contains { i in new[i].titled.keys.contains { Spelling.words($0).last == s } }
+            }
+        }
+        var out = self
+        func all(_ groups: [[String]], ticked: Bool = false, _ fix: (([String]) -> CastFix)?) -> [[String]] {
+            groups.map { g in
+                let kept = still(g, ticked: ticked)
+                if let fix, kept != g {
+                    let a = fix(g).key, b = fix(kept).key
+                    if let at = out.when.removeValue(forKey: a) { out.when[b] = at }
+                    if let r = out.replaced.removeValue(forKey: a) { out.replaced[b] = r }
+                }
+                return kept
+            }
+        }
+        out.merged = all(merged) { .merge($0) }
+        out.split = all(split, ticked: true) { .split($0) }
+        out.hidden = all(hidden) { .hide($0) }
+        out.namedFrom = all(namedFrom, nil)
         return out
     }
 
@@ -288,6 +337,8 @@ public struct CastEdits: Codable, Equatable, Sendable {
     /// mentions whose spelling the story did not keep stay with `p`.
     func take(_ spellings: Set<String>, from p: Person) -> (part: Person, rest: Person?) {
         let said = Self.said(p)
+        // A spelling only kept to be found by goes with the last that was said.
+        let spellings = p.spellings.allSatisfy { spellings.contains($0.key) || $0.value == 0 } ? Set(p.spellings.keys) : spellings
         var part = Person(id: p.id, name: p.name, spellings: p.spellings.filter { spellings.contains($0.key) }, mentions: [], narrator: false, narrated: [])
         part.sure = p.sure
         part.kind = p.kind
@@ -381,7 +432,9 @@ public struct CastEdits: Codable, Equatable, Sendable {
     /// spellings they ticked, so nothing not yet heard). `people` are the story's people, before any edits. Splitting off a person
     /// that was merged in undoes the merge.
     public mutating func split(_ spellings: [String], from: Person, named: String?, people: [Person]) {
-        let moving = Set(spellings).intersection(from.spellings.keys)
+        var moving = Set(spellings).intersection(from.spellings.keys)
+        // With what they are only found by: "Mrs Bennet" goes with "Mrs. Bennet".
+        for (s, n) in from.spellings where n == 0 && moving.contains(where: { Self.undotted($0) == Self.undotted(s) || Families.call(Self.undotted(s), $0) != nil }) { moving.insert(s) }
         let staying = Set(from.spellings.keys).subtracting(moving)
         guard !moving.isEmpty, !staying.isEmpty else { return }
         let group = Self.ordered(from).filter(moving.contains), lead = group[0]

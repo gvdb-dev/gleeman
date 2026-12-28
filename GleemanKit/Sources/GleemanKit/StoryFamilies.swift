@@ -197,8 +197,11 @@ extension StoryPeople {
             if family.women.count == 1, who.call == .miss || !family.apart.contains(.miss), let first = family.women.first,
                // A wife the book calls mostly by her title is as likely the mother of the one with a first name.
                who.call == .miss || clusters.contains(where: { $0.sp[first] >= who.said.count }) {
-                let both = Rx(#"\b\#(who.said[0].spelling.split(separator: " ")[0])\.? \#(who.surname)\b[^.!?;]*\b\#(first)\b|\b\#(first)\b[^.!?;]*\b\#(who.said[0].spelling.split(separator: " ")[0])\.? \#(who.surname)\b"#)
-                let together = Set(who.said.map(\.line)).reduce(0) { $0 + both.count(lines[$1].text) }
+                let title = Rx(#"\b\#(who.said[0].spelling.split(separator: " ")[0])\.? \#(who.surname)\b"#), her = Rx(#"\b\#(first)\b"#)
+                let together = Set(who.said.map(\.line)).reduce(0) { n, l in
+                    // Sentence by sentence, without the dot of the title.
+                    n + title.replace(lines[l].text, with: "\u{1}").split(whereSeparator: { ".!?;".contains($0) }).count { $0.contains("\u{1}") && her.search(String($0)) }
+                }
                 if together < 2 || 20 * together < who.said.count, let her = clusters.first(where: { c in c.sp[first] > 0 && c.sp.keys.allSatisfy { !families.clash([$0], [first]) } }) {
                     new.merge(into: her)
                     continue
@@ -215,8 +218,23 @@ extension StoryPeople {
             }
             c.sp = Tally(c.said.map { ($0, 1) })
         }
-        // How often he is "Mr Bennet".
         if families.families.isEmpty { return }
+        // A use or two of his that went to someone else in the family are his: one spelling is one person's.
+        for surname in families.families.keys.sorted() {
+            let have = clusters.filter { $0.sp[surname] > 0 }
+            guard have.count > 1, let his = have.max(by: { $0.sp[surname] < $1.sp[surname] }) else { continue }
+            for c in have where c !== his && 5 * c.sp[surname] <= his.sp[surname] {
+                let gone = c.said.indices.filter { c.said[$0] == surname }
+                his.times += gone.map { c.times[$0] }
+                his.said += gone.map { _ in surname }
+                for i in gone.reversed() { c.times.remove(at: i); c.said.remove(at: i) }
+                his.sp = Tally(his.said.map { ($0, 1) })
+                c.sp = Tally(c.said.map { ($0, 1) })
+                if c.said.isEmpty { his.chapters.formUnion(c.chapters) }
+            }
+        }
+        clusters.removeAll { $0.said.isEmpty && !$0.narrator }
+        // How often he is "Mr Bennet".
         var titled: [Double: [String: [String]]] = [:]
         for l in lines { for t in families.titles(in: l.text).reversed() { titled[l.start, default: [:]][t.surname, default: []].append(t.spelling) } }
         for c in clusters {
@@ -231,7 +249,11 @@ extension StoryPeople {
         var with: [(String, Int)] = [], left = sp.counts
         for (name, uses) in titled.sorted(by: { $0.key < $1.key }) {
             guard let surname = Spelling.words(name).last, sp[surname] > 0 else { continue }
-            let n = min(left[surname] ?? 0, Int((Double(sp[surname]) * Double(uses) / Double(max(uses, all[surname] ?? 0, 1))).rounded()))
+            let have = sp[surname], whole = max(uses, all[surname] ?? 0, 1)
+            var n = Int((Double(have) * Double(uses) / Double(whole)).rounded())
+            // One use in four is what makes him "Mr.": the same from the first one heard to the last.
+            n = 4 * uses >= whole ? max(n, (have + 3) / 4) : min(n, (have - 1) / 4)
+            n = min(left[surname] ?? 0, n)
             left[surname, default: 0] -= n
             with.append((name, n))
         }
