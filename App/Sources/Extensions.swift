@@ -9,6 +9,8 @@ struct SettingsRow {
     let control: AnyView
     /// Drawn with a PRO tag beside its name, for something not yet bought.
     var pro = false
+    /// Other words that find it in Settings, for what is not said on the row itself.
+    var finds: String?
 }
 
 /// A group of settings added to the Settings page, drawn like the app's own groups.

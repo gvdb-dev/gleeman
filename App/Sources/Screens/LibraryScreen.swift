@@ -319,7 +319,7 @@ private struct ContinueShelf: View {
             let playing = model.player.book?.id == first.id && model.player.isPlaying
             HStack(spacing: 12) {
                 HStack(spacing: 14) {
-                    CoverView(book: first, model: model).frame(width: 104, height: 104).clipShape(.rect(cornerRadius: 10))
+                    CoverView(book: first, model: model).frame(width: 104, height: 104).clipShape(.rect(cornerRadius: 10)).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         if let line = model.seriesLine(first) { Text(line).font(.system(size: 13, weight: .semibold)).lineLimit(1) }
                         Text(first.title).font(.system(size: 19, weight: .bold)).lineLimit(2)
@@ -331,6 +331,7 @@ private struct ContinueShelf: View {
                 }
                 .contentShape(.rect)
                 .onTapGesture { Task { await model.open(first) } }
+                .readsAsButton("Opens the player") { Task { await model.open(first) } }
                 Button {
                     if playing { model.player.pause() } else { Task { await model.play(first) } }
                 } label: {
@@ -349,7 +350,7 @@ private struct ContinueShelf: View {
                     ForEach(begun.dropFirst().prefix(4)) { book in
                         Button { Task { await model.open(book) } } label: {
                             HStack(spacing: 10) {
-                                CoverView(book: book, model: model).frame(width: 48, height: 48).clipShape(.rect(cornerRadius: 6))
+                                CoverView(book: book, model: model).frame(width: 48, height: 48).clipShape(.rect(cornerRadius: 6)).accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(book.title).font(.system(size: 14.5, weight: .semibold)).lineLimit(1)
                                     Text("\(Words.length(listenersTime(book.duration - model.seconds(into: book), speed: model.speed(of: book)))) left").font(.system(size: 12.5)).foregroundStyle(.secondary).monospacedDigit()
@@ -543,7 +544,7 @@ struct SeriesList: View {
             HStack(spacing: 13) {
                 Text(book.seriesNumber.map(numberWords) ?? "").font(.system(size: 17, weight: .semibold)).foregroundStyle(.secondary).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.6).frame(width: 22)
-                CoverView(book: book, model: model).faded(model.away.contains(book.id)).frame(width: 72, height: 72).clipShape(.rect(cornerRadius: 8))
+                CoverView(book: book, model: model).faded(model.away.contains(book.id)).frame(width: 72, height: 72).clipShape(.rect(cornerRadius: 8)).accessibilityHidden(true)
                     .overlay(alignment: .topTrailing) { CloudMark(model: model, book: book, size: 22).padding(-7) }.shadow(color: .black.opacity(0.2), radius: 6, y: 4)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(book.title).font(.system(size: 17, weight: .semibold)).lineLimit(2)
@@ -555,7 +556,7 @@ struct SeriesList: View {
             }
             .contentShape(.rect)
             .onTapGesture { model.showPage(book) }
-            .accessibilityAddTraits(.isButton)
+            .readsAsButton("Opens the book\u{2019}s page") { model.showPage(book) }
             if book.finished {
                 Image(systemName: "checkmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary).frame(width: 40, height: 40).accessibilityLabel("Finished")
             } else {

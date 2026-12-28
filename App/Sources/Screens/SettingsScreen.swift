@@ -86,9 +86,9 @@ struct SettingsScreen: View {
                       + [("Save all marks as a file", AnyView(share("square.and.arrow.up")), all.marks == 0 ? "No marks yet." : "\(all.marks) \(all.marks == 1 ? "mark" : "marks") in \(all.books) \(all.books == 1 ? "book" : "books"). For VoxCarrel, or to keep a copy.")])
                 ForEach(Array(model.extensions.settings.enumerated()), id: \.offset) { _, section in
                     let rows = section.rows(model)
-                    group(section.name, rows.map { ($0.name, $0.control, $0.note) }, pro: Set(rows.filter(\.pro).map(\.name)))
+                    group(section.name, rows.map { ($0.name, $0.control, $0.note) }, pro: Set(rows.filter(\.pro).map(\.name)), finds: rows.map(\.finds))
                 }
-                if shows("Appearance") {
+                if shows("Appearance", "System Light Dark") {
                     label("Appearance")
                     Picker("Appearance", selection: $appearance) {
                         Text("System").tag("system")
@@ -103,7 +103,7 @@ struct SettingsScreen: View {
                     ("Keep the books I am listening to", AnyView(toggle("Keep the books I am listening to", $keepStarted).onChange(of: keepStarted) { tidy() }), "A linked book is copied to this iPhone when you start it."),
                     ("Free the space when I finish a book", AnyView(toggle("Free the space when I finish a book", $freeFinished).onChange(of: freeFinished) { tidy() }), "The book stays in your library and in its folder."),
                 ])
-                if shows("Advanced") || shows("Cover depth") || shows("Show the tips again") || shows("Share the log") || (Self.developing && shows("Detailed log")) {
+                if shows("Advanced") || shows("Cover depth", "tilt motion") || shows("Show the tips again") || shows("Share the log") || (Self.developing && shows("Detailed log")) {
                     VStack(spacing: 0) {
                         Button { withAnimation(.snappy) { advanced.toggle() } } label: {
                             HStack {
@@ -167,7 +167,7 @@ struct SettingsScreen: View {
                     }
                     .background(Theme.card, in: .rect(cornerRadius: 22)).padding(.bottom, 22)
                 }
-                if ["Help", "How Gleeman works", "Email us", "Rate Gleeman"].contains(where: shows) {
+                if ["Help", "How Gleeman works", "Email us", "Rate Gleeman"].contains(where: { shows($0) }) {
                     label("Help")
                     HelpLinks(storeID: model.extensions.storeID)
                 }
@@ -203,17 +203,14 @@ struct SettingsScreen: View {
         .onDisappear { model.player.settingsChanged() }
     }
 
-    private func shows(_ name: String) -> Bool {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        return q.isEmpty || name.localizedCaseInsensitiveContains(q)
-    }
+    private func shows(_ words: String?...) -> Bool { settingFound(query, in: words) }
 
     private func label(_ text: String) -> some View {
         Text(text.uppercased()).font(.system(size: 13, weight: .semibold)).kerning(1).foregroundStyle(.secondary).padding(.leading, 14).padding(.bottom, 8)
     }
 
-    @ViewBuilder private func group(_ name: String, _ rows: [(String, AnyView, String?)], pro: Set<String> = []) -> some View {
-        let shown = rows.filter { shows($0.0) || shows(name) }
+    @ViewBuilder private func group(_ name: String, _ rows: [(String, AnyView, String?)], pro: Set<String> = [], finds: [String?] = []) -> some View {
+        let shown = rows.enumerated().filter { shows($1.0, name, $1.2, finds.indices.contains($0) ? finds[$0] : nil) }.map(\.element)
         if !shown.isEmpty {
             label(name)
             VStack(spacing: 0) {

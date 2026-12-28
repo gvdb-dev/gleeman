@@ -30,8 +30,8 @@ import XCTest
     }
 
     func openThePlayer() {
-        // The book under Continue. Its words are not one button, so the title is tapped.
-        app.staticTexts["Walden"].firstMatch.tap()
+        // The book under Continue, which says how much is left. VoiceOver reads its lines as one button.
+        front(NSPredicate(format: "label BEGINSWITH 'Walden' AND label CONTAINS ' left'")).tap()
         see(place, "the player")
         if app.buttons["Back to the cover"].exists { button("Back to the cover").tap() }
         see(app.buttons["Chapters"], "the cover")
