@@ -19,6 +19,9 @@ enum SleepLength: Equatable {
     private(set) var chapterNow = 0
     /// When Play was asked for before a book was open. It is kept only briefly, for the book the app opens as it starts.
     @ObservationIgnored private var wish = PlayWish()
+    @ObservationIgnored private var headphones = HeadphonesBack()
+    /// The book is being started again after its headphones came back. Any pause ends that.
+    @ObservationIgnored private var goingOn: Task<Void, Never>?
     private func keepChapter() {
         let now = chapter
         if now != chapterNow { chapterNow = now }
@@ -373,6 +376,7 @@ enum SleepLength: Equatable {
             // One that ran out while the book was paused has nothing left to stop.
             sleep(nil)
         }
+        if !byItself { headphones.pressed(now: .now) }
         onWillPlay()
         cutOff = false
         do {
@@ -408,9 +412,39 @@ enum SleepLength: Equatable {
     /// Stops what is heard. A press of play for a book that is still to open is not taken back.
     private func halt() {
         onWillPause()
+        headphones.paused()
+        goingOn?.cancel()
         wantsToPlay = false
         cutOff = false
         player.pause()
+    }
+
+    /// The headphones went, by the system's word. That may be old news: see `HeadphonesBack`.
+    private func headphonesGone() -> HeadphonesBack.Answer {
+        var kept = headphones
+        let answer = kept.gone(now: .now, private: Self.heardAlone)
+        if answer == .playOn { goOn() } else { pause() }
+        headphones = kept
+        return answer
+    }
+
+    /// Plays on now the headphones are back. The system may stop the player once more while it moves the sound over, so this looks again.
+    private func goOn() {
+        goingOn?.cancel()
+        goingOn = Task { [weak self] in
+            for wait in [0.3, 0.7, 1.0] {
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled, let self, Self.heardAlone else { return }
+                if !isPlaying { play(byItself: true) }
+            }
+        }
+    }
+
+    /// Whether the sound goes to headphones or the car, and not aloud from the phone.
+    private static var heardAlone: Bool {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
+        let alone: Set<AVAudioSession.Port> = [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP, .usbAudio, .carAudio]
+        return !outputs.isEmpty && outputs.allSatisfy(alone.contains)
     }
 
     func toggle() { isPlaying ? pause() : play() }
@@ -731,6 +765,7 @@ enum SleepLength: Equatable {
                 guard let player = Self.current else { return }
                 // Only a book the call cut off should start again.
                 if began {
+                    player.headphones.interrupted(now: .now)
                     player.cutOff = player.wantsToPlay && (player.isPlaying || player.stopped.timeIntervalSinceNow > -3)
                     // From here a Play is a new one, which goes back a little as after any pause.
                     player.wantsToPlay = false
@@ -747,10 +782,15 @@ enum SleepLength: Equatable {
         }
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { note in
             let unplugged = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
-            guard unplugged else { return }
             Task { @MainActor in
-                Self.current?.pause()
-                await log.write("headphones gone")
+                guard let player = Self.current else { return }
+                if unplugged {
+                    let answer = player.headphonesGone()
+                    await log.write("headphones gone", ["then": answer == .playOn ? "played on, they are back" : "paused"])
+                } else if player.headphones.routeChanged(now: .now, private: Self.heardAlone) {
+                    player.goOn()
+                    await log.write("headphones back")
+                }
             }
         }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
