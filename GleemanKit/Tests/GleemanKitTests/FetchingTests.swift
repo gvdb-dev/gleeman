@@ -29,7 +29,7 @@ private func book(_ title: String, series: String? = nil, number: Double? = nil,
         #expect(line.title == "Fetching 2 books from your Mac" && line.detail == "1 of 2 · 635 MB to go")
         #expect(Fetching.line(total: 2, done: 1, bytesLeft: nil, held: nil, from: "In Audiobooks").title == "Fetching 2 books from Audiobooks")
         #expect(Fetching.line(total: 1, done: 0, bytesLeft: nil, held: nil) == Fetching.Line(title: "Fetching 1 book", detail: "1 of 1"))
-        #expect(Fetching.line(total: 3, done: 1, bytesLeft: 10_000_000, held: "Waiting for your Mac") == Fetching.Line(title: "3 books to fetch", detail: "Waiting for your Mac"))
+        #expect(Fetching.line(total: 3, done: 1, bytesLeft: 10_000_000, held: "Waiting for your Mac") == Fetching.Line(title: "2 books to fetch", detail: "Waiting for your Mac"))
     }
 
     @Test func twoBooksAreFetchedAtATimeInTheOrderAsked() {
@@ -117,4 +117,9 @@ private func book(_ title: String, series: String? = nil, number: Double? = nil,
         #expect(SeriesRow.marks(next: false, begun: false, finished: false) == SeriesRow.Marks(dark: false, next: false))
         #expect(SeriesRow.marks(next: true, begun: true, finished: true) == SeriesRow.Marks(dark: false, next: false))
     }
+}
+
+@Test func booksAlreadyFetchedAreNotStillToFetchWhenTheRestAreHeld() {
+    #expect(Fetching.line(total: 3, done: 1, bytesLeft: nil, held: "Waiting for your Mac", from: "On your Mac").title == "2 books from your Mac to fetch")
+    #expect(Fetching.line(total: 2, done: 1, bytesLeft: nil, held: "Waiting for your Mac").title == "1 book to fetch")
 }

@@ -30,8 +30,16 @@ struct MarksCard: View {
                             .frame(width: 34, height: 34).background(Theme.mark, in: .rect(cornerRadius: 10))
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Newest").font(.system(size: 17, weight: .semibold))
-                            Text([book.title, chapter(of: newest, in: book), MarkDays.label(newest.made, now: .now).lowercased()].joined(separator: " · "))
-                                .font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                            let day = MarkDays.label(newest.made, now: .now).lowercased()
+                            // Where not all of it fits, the chapter goes first and the day stays whole.
+                            ViewThatFits(in: .horizontal) {
+                                Text([book.title, chapter(of: newest, in: book), day].joined(separator: " · ")).lineLimit(1)
+                                HStack(spacing: 0) {
+                                    Text(book.title).lineLimit(1)
+                                    Text(" · \(day)").lineLimit(1).fixedSize()
+                                }
+                            }
+                            .font(.system(size: 13)).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 6)
                         if new > 0 {
@@ -95,12 +103,38 @@ private func chapter(of mark: Mark, in book: Book) -> String {
     return title.isEmpty || title == book.title ? Words.clock(mark.pressed) : title
 }
 
+/// What the page of all marks shows, worked out again only when the marks, the books or the search have changed.
+@MainActor private final class MarksFound {
+    private(set) var all: [Mark] = [], books: [UUID: Book] = [:], shown: [Mark] = [], days: [(label: String, marks: [Mark])] = [], bookCount = 0
+    private var marks: [Mark]?, library: [Book] = [], query = "", today = Date.distantPast
+    private var search = MarkSearch([], books: [:])
+
+    func look(_ model: Model, for query: String) -> MarksFound {
+        let today = Calendar.current.startOfDay(for: .now), same = marks == model.allMarks && library == model.books
+        guard !same || query != self.query || today != self.today else { return self }
+        if !same {
+            marks = model.allMarks
+            library = model.books
+            all = model.marksInLibrary
+            books = Dictionary(uniqueKeysWithValues: library.map { ($0.id, $0) })
+            search = MarkSearch(all, books: books)
+        }
+        self.query = query
+        self.today = today
+        shown = search.find(query)
+        days = MarkDays.group(shown, now: .now)
+        bookCount = Set(shown.map(\.book)).count
+        return self
+    }
+}
+
 /// Every mark in every book: newest first or by book, searchable through the words and the notes, and sent out whole.
 struct AllMarksScreen: View {
     @Bindable var model: Model
     @Environment(\.dismiss) private var dismiss
     @State private var replay = MarkPlayer()
     @State private var query = ""
+    @State private var found = MarksFound()
     @State private var byBook = false
     @State private var opened: Book?
     @State private var sending = false
@@ -108,11 +142,8 @@ struct AllMarksScreen: View {
     @AppStorage("sendShown") private var sendShown = false
     @FocusState private var searching: Bool
 
-    private var books: [UUID: Book] { Dictionary(uniqueKeysWithValues: model.books.map { ($0.id, $0) }) }
-
     var body: some View {
-        let all = model.marksInLibrary, books = books
-        let shown = MarkSearch.find(query, in: all, books: books), bookCount = Set(shown.map(\.book)).count
+        let found = found.look(model, for: query), all = found.all, books = found.books, shown = found.shown, bookCount = found.bookCount
         let searched = !query.trimmingCharacters(in: .whitespaces).isEmpty
         List {
             VStack(alignment: .leading, spacing: 0) {
@@ -154,7 +185,7 @@ struct AllMarksScreen: View {
                     if let book = books[entry.book] { shelfRow(book, entry) }
                 }
             } else {
-                ForEach(MarkDays.group(shown, now: .now), id: \.label) { day in
+                ForEach(found.days, id: \.label) { day in
                     Text(day.label.uppercased()).font(.system(size: 12.5, weight: .semibold)).kerning(1).foregroundStyle(.secondary)
                         .listRowInsets(EdgeInsets(top: 14, leading: 22, bottom: 0, trailing: 22)).listRowSeparator(.hidden).listRowBackground(Color.clear)
                     ForEach(day.marks) { mark in
@@ -174,6 +205,7 @@ struct AllMarksScreen: View {
         }
         .safeAreaInset(edge: .bottom) { MiniBar(model: model) { model.showingCover = true } }
         .task { await model.refreshMarks() }
+        .onAppear { model.rating.opened(marksOf: nil, in: model) }
         .onDisappear { replay.stop() }
         .sheet(item: $opened, onDismiss: { Task { await model.refreshMarks() } }) { MarksScreen(model: model, other: $0) }
         .sheet(isPresented: $tipping) { SendTip { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { sending = true } } }
@@ -315,7 +347,9 @@ struct SendAllSheet: View {
         let grouped = Dictionary(grouping: marks, by: \.book).compactMap { id, marks in byID[id].map { (book: $0, marks: marks) } }
             .sorted { $0.book.title.localizedStandardCompare($1.book.title) == .orderedAscending }
         books = grouped.filter { !Sending.marks($0.marks).isEmpty }.map(\.book)
-        ready = model.ready(grouped)
+        let made = await model.ready(grouped)
+        // The other choice was made meanwhile.
+        if !Task.isCancelled { ready = made }
     }
 
     private func choice(_ name: String, _ on: Bool, _ pick: @escaping () -> Void) -> some View {

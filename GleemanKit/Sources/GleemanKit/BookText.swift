@@ -330,9 +330,10 @@ enum Markup {
     }
 
     static func read(_ data: Data, into text: inout String, length: inout Int, place: (String, Int) -> Void) {
+        text.makeContiguousUTF8()
         var skipping: [String] = []
         // Tags that may turn out to hold only a note's mark, with how long the text was when each opened.
-        var marks: [(name: String, from: Int, always: Bool)] = []
+        var marks: [(name: String, from: Int, at: Int, always: Bool)] = []
         func breakLine() {
             guard !text.isEmpty, !text.hasSuffix("\n") else { return }
             if text.hasSuffix(" ") {
@@ -352,15 +353,16 @@ enum Markup {
                 guard skipping.isEmpty else { continue }
                 if blocks.contains(name) { breakLine() }
                 if let id = attributes["id"] { place(id, length) }
-                if name == "sup" { marks.append((name, length, false)) } else if name == "a", kind.contains("noteref") { marks.append((name, length, true)) }
+                if name == "sup" { marks.append((name, length, text.utf8.count, false)) } else if name == "a", kind.contains("noteref") { marks.append((name, length, text.utf8.count, true)) }
             case let .close(name):
                 if skipping.last == name { skipping.removeLast(); continue }
                 guard skipping.isEmpty else { continue }
                 if let mark = marks.last, mark.name == name {
                     marks.removeLast()
-                    let added = String(decoding: Array(text.utf16.suffix(max(0, length - mark.from))), as: UTF16.self)
-                    if length > mark.from, mark.always || isNoteMark(added) {
-                        text = String(decoding: Array(text.utf16.prefix(mark.from)), as: UTF16.self)
+                    // Only the end of the text is touched: a book can have thousands of these.
+                    let start = text.utf8.index(text.startIndex, offsetBy: min(mark.at, text.utf8.count))
+                    if length > mark.from, mark.always || isNoteMark(String(text[start...])) {
+                        text.removeSubrange(start...)
                         length = mark.from
                     }
                 }

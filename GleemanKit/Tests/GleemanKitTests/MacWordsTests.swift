@@ -17,6 +17,14 @@ private func book(_ durations: [Double]) -> Book {
 }
 
 struct MacWordsTests {
+    /// A small answer can unpack to more than the phone has.
+    @Test func wordsThatUnpackToFarTooMuchAreRefused() throws {
+        let small = try (Data(count: 5_000_000) as NSData).compressed(using: .zlib) as Data
+        #expect(small.count < 20_000)
+        #expect(try MacWords.unpacked(small).count == 5_000_000)
+        #expect(throws: (any Error).self) { try MacWords.unpacked(small, largest: 1_000_000) }
+    }
+
     @Test func theMacsPackedWordsAreRead() throws {
         let words = try MacWords.read(fromVoxCarrel)
         // The Mac's words carry their own spaces; Gleeman's do not.

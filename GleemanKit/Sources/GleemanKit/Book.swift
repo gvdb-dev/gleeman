@@ -44,6 +44,12 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     public var finished: Bool
     /// When "finished" was last set or cleared, here or on another device. Nil for a book it was never set on.
     public var finishedAt: Date?
+    /// When it was first played here, from its beginning. Nil for one started before this was kept, or already under way elsewhere.
+    public var firstPlayed: Date?
+    /// Each time it was finished after being started from the beginning. Nil before the first, and for one finished before this was kept.
+    public var finishes: [Date]?
+    /// Started from the beginning again since it was last finished.
+    public var begunAgain: Bool?
     /// Nil means the speed set for all books.
     public var speed: Double?
     /// Nil means the sound of its narrator, or of all books.
@@ -66,6 +72,8 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     public var sample: Bool?
     /// Its ISBN and ASIN, where its files or the Mac say them.
     public var numbers: BookNumbers?
+    /// The listener's own choice to show Cast for this book, or not. Nil means the book rule decides.
+    public var showCast: Bool?
 
     public init(id: UUID = UUID(), title: String, author: String, narrator: String, series: String? = nil, seriesNumber: Double? = nil,
                 files: [BookFile], chapters: [Chapter], hasCover: Bool, added: Date = .now, lastPlayed: Date? = nil,
@@ -88,14 +96,56 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
 
     public var duration: Double { files.reduce(0) { $0 + $1.duration } }
 
+    /// Where it opens, for the place that was kept. One whose length is not known keeps it, and is never at its end.
+    public func opening(at kept: Double) -> Double { duration > 0 ? min(kept, max(0, duration - 1)) : kept }
+
+    /// Whether Play begins it again from here.
+    public func isAtEnd(_ seconds: Double) -> Bool { duration > 0 && seconds >= duration - 1 }
+
+    static let mostChapters = 5_000
+
+    /// Without what no book has and a file or a server can claim: a million chapters, or none, a title as long as a page, a speed of a thousand.
+    var isSane: Bool { !chapters.isEmpty && chapters.count <= Self.mostChapters && (speed.map((0.5...3.5).contains) ?? true) && chapters.allSatisfy { $0.title.utf8.count <= 500 } }
+    var sane: Book {
+        var out = self
+        if chapters.isEmpty { out.chapters = [Chapter(title: title, start: 0)] }
+        if chapters.count > Self.mostChapters { out.chapters = Array(chapters.prefix(Self.mostChapters)) }
+        for i in out.chapters.indices where out.chapters[i].title.utf8.count > 500 { out.chapters[i].title = String(out.chapters[i].title.prefix(500)) }
+        if let speed, !(0.5...3.5).contains(speed) { out.speed = speed.isFinite ? min(3.5, max(0.5, speed)) : nil }
+        return out
+    }
+
+    /// Whether this is its end.
+    public func isOver(at seconds: Double) -> Bool { duration > 0 && seconds >= duration - 0.6 }
+
+    var hasSeries: Bool { series.map { !seriesKey($0).isEmpty } ?? false }
+
     /// A linked book whose file has never been fetched, so only its file name is known.
     public var isWaiting: Bool { link != nil && duration == 0 }
 
     /// Marks the book finished, or not, and notes when. Saying what it already is changes nothing.
     public mutating func setFinished(_ now: Bool, at: Date = .now) {
         guard now != finished else { return }
+        take(finished: now, at: at)
+    }
+
+    /// What another device says of it, with when it was said there.
+    public mutating func take(finished now: Bool, at: Date) {
         finished = now
         finishedAt = at
+        guard now else { return }
+        if finishes?.isEmpty != false { finishes = [at] } else if begunAgain == true { finishes?.append(at) }
+        begunAgain = nil
+    }
+
+    /// The listener pressed play at `place`.
+    public mutating func played(from place: Double, at now: Date = .now) {
+        if lastPlayed == nil, firstPlayed == nil, !finished, place < 60 { firstPlayed = now }
+        if finished, finishes == nil { finishes = [finishedAt ?? lastPlayed ?? now] }
+        // The opening credits may be skipped before play is pressed.
+        if finishes?.isEmpty == false, place < max(60, duration * 0.05) { begunAgain = true }
+        lastPlayed = now
+        setFinished(false, at: now)
     }
 
     /// Whether the volume is evened out for this book: its own choice, else the switch for all books.

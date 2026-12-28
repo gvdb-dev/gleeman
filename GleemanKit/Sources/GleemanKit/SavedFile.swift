@@ -10,6 +10,7 @@ public enum Saved<Value> {
 }
 
 extension Saved: Equatable where Value: Equatable {}
+extension Saved: Sendable where Value: Sendable {}
 
 /// Reads the small JSON files Gleeman keeps, so that a file that cannot be read is never written over with nothing.
 public enum SavedFile {

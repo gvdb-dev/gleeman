@@ -1,13 +1,28 @@
 import Foundation
 
-/// One day's listening: seconds for each book, and for each hour of the day.
+/// One day's listening: seconds for each book, for each hour of the day, at each speed, and in each time zone.
 public struct TimeDay: Codable, Equatable, Sendable {
     public var books: [UUID: Double] = [:]
     public var hours: [Int: Double] = [:]
 
-    public init(books: [UUID: Double] = [:], hours: [Int: Double] = [:]) {
+    /// Seconds at each speed, in hundredths: 150 for 1.5x. Empty for a day from before speeds were kept.
+    public var speeds: [Int: Double] = [:]
+    /// Seconds in each time zone the phone was in. Empty for a day from before they were kept.
+    public var zones: [String: Double] = [:]
+
+    public init(books: [UUID: Double] = [:], hours: [Int: Double] = [:], speeds: [Int: Double] = [:], zones: [String: Double] = [:]) {
         self.books = books
         self.hours = hours
+        self.speeds = speeds
+        self.zones = zones
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        books = try c.decode([UUID: Double].self, forKey: .books)
+        hours = try c.decode([Int: Double].self, forKey: .hours)
+        speeds = try c.decodeIfPresent([Int: Double].self, forKey: .speeds) ?? [:]
+        zones = try c.decodeIfPresent([String: Double].self, forKey: .zones) ?? [:]
     }
 
     /// All the day's listening, in seconds.
@@ -28,7 +43,7 @@ public actor TimeLog {
 
     /// Adds a stretch of listening that ended at `endingAt`, split at each hour and midnight it crosses.
     /// A stretch of nothing, or longer than a day (a clock moved), adds nothing.
-    public func add(seconds: Double, book: UUID, endingAt end: Date, calendar: Calendar = .current) throws {
+    public func add(seconds: Double, book: UUID, speed: Double? = nil, endingAt end: Date, calendar: Calendar = .current) throws {
         guard seconds > 0, seconds <= 86_400 else { return }
         guard var days = read() else { throw SavedFileUnreadable(file) }
         var to = end, left = seconds
@@ -38,6 +53,8 @@ public actor TimeLog {
             let key = Self.key(for: hourStart, calendar: calendar), hour = calendar.component(.hour, from: hourStart)
             days[key, default: TimeDay()].books[book, default: 0] += piece
             days[key, default: TimeDay()].hours[hour, default: 0] += piece
+            days[key, default: TimeDay()].zones[calendar.timeZone.identifier, default: 0] += piece
+            if let speed { days[key, default: TimeDay()].speeds[Int((speed * 100).rounded()), default: 0] += piece }
             left -= piece
             to = hourStart
         }

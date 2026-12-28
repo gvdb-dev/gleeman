@@ -18,15 +18,23 @@ struct MarkIntent: LiveActivityIntent {
     @Parameter(title: "From the lock screen", default: false)
     var fromLiveActivity: Bool
 
-    /// Set by the app as it launches. Nil in the widget, which never runs the intent.
-    @MainActor static var run: (@MainActor @Sendable (MarkSource, Date) async -> Void)?
+    /// Set by the app as it launches. Nil in the widget, which never runs the intent. False when the book was paused.
+    @MainActor static var run: (@MainActor @Sendable (MarkSource, Date) async -> Bool)?
 
     init() {}
     init(fromLiveActivity: Bool) { self.fromLiveActivity = fromLiveActivity }
 
     func perform() async throws -> some IntentResult {
         let pressed = Date.now
-        await Self.run?(fromLiveActivity ? .liveActivity : .shortcut, pressed)
+        let marked = await Self.run?(fromLiveActivity ? .liveActivity : .shortcut, pressed) ?? true
+        // Siri and the Action Button say why nothing happened. The lock screen hides the button while paused, so a press
+        // there that beat the panel's change stays quiet.
+        guard marked || fromLiveActivity else { throw Paused() }
         return .result()
     }
+}
+
+/// What Siri and the Action Button say when the book is paused.
+struct Paused: Error, CustomLocalizedStringResourceConvertible {
+    var localizedStringResource: LocalizedStringResource { "Your book is paused. Play it to mark." }
 }

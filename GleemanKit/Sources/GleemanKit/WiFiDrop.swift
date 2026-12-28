@@ -29,8 +29,8 @@ public struct RequestHead: Equatable, Sendable {
 
     public func header(_ name: String) -> String? { headers[name.lowercased()] }
 
-    /// How many bytes the body has, 0 when it says nothing.
-    public var length: Int { header("content-length").flatMap(Int.init) ?? 0 }
+    /// How many bytes the body has, 0 when it says nothing or something below nothing.
+    public var length: Int { max(0, header("content-length").flatMap(Int.init) ?? 0) }
 
     /// Where the body starts: the count of bytes up to and including the empty line, or nil if the head has not all come yet.
     public static func end(in data: Data) -> Int? {
@@ -43,7 +43,8 @@ public enum DropName {
     /// The last part of the name, without leading dots or spaces, so it can never leave its folder. Nil if nothing is left.
     public static func safe(_ name: String) -> String? {
         let last = name.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
-        let trimmed = last.trimmingCharacters(in: .whitespacesAndNewlines).drop(while: { $0 == "." })
+        let seen = String(String.UnicodeScalarView(last.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }))
+        let trimmed = seen.trimmingCharacters(in: .whitespacesAndNewlines).drop(while: { $0 == "." })
         return trimmed.isEmpty ? nil : String(trimmed)
     }
 
@@ -70,18 +71,55 @@ public struct DropDoor: Sendable {
     }
 }
 
+/// Which file of how many. Nil for one that cannot be: the first is 1, and none is past the last.
+public struct DropPart: Equatable, Sendable {
+    public let part: Int, count: Int
+
+    public init?(part: String?, of count: String?) {
+        guard let part = Int(part ?? "1"), let count = Int(count ?? "1"), (1...5_000).contains(count), (1...count).contains(part) else { return nil }
+        self.part = part
+        self.count = count
+    }
+}
+
+/// Whether a file fits, with some room left for the phone itself.
+public enum DropRoom {
+    static let left: Int64 = 300_000_000
+
+    public static func has(_ length: Int, free: Int64) -> Bool { Int64(length) < free - left }
+}
+
 /// Files waiting for the rest of their book. A file on its own is a book at once; a folder's files are one book once all have come.
 public struct DropShelf: Sendable {
-    private var waiting: [String: [Int: URL]] = [:]
+    private struct Held { var drop: String, count: Int, files: [Int: URL] }
+    private var waiting: [String: Held] = [:]
 
     public init() {}
 
-    /// The book's files in order once it is whole, or nil while parts are still to come.
-    public mutating func arrived(_ file: URL, book: String, part: Int, of count: Int) -> [URL]? {
-        guard !book.isEmpty, count > 1 else { return [file] }
-        waiting[book, default: [:]][part] = file
-        guard let parts = waiting[book], parts.count >= count else { return nil }
-        waiting[book] = nil
-        return parts.sorted { $0.key < $1.key }.map(\.value)
+    /// The names a whole book's files are given, in their order. Two can have the same one, from folders within its folder: then every
+    /// file gets its number in front, so none takes the place of another and they are still seen as one book.
+    public static func names(_ sent: [String]) -> [String] {
+        guard Set(sent.map { $0.lowercased() }).count < sent.count else { return sent }
+        return sent.enumerated().map { "\($0 + 1) \($1)" }
+    }
+
+    /// The book's files in order once it is whole, or nil while parts are still to come, and the files that no book waits for any longer.
+    /// `drop` tells one sending from another: what is left of one that failed is never mixed with a later one of the same name.
+    public mutating func arrived(_ file: URL, book: String, part: Int, of count: Int, drop: String = "") -> (whole: [URL]?, left: [URL]) {
+        guard !book.isEmpty, count > 1 else { return ([file], []) }
+        var held = waiting[book] ?? Held(drop: drop, count: count, files: [:]), left: [URL] = []
+        if held.drop != drop || held.count != count {
+            left = Array(held.files.values)
+            held = Held(drop: drop, count: count, files: [:])
+        }
+        if let old = held.files.updateValue(file, forKey: part) { left.append(old) }
+        waiting[book] = held.files.count < count ? held : nil
+        return (held.files.count < count ? nil : held.files.sorted { $0.key < $1.key }.map(\.value), left)
+    }
+
+    /// Forgets every book that is not whole, and says which files it held.
+    public mutating func emptied() -> [URL] {
+        defer { waiting = [:] }
+        return waiting.values.flatMap(\.files.values)
     }
 }

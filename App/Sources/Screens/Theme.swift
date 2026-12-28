@@ -10,7 +10,14 @@ enum Theme {
     static let paper = dynamic(light: (0.984, 0.980, 0.965), dark: (0.055, 0.067, 0.067))
     static let card = dynamic(light: (1, 1, 1), dark: (0.102, 0.118, 0.118))
     static let field = Color.primary.opacity(0.07)
+    /// Words about something the listener kept, beside or on the mark's yellow.
+    static let keptInk = dynamic(light: (0.478, 0.353, 0), dark: (0.949, 0.761, 0.188))
+    static let keptGround = dynamic(light: (0.984, 0.933, 0.761), dark: (0.247, 0.200, 0.051))
+    /// A person on Cast's map, over its lines, so not see-through.
+    static let node = dynamic(light: (0.890, 0.906, 0.898), dark: (0.180, 0.200, 0.200))
     static let hair = Color.primary.opacity(0.1)
+    /// A solid black, or white in the dark. `Color.primary` as a fill is drawn see-through on a half-height sheet.
+    static let ink = dynamic(light: (0, 0, 0), dark: (1, 1, 1))
 
     private static func dynamic(light: (Double, Double, Double), dark: (Double, Double, Double)) -> Color {
         Color(uiColor: UIColor { traits in
@@ -28,6 +35,8 @@ struct Look {
     var edge: Color
     /// A pale top edge wants a dark clock.
     var pale: Bool
+    /// Another colour of the cover, where it has one: the second on its book map.
+    var second: Color?
 
     private static let inks: [(Double, Double, Double)] = [
         (0.165, 0.184, 0.400), (0.133, 0.220, 0.173), (0.227, 0.059, 0.078), (0.114, 0.227, 0.310),
@@ -79,8 +88,11 @@ extension UIImage {
         let top = average(rows: 0..<1), bottom = colour(rows: (n * 2 / 3)..<n)
         let scale = min(1, 0.11 / max(0.001, light(bottom)))
         let edge = top
+        var all: [(red: Double, green: Double, blue: Double)] = []
+        for i in stride(from: 0, to: pixels.count, by: 4) { all.append((Double(pixels[i]) / 255, Double(pixels[i + 1]) / 255, Double(pixels[i + 2]) / 255)) }
+        let second = mapSecond(all, tone: bottom).map { Color(red: $0.red, green: $0.green, blue: $0.blue) }
         return Look(tone: Color(red: bottom.0 * scale, green: bottom.1 * scale, blue: bottom.2 * scale),
-                    edge: Color(red: edge.0, green: edge.1, blue: edge.2), pale: light(edge) > 0.6)
+                    edge: Color(red: edge.0, green: edge.1, blue: edge.2), pale: light(edge) > 0.6, second: second)
     }
 }
 
@@ -115,7 +127,7 @@ struct CoverView: View {
 
     var body: some View {
         GeometryReader { geo in
-            if let image = model.cover(for: book) {
+            if let image = model.cover(for: book, CoverSize(points: geo.size.width)) {
                 let shape = image.size.width / max(1, image.size.height)
                 if shape > 0.93 && shape < 1.08 {
                     Image(uiImage: image).resizable().scaledToFill().frame(width: geo.size.width, height: geo.size.height).clipped()
@@ -155,7 +167,7 @@ struct CoverView: View {
 enum Words {
     /// 18:24, or 1:12:40.
     static func clock(_ seconds: Double) -> String {
-        let s = Int(max(0, seconds))
+        let s = Int(min(max(0, seconds), 1e9))
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }
 
@@ -172,12 +184,13 @@ enum Words {
 struct MiniBar: View {
     let model: Model
     var open: (() -> Void)?
+    @Environment(\.playerSpace) private var space
 
     var body: some View {
         if let book = model.player.book {
             HStack(spacing: 12) {
                 HStack(spacing: 12) {
-                    CoverView(book: book, model: model).frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 8))
+                    CoverView(book: book, model: model).frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 8)).growsIntoPlayer(space)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(book.title).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
                         Text(model.player.chapterTitle == book.title ? book.author : model.player.chapterTitle).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
@@ -207,8 +220,8 @@ struct MarkCircle: View {
 
     var body: some View {
         Button { Task { await model.marking.mark(from: .button, pressed: .now) } } label: {
-            Image(systemName: model.marked ? "checkmark" : "bookmark.fill").font(.system(size: 19, weight: .semibold))
-                .frame(width: 48, height: 48).background(Theme.mark, in: .circle).foregroundStyle(Theme.markInk)
+            MarkSymbol(marked: model.marked, size: 19)
+                .frame(width: 48, height: 48).background(Theme.mark, in: .circle).foregroundStyle(Theme.markInk).pressedIn(model.justMarked)
         }
         .accessibilityLabel("Mark")
     }

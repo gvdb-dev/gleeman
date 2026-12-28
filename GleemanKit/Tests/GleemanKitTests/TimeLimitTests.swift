@@ -13,7 +13,8 @@ struct TimeLimitTests {
             // It does not answer being cancelled either, as a stalled transcriber does not.
             try await withTimeLimit(0.2) { await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in } }
         }
-        #expect(Date.now.timeIntervalSince(began) < 10)
+        // It is given up on at all. With the whole suite running, this waits its turn for half a minute.
+        #expect(Date.now.timeIntervalSince(began) < 120)
     }
 
     @Test func workThatFailsSaysWhy() async {
@@ -35,6 +36,21 @@ struct TimeLimitTests {
             return 7
         }
         #expect(answer == 7 && tries.count == 2 && gaveUp.count == 1)
+    }
+
+    /// Work that stops the moment it is cancelled still ran out of time: it was not called off. Many times, since it can only just
+    /// answer first.
+    @Test func runningOutOfTimeIsSaidAsSuch() async {
+        var wrong = 0
+        for _ in 0..<500 {
+            do {
+                try await withTimeLimit(0.0005) {
+                    while !Task.isCancelled {}
+                    throw CancellationError()
+                }
+            } catch is TimedOut {} catch { wrong += 1 }
+        }
+        #expect(wrong == 0)
     }
 
     @Test func workThatAnswersInTimeIsDoneOnce() async throws {

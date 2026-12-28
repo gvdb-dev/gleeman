@@ -56,8 +56,8 @@ public func carLibraryLine(_ item: ShelfItem) -> String {
 
 /// 43 min, or 2 h 41 min.
 public func lengthWords(_ seconds: Double) -> String {
-    let minutes = Int((max(0, seconds) / 60).rounded())
-    if minutes < 1 { return "\(Int(max(0, seconds))) s" }
+    let seconds = told(seconds), minutes = Int((seconds / 60).rounded())
+    if minutes < 1 { return "\(Int(seconds)) s" }
     if minutes < 60 { return "\(minutes) min" }
     return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
 }

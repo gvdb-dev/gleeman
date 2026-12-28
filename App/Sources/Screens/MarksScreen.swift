@@ -13,6 +13,22 @@ import SwiftUI
     @ObservationIgnored private var end = 0.0
     @ObservationIgnored private var resume = false
     @ObservationIgnored private weak var book: BookPlayer?
+    @ObservationIgnored private var watching: [NSKeyValueObservation] = []
+    /// Whether the mark has been heard yet: only then is a player that stands still one that stopped.
+    @ObservationIgnored private var begun = false
+    /// The one that is playing a mark, on whichever screen.
+    private static weak var sounding: MarkPlayer?
+
+    /// The book is started or paused: a mark playing gives way, and does not start the book itself. Says whether one was playing.
+    @discardableResult static func quiet() -> Bool {
+        guard let sounding else { return false }
+        sounding.resume = false
+        sounding.stop()
+        return true
+    }
+
+    /// The book is about to be moved: a mark playing gives way, and the book goes on if it was playing before.
+    static func giveWay() { sounding?.stop() }
 
     init() {
         // Each player hears only its own time, so two screens that play marks never stop each other's.
@@ -20,6 +36,8 @@ import SwiftUI
             let seconds = time.seconds
             MainActor.assumeIsolated { self?.reached(seconds) }
         }
+        // It also stops by itself: at the end of the file, for a call, or when another app plays.
+        watching = [player.observe(\.timeControlStatus) { @Sendable [weak self] _, _ in Task { @MainActor in self?.statusChanged() } }]
     }
 
     func toggle(_ mark: Mark, file: URL, book: BookPlayer) {
@@ -41,7 +59,14 @@ import SwiftUI
         fraction = 0
         time = from
         playing = id
-        player.replaceCurrentItem(with: AVPlayerItem(url: file))
+        begun = false
+        Self.sounding = self
+        let item = AVPlayerItem(url: file)
+        watching = [watching[0], item.observe(\.status) { @Sendable [weak self] item, _ in
+            guard item.status == .failed else { return }
+            Task { @MainActor in if self?.player.currentItem === item { self?.stop() } }
+        }]
+        player.replaceCurrentItem(with: item)
         player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         player.play()
     }
@@ -51,8 +76,22 @@ import SwiftUI
         guard playing != nil else { return }
         player.pause()
         playing = nil
-        if resume { book?.play() }
+        Self.sounding = nil
+        let again = resume
         resume = false
+        if again { book?.play(byItself: true) }
+    }
+
+    private func statusChanged() {
+        guard playing != nil else { return }
+        switch player.timeControlStatus {
+        case .playing: begun = true
+        case .paused where begun:
+            // At the end of its file the mark is over. Cut off by a call or another app, the book does not start over that.
+            if let length = player.currentItem?.duration.seconds, length.isFinite, player.currentTime().seconds < length - 0.5 { resume = false }
+            stop()
+        default: break
+        }
     }
 
     private func reached(_ seconds: Double) {
@@ -81,6 +120,10 @@ struct MarksScreen: View {
     /// Marks just binned: gone from the list in the same moment as the swipe, before the bin is written, so the list
     /// never sees its rows change in two steps (which brings the app down).
     @State private var going: Set<UUID> = []
+    /// The names of the ideas each mark is under.
+    @State private var ideas: [UUID: [String]] = [:]
+    /// The mark being put under ideas.
+    @State private var mapping: Mark?
     @State private var undo: Mark?
     @State private var showBinned = false
     @State private var ready = ReadyToSend()
@@ -90,6 +133,8 @@ struct MarksScreen: View {
     @State private var choosingButton = false
     @State private var tipping = false
     @State private var sendingAll = false
+    /// Counts notes saved, so what the send menu shares is made again with them.
+    @State private var edits = 0
     @AppStorage("sendShown") private var sendShown = false
 
     /// The size of the Mark button for this book. The chosen size is dark: yellow is for marks only.
@@ -154,10 +199,16 @@ struct MarksScreen: View {
                     CoverView(book: book, model: model).frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 7))
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Marks").font(.system(size: 28, weight: .bold)).tracking(-0.5)
-                        HStack(spacing: 4) {
-                            Text(book.title).lineLimit(1)
-                            Text("· \(marks.isEmpty ? "No marks yet" : "\(marks.count) \(marks.count == 1 ? "mark" : "marks")")\(page.new > 0 && !marks.isEmpty ? " · \(page.new) new" : "")").fixedSize().monospacedDigit()
+                        let counts = "\(marks.isEmpty ? "No marks yet" : "\(marks.count) \(marks.count == 1 ? "mark" : "marks")")\(page.new > 0 && !marks.isEmpty ? " · \(page.new) new" : "")"
+                        // On one line when both fit. If not, the counts go beneath, so the title is not cut to nothing.
+                        ViewThatFits(in: .horizontal) {
+                            Text("\(book.title) · \(counts)").lineLimit(1)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(book.title).lineLimit(1)
+                                Text(counts).lineLimit(1)
+                            }
                         }
+                        .monospacedDigit()
                         .font(.system(size: 14)).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -181,7 +232,7 @@ struct MarksScreen: View {
                 .sheet(isPresented: $sendingAll) {
                     SendAllSheet(model: model, all: model.allMarks.filter { $0.book == book.id }, shown: nil).presentationDetents([.medium, .large])
                 }
-                size(book, folds: !(marks.isEmpty && binned.isEmpty)).padding(.horizontal, 24).padding(.bottom, 10)
+                if !model.isGone(book.id) { size(book, folds: !(marks.isEmpty && binned.isEmpty)).padding(.horizontal, 24).padding(.bottom, 10) }
                 if marks.isEmpty && binned.isEmpty {
                     ScrollView {
                         VStack(spacing: 8) {
@@ -219,16 +270,31 @@ struct MarksScreen: View {
             .animation(.snappy, value: undo?.id)
             .presentationDragIndicator(.visible)
             .task { await load(book) }
+            // A note typed just now goes out with the marks even if the send menu is opened straight away.
+            .task(id: edits) {
+                guard edits > 0, (try? await Task.sleep(for: .milliseconds(150))) != nil else { return }
+                ready = await model.ready(book)
+            }
+            .onAppear { model.rating.opened(marksOf: book.id, in: model) }
             .alert(model.sendNotice?.title ?? "", isPresented: .init(get: { model.sendNotice != nil }, set: { if !$0 { model.sendNotice = nil } })) {
                 Button("OK") { model.sendNotice = nil }
             } message: { Text(model.sendNotice?.message ?? "") }
             .onDisappear { replay.stop() }
+            .sheet(item: $mapping) { mark in
+                KeepSheet(model: model, book: book, place: mark.pressed, playing: false, mark: mark) { kept in
+                    Task {
+                        if await !CastLoad.change(model, book, { kept.make(in: &$0, at: mark.pressed, mark: mark.id) }) { model.sendNotice = CastLoad.notKept }
+                        await readIdeas(book)
+                    }
+                }
+                .presentationDragIndicator(.visible)
+            }
             .sheet(item: $trimming, onDismiss: { Task { await load(book) } }) { TrimScreen(mark: $0, book: book, model: model, replay: replay) }
         }
     }
 
     private func row(_ mark: Mark, _ book: Book) -> some View {
-        MarkRow(mark: mark, book: book, model: model, replay: replay, seen: { Task { await seen(mark, in: book) } }) {
+        MarkRow(mark: mark, book: book, model: model, replay: replay, ideas: ideas[mark.id] ?? [], map: { mapping = mark }, seen: { Task { await seen(mark, in: book) } }, saved: { edits += 1 }) {
             // A mark is trimmed against its audio, so a book whose copy has been freed waits.
             guard model.library.hasAudio(book), model.file(of: book, at: max(0, mark.pressed - 0.001)) != nil else { return }
             replay.stop()
@@ -272,7 +338,17 @@ struct MarksScreen: View {
         .listRowInsets(EdgeInsets(top: 10, leading: 24, bottom: 10, trailing: 24))
     }
 
+    private func readIdeas(_ book: Book) async {
+        let url = model.library.map(for: book.id)
+        ideas = await Task.detached {
+            var under: [UUID: [String]] = [:]
+            for idea in CastEdits.read(url).ideas { for m in idea.moments { if let mark = m.mark { under[mark, default: []].append(idea.name) } } }
+            return under
+        }.value
+    }
+
     private func load(_ book: Book) async {
+        await readIdeas(book)
         await model.refreshMarks()
         if shown != nil { ownMarks = (try? await model.marks.marks(for: book.id)) ?? [] }
         binned = (try? await model.marks.binned(for: book.id)) ?? []
@@ -326,9 +402,15 @@ struct MarksScreen: View {
         await load(book)
     }
 
+    static let notSaved = (title: "This could not be saved", message: "Check there is a little room on the iPhone, then try again.")
+
     private func bin(_ mark: Mark, in book: Book) async {
         if replay.playing == mark.id { replay.stop() }
-        try? await model.marks.bin(mark.id, in: book.id, at: .now)
+        do { try await model.marks.bin(mark.id, in: book.id, at: .now) } catch {
+            _ = withAnimation { going.remove(mark.id) }
+            model.sendNotice = Self.notSaved
+            return
+        }
         await load(book)
         undo = mark
         try? await Task.sleep(for: .seconds(5))
@@ -336,8 +418,8 @@ struct MarksScreen: View {
     }
 
     private func restore(_ mark: Mark, in book: Book) async {
-        try? await model.marks.restore(mark.id, in: book.id)
         undo = nil
+        do { try await model.marks.restore(mark.id, in: book.id) } catch { model.sendNotice = Self.notSaved; return }
         await load(book)
         going.remove(mark.id)
     }
@@ -348,16 +430,22 @@ private struct MarkRow: View {
     let book: Book
     let model: Model
     let replay: MarkPlayer
+    let ideas: [String]
+    let map: () -> Void
     let seen: () -> Void
+    /// Called once a changed note is saved.
+    let saved: () -> Void
     let trim: () -> Void
     @State private var note = ""
     @FocusState private var writing: Bool
     /// The note was changed and has not been sent on yet.
     @State private var noted = false
+    /// The note as it was last saved.
+    @State private var kept = ""
 
     var body: some View {
-        let playing = replay.playing == mark.id
-        let chapter = book.chapters[chapterIndex(at: mark.pressed, in: book.chapters)].title
+        let playing = replay.playing == mark.id, gone = model.isGone(book.id)
+        let chapter = book.chapter(at: mark.pressed).title
         VStack(alignment: .leading, spacing: 9) {
             VStack(alignment: .leading, spacing: 9) {
                 if !mark.text.isEmpty {
@@ -368,7 +456,7 @@ private struct MarkRow: View {
                 HStack(spacing: 7) {
                     // Not looked at yet.
                     if !mark.reviewed { Circle().fill(Theme.mark).frame(width: 7, height: 7).accessibilityLabel("New") }
-                    Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 11))
+                    if !gone { Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 11)) }
                     Text(Words.clock(mark.trimmed == true ? mark.start : mark.pressed)).foregroundStyle(Color.primary)
                     Text("·")
                     Text(chapter).lineLimit(1).frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: true, vertical: false)
@@ -395,26 +483,39 @@ private struct MarkRow: View {
                 seen()
             }
             .onLongPressGesture(minimumDuration: 0.4) { trim() }
-            .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
-            .accessibilityHint(playing ? "Stops this mark" : "Plays this mark")
+            .accessibilityElement(children: .combine).accessibilityAddTraits(gone ? [] : .isButton)
+            .accessibilityHint(gone ? "" : playing ? "Stops this mark" : "Plays this mark")
             .accessibilityAction(named: "Trim") { trim() }
             HStack(alignment: .top, spacing: 0) {
                 if !note.isEmpty || writing { Rectangle().fill(writing ? Color.primary : Theme.hair).frame(width: 2).padding(.trailing, 9) }
                 TextField("Add a note", text: $note, axis: .vertical).font(.system(size: 15.5)).focused($writing)
             }
             .fixedSize(horizontal: false, vertical: true)
+            if model.bookMaps {
+            Flow(line: 7, gap: 7) {
+                ForEach(ideas, id: \.self) { name in
+                    Button(action: map) { IdeaChip(name: name, small: true) }.buttonStyle(.borderless).foregroundStyle(Theme.ground).accessibilityHint("Changes the ideas this mark is under")
+                }
+                Button(action: map) {
+                    HStack(spacing: 5) { Image(systemName: "plus").font(.system(size: 11, weight: .bold)); Text("Book map") }
+                        .font(.system(size: 13.5, weight: .semibold)).padding(.horizontal, 11).frame(height: 30)
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [3.5, 3]))).contentShape(.capsule)
+                }
+                .buttonStyle(.borderless).foregroundStyle(Color.primary).accessibilityLabel("Add this mark to the book map")
+            }
+            }
         }
         .padding(.bottom, 16)
         .overlay(alignment: .bottom) { Theme.hair.frame(height: 0.5) }
-        .onAppear { note = mark.note }
-        .onChange(of: note) {
-            guard note != mark.note else { return }
-            let note = note
-            Task {
-                try? await model.marks.update(mark.id, in: book.id) { $0.note = note }
-                await model.refreshMarks()
-            }
-            noted = true
+        .onAppear {
+            note = mark.note
+            kept = mark.note
+        }
+        .onChange(of: note) { if note != kept { noted = true } }
+        // Saved at each short pause, not at every letter.
+        .task(id: note) {
+            guard note != kept, (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+            if await keep(note) { saved() }
         }
         // Once the note is written, not at every letter, it goes where the mark went.
         .onChange(of: writing) { if !writing { send() } }
@@ -426,9 +527,21 @@ private struct MarkRow: View {
         noted = false
         let note = note
         Task {
-            try? await model.marks.update(mark.id, in: book.id) { $0.note = note }
+            if await !keep(note) {
+                model.sendNotice = MarksScreen.notSaved
+                return
+            }
+            await model.refreshMarks()
+            saved()
             await model.kept(in: book)
         }
+    }
+
+    private func keep(_ note: String) async -> Bool {
+        if note == kept { return true }
+        guard (try? await model.marks.update(mark.id, in: book.id) { $0.note = note }) != nil else { return false }
+        kept = note
+        return true
     }
 
     private func highlighted(_ text: String) -> AttributedString {

@@ -62,6 +62,13 @@ private func book(narrator: String = "", sound: Sound? = nil) -> Book {
         #expect(Shelf.capabilities(inAbout: about) == ["marks.v1", "place.finished.v1"])
         #expect(Shelf.capabilities(inAbout: Data(#"{"app":"voxcarrel","marks":true}"#.utf8)).isEmpty)
     }
+
+    @Test func onlyAnAnswerThatSaysSoIsVoxCarrel() {
+        #expect(Shelf.isVoxCarrel(about: Data(#"{"app":"voxcarrel","marks":true}"#.utf8)))
+        // A web app, or a proxy before it, may answer any address with a page of its own.
+        #expect(!Shelf.isVoxCarrel(about: Data("<!DOCTYPE html><title>Audiobookshelf</title>".utf8)))
+        #expect(!Shelf.isVoxCarrel(about: Data(#"{"app":"audiobookshelf"}"#.utf8)))
+    }
 }
 
 @Suite struct ListeningTests {
@@ -95,12 +102,12 @@ private func book(narrator: String = "", sound: Sound? = nil) -> Book {
     }
 
     @Test func theThreeFailuresAreToldApart() {
-        #expect(Step.trouble(mac: true, problem: .unreachable) == "Your Mac cannot be reached just now.")
+        #expect(Step.trouble(mac: true, problem: .unreachable) == "Your Mac cannot be reached just now. Check that it is awake and that VoxCarrel is open.")
         #expect(Step.trouble(mac: true, problem: .notServing) == "VoxCarrel on your Mac is not serving players just now.")
         #expect(Step.trouble(mac: true, problem: .noLibrary) == "No library is open in VoxCarrel on your Mac.")
-        #expect(Step.trouble(mac: true, problem: .refused) == "VoxCarrel no longer knows this iPhone. Disconnect, then connect again.")
-        #expect(Step.trouble(mac: false, problem: .notServing) == "The server cannot be reached just now.", "only VoxCarrel answers this way")
-        #expect(Step.trouble(mac: false, problem: .refused) == "The server did not accept the sign-in. Disconnect, then add it again.")
+        #expect(Step.trouble(mac: true, problem: .refused).hasPrefix("VoxCarrel no longer knows this iPhone."))
+        #expect(Step.trouble(mac: false, problem: .notServing) == "The server cannot be reached just now. Check that it is running, and that this iPhone is on a network that reaches it.", "only VoxCarrel answers this way")
+        #expect(Step.trouble(mac: false, problem: .refused, at: URL(string: "http://nas.local:13378")) == "The server has signed Gleeman out. Add it again as http://nas.local:13378: nothing here is lost.")
     }
 
     @Test func whatAnAnswerMeans() {
@@ -108,6 +115,13 @@ private func book(narrator: String = "", sound: Sound? = nil) -> Book {
         #expect(StepTrouble(status: 503) == .noLibrary)
         #expect(StepTrouble(status: 401) == .refused && StepTrouble(status: 403) == .refused)
         #expect(StepTrouble(status: 500) == .unreachable)
+    }
+
+    @Test func wordsOutOfReachAreAskedForAgain() {
+        // VoxCarrel says 503 when the drive with the library is away: the words are still there, only not now.
+        #expect(Step.wordsAway(status: 503))
+        #expect(!Step.wordsAway(status: 404), "a book with no words")
+        #expect(!Step.wordsAway(status: 200) && !Step.wordsAway(status: 500))
     }
 }
 

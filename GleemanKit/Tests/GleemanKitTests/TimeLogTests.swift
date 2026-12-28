@@ -64,4 +64,30 @@ struct TimeLogTests {
         try await log.add(seconds: 90_000, book: UUID(), endingAt: stamp("2026-12-14 10:01"), calendar: calendarUTC)
         #expect(await log.days().isEmpty)
     }
+
+    @Test func theSpeedListenedAtIsKept() async throws {
+        let folder = try emptyFolder(), log = TimeLog(folder: folder), book = UUID()
+        try await log.add(seconds: 60, book: book, speed: 1.5, endingAt: stamp("2026-12-14 10:01"), calendar: calendarUTC)
+        try await log.add(seconds: 30, book: book, speed: 1.5, endingAt: stamp("2026-12-14 10:05"), calendar: calendarUTC)
+        try await log.add(seconds: 45, book: book, speed: 1.15, endingAt: stamp("2026-12-14 10:09"), calendar: calendarUTC)
+        #expect(await TimeLog(folder: folder).days()["2026-12-14"]?.speeds == [150: 90, 115: 45])
+    }
+
+    @Test func theTimeZoneListenedInIsKept() async throws {
+        let log = TimeLog(folder: try emptyFolder()), book = UUID()
+        var tokyo = calendarUTC
+        tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        // Both are on the 14th where the listener was.
+        try await log.add(seconds: 60, book: book, endingAt: stamp("2026-12-14 10:01"), calendar: calendarUTC)
+        try await log.add(seconds: 90, book: book, endingAt: stamp("2026-12-14 12:01"), calendar: tokyo)
+        #expect(await log.days()["2026-12-14"]?.zones == [calendarUTC.timeZone.identifier: 60, "Asia/Tokyo": 90])
+    }
+
+    @Test func daysWrittenBeforeSpeedsWereKeptAreRead() throws {
+        struct Before: Codable { var books: [UUID: Double]; var hours: [Int: Double] }
+        let book = UUID(), old = try JSONEncoder().encode(Before(books: [book: 60], hours: [10: 60]))
+        let day = try JSONDecoder().decode(TimeDay.self, from: old)
+        #expect(day == TimeDay(books: [book: 60], hours: [10: 60]))
+        #expect(day.speeds.isEmpty && day.zones.isEmpty)
+    }
 }

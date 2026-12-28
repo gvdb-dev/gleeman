@@ -11,7 +11,7 @@ struct QuillView: View {
     }
 }
 
-/// A badge's medal: in its colours when earned, grey with a ring for how close otherwise.
+/// A badge's medal: in its colours when earned, grey otherwise, with how close it is as a ring on its white border.
 struct MedalView: View {
     let badge: Badge
     var earned = true
@@ -19,20 +19,21 @@ struct MedalView: View {
 
     var body: some View {
         Image("Badge-\(badge.rawValue)\(earned ? "" : "-grey")").resizable().interpolation(.high).scaledToFit()
-            .opacity(earned ? 1 : 0.9)
             .overlay {
                 if !earned, let progress {
                     GeometryReader { geo in
-                        let w = geo.size.width * 0.045
+                        let w = geo.size.width * 0.046
                         ZStack {
-                            Circle().stroke(Color.primary.opacity(0.06), lineWidth: w)
-                            Circle().trim(from: 0, to: max(0.02, progress)).stroke(Color(red: 0.55, green: 0.6, blue: 0.58), style: .init(lineWidth: w, lineCap: .round))
+                            Circle().stroke(.black.opacity(0.08), lineWidth: w)
+                            Circle().trim(from: 0, to: max(0.02, progress)).stroke(Color(red: 0.373, green: 0.58, blue: 0.533), style: .init(lineWidth: w, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
                         }
-                        .padding(geo.size.width * 0.08)
+                        .padding(geo.size.width * 0.036)
                     }
                 }
             }
+            // The border is white, so it is lifted off a light page.
+            .shadow(color: .black.opacity(0.22), radius: 1.5, y: 1)
             .accessibilityLabel(badge.name)
     }
 }

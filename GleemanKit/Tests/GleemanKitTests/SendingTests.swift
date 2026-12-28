@@ -127,7 +127,26 @@ struct MarkdownNoteTests {
         let old = "old marks\n\(Sending.line)\nMy own thoughts.\n"
         #expect(Sending.kept("new marks\n", over: old) == "new marks\n\(Sending.line)\nMy own thoughts.\n")
         #expect(Sending.kept("new marks\n", over: nil) == "new marks\n\(Sending.line)\n")
-        #expect(Sending.kept("new marks\n", over: "a note with no line") == "new marks\n\(Sending.line)\n")
+        #expect(Sending.kept("new\n", over: "old\r\n\(Sending.line)\r\nMine.\r\n") == "new\n\(Sending.line)\nMine.\r\n", "saved by an editor on Windows")
+        #expect(Sending.kept("new\n", over: "old\n\(Sending.line) Mine.") == "new\n\(Sending.line)\n Mine.", "written on the line itself")
+    }
+
+    /// VoxCarrel keeps its notes in the same folder under the same names: Gleeman wrote over them and what was written below.
+    @Test func aNoteThatIsNotGleemansIsLeftAlone() {
+        #expect(Sending.onDisk("# Walden\n<!-- VoxCarrel rewrites everything above this line. -->\nMine.") == .others)
+        #expect(Sending.note("new\n", over: .others) == nil)
+        #expect(Sending.onDisk(" \n") == .text(" \n"))
+        #expect(Sending.otherName("Walden highlights.md") == "Walden Gleeman highlights.md")
+    }
+
+    /// The first Emma was removed. The second took its name, and its marks went over what was written under the first's.
+    @Test func aNameOnceGivenIsNeverAnotherBooks() {
+        let one = Book(title: "Emma", author: "Austen", narrator: "", files: [], chapters: [], hasCover: false, added: Date(timeIntervalSince1970: 1))
+        var two = Book(title: "Emma", author: "Austen", narrator: "", files: [], chapters: [], hasCover: false, added: Date(timeIntervalSince1970: 2))
+        let first = Sending.noteNames([one, two]), later = Sending.noteNames([two], before: first)
+        #expect(later[two.id] == first[two.id] && later[one.id] == "Emma highlights.md")
+        two.title = "Persuasion"
+        #expect(Sending.noteNames([two], before: later)[two.id] == "Persuasion highlights.md", "one given another title is called by it")
     }
 
     @Test func plainTextForCopying() {
@@ -176,9 +195,9 @@ struct ChangedMarkTests {
         var one = mark(book, at: 768, "Quiet desperation.")
         let store = SentStore(folder: folder)
         try await store.tell([one])
-        #expect(Readwise.changed([one], said: await store.told()).isEmpty)
+        #expect(try await Readwise.changed([one], said: store.told()).isEmpty)
         one.note = "Yes."
-        #expect(Readwise.changed([one], said: await SentStore(folder: folder).told()).map(\.id) == [one.id])
+        #expect(try await Readwise.changed([one], said: SentStore(folder: folder).told()).map(\.id) == [one.id])
         #expect(Readwise.changed([one], said: [:]).isEmpty)
     }
 
@@ -205,14 +224,53 @@ struct SentTests {
         let one = UUID(), two = UUID()
         try await SentStore(folder: folder).remember([one], to: "readwise")
         let again = SentStore(folder: folder)
-        #expect(await again.sent(to: "readwise") == [one])
+        #expect(try await again.sent(to: "readwise") == [one])
         try await again.remember([two, one], to: "readwise")
-        #expect(await again.sent(to: "readwise") == [one, two])
-        #expect(await again.sent(to: "notes").isEmpty)
+        #expect(try await again.sent(to: "readwise") == [one, two])
+        #expect(try await again.sent(to: "notes").isEmpty)
+    }
+
+    /// One that could not be read counted as empty: every mark went to Readwise again.
+    @Test func whileWhatWentCannotBeReadNothingIsSent() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), one = UUID()
+        try await SentStore(folder: folder).remember([one], to: "readwise")
+        let file = folder.appending(path: "sent.json")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        let store = SentStore(folder: folder)
+        await #expect(throws: SavedFileUnreadable.self) { try await store.sent(to: "readwise") }
+        await #expect(throws: SavedFileUnreadable.self) { try await store.remember([UUID()], to: "readwise") }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        #expect(try await store.sent(to: "readwise") == [one])
     }
 }
 
 struct SpreadsheetTests {
+    /// A note that starts "- call Ann" is a sum to Excel, and a book's title can come from anywhere.
+    @Test func nothingInACellIsRunAsASum() {
+        #expect(["=1+1", "+1", "- call Ann", "@me"].map(Sending.cell) == ["'=1+1", "'+1", "'- call Ann", "'@me"])
+        #expect(Sending.cell("=A1,B1") == "\"'=A1,B1\"")
+        #expect(Sending.cell("Well-read = good") == "Well-read = good")
+    }
+
+    @Test func booksOfOneTitleHaveNotesOfTheirOwn() {
+        func emma(_ author: String, _ narrator: String, _ day: Double) -> Book {
+            Book(title: "Emma", author: author, narrator: narrator, files: [], chapters: [], hasCover: false, added: Date(timeIntervalSince1970: day))
+        }
+        let books = [emma("Austen", "Ann", 3), emma("Austen", "Bea", 1), emma("Austen", "Cat", 2), emma("Austen", "Ann", 4)], names = Sending.noteNames(books)
+        #expect(names[books[1].id] == "Emma highlights.md", "the first added keeps the name it has had")
+        #expect(names[books[2].id] == "Emma (Austen) highlights.md")
+        #expect(names[books[0].id] == "Emma (Austen, Ann) highlights.md")
+        #expect(Set(names.values).count == 4)
+    }
+
+    /// The phone takes names of 255 bytes at most: a longer one made no file at all.
+    @Test func aVeryLongTitleStillMakesAFile() {
+        let long = String(repeating: "Émile ", count: 80)
+        for name in [Sending.fileName(titles: [long]), Sending.noteName(long), Sending.spreadsheetName(titles: [long])] {
+            #expect(name.utf8.count <= 255 && name.hasPrefix("Émile Émile"))
+        }
+    }
+
     @Test func eachKeptMarkIsOneRowUnderAHeader() {
         let book = walden()
         let csv = Sending.spreadsheet([(book, [mark(book, at: 7_100, "I went to the woods.", note: "For the talk."), mark(book, at: 90, "", kept: false)])], zone: utc)

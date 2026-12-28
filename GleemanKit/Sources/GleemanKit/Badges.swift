@@ -1,9 +1,10 @@
 import Foundation
 
-/// Things worth noticing about how someone listens. Six are hidden until earned.
+/// Things worth noticing about how someone listens. Ten are hidden until earned.
 public enum Badge: String, CaseIterable, Codable, Sendable {
     case firstBook, nightOwl, earlyBird, tenBooks, marginalia, longHaul, wholeSeries, hundredHours, goalMet
-    case marathon, roundTheClock, newYear, midnightMark, hundredDays, manyVoices
+    case goldilocks, reReader, weekendWarrior
+    case marathon, ultraMarathon, roundTheClock, newYear, christmas, midnightMark, hundredDays, manyVoices, witchingHour, timeTraveler
 
     public var name: String {
         switch self {
@@ -22,6 +23,13 @@ public enum Badge: String, CaseIterable, Codable, Sendable {
         case .midnightMark: "Midnight Mark"
         case .hundredDays: "Hundred Days"
         case .manyVoices: "Many Voices"
+        case .goldilocks: "Goldilocks"
+        case .reReader: "Re-reader"
+        case .weekendWarrior: "Weekend Warrior"
+        case .ultraMarathon: "Ultra Marathon"
+        case .christmas: "Christmas"
+        case .witchingHour: "Witching Hour"
+        case .timeTraveler: "Time Traveler"
         }
     }
 
@@ -43,13 +51,20 @@ public enum Badge: String, CaseIterable, Codable, Sendable {
         case .midnightMark: "A mark at midnight"
         case .hundredDays: "Listened on 100 days"
         case .manyVoices: "5 narrators, finished"
+        case .goldilocks: "1x, 1.5x and 2x in a week"
+        case .reReader: "The same book, twice"
+        case .weekendWarrior: "10 hours, Friday to Sunday"
+        case .ultraMarathon: "15 hours in one day"
+        case .christmas: "On 25 December"
+        case .witchingHour: "A new book at 3 in the morning"
+        case .timeTraveler: "Two time zones in one day"
         }
     }
 
     /// Not shown until earned.
     public var hidden: Bool {
         switch self {
-        case .marathon, .roundTheClock, .newYear, .midnightMark, .hundredDays, .manyVoices: true
+        case .marathon, .ultraMarathon, .roundTheClock, .newYear, .christmas, .midnightMark, .hundredDays, .manyVoices, .witchingHour, .timeTraveler: true
         default: false
         }
     }
@@ -70,6 +85,16 @@ public enum BadgeRules {
         won[.nightOwl] = ordered.first { ($0.day.hours.filter { $0.key < 4 }.values.max() ?? 0) >= aMinute }?.date
         won[.earlyBird] = ordered.first { ($0.day.hours.filter { (4..<6).contains($0.key) }.values.max() ?? 0) >= aMinute }?.date
         won[.marathon] = ordered.first { $0.day.total >= 5 * 3600 }?.date
+        won[.ultraMarathon] = ordered.first { $0.day.total >= 15 * 3600 }?.date
+        won[.christmas] = ordered.first { calendar.component(.month, from: $0.date) == 12 && calendar.component(.day, from: $0.date) == 25 && $0.day.total >= aMinute }?.date
+        won[.weekendWarrior] = weekend(ordered, calendar)
+        won[.goldilocks] = threeSpeeds(ordered, calendar)
+        won[.timeTraveler] = ordered.first { date, day in
+            // By the clock, not the name: London and Dublin are one.
+            Set(day.zones.filter { $0.value >= aMinute }.compactMap { TimeZone(identifier: $0.key)?.secondsFromGMT(for: date) }).count >= 2
+        }?.date
+        won[.witchingHour] = books.compactMap(\.firstPlayed).filter { calendar.component(.hour, from: $0) == 3 }.min()
+        won[.reReader] = books.compactMap { ($0.finishes ?? []).dropFirst().first }.min()
         won[.newYear] = ordered.first { calendar.component(.month, from: $0.date) == 1 && calendar.component(.day, from: $0.date) == 1 && $0.day.total >= aMinute }?.date
 
         var hours = Set<Int>(), listenedDays = 0, total = 0.0
@@ -103,6 +128,34 @@ public enum BadgeRules {
         if kept.count >= 100 { won[.marginalia] = kept[99].made }
         won[.midnightMark] = kept.first { calendar.component(.hour, from: $0.made) == 0 && calendar.component(.minute, from: $0.made) == 0 }?.made
         return won
+    }
+
+    /// The day ten hours were reached between Friday at five in the afternoon and the end of Sunday.
+    private static func weekend(_ ordered: [(date: Date, day: TimeDay)], _ calendar: Calendar) -> Date? {
+        var friday: Date?, sum = 0.0
+        for (date, day) in ordered {
+            // 1 is Sunday, 6 Friday, 7 Saturday.
+            let weekday = calendar.component(.weekday, from: date), since = [6: 0, 7: 1, 1: 2][weekday]
+            guard let since, let began = calendar.date(byAdding: .day, value: -since, to: date) else { continue }
+            if began != friday { (friday, sum) = (began, 0) }
+            sum += weekday == 6 ? day.hours.filter { $0.key >= 17 }.values.reduce(0, +) : day.total
+            if sum >= 10 * 3600 { return date }
+        }
+        return nil
+    }
+
+    /// The day the third of 1x, 1.5x and 2x or faster was listened at, each for a minute, in one week of the calendar.
+    private static func threeSpeeds(_ ordered: [(date: Date, day: TimeDay)], _ calendar: Calendar) -> Date? {
+        var week: Date?, slow = 0.0, middle = 0.0, fast = 0.0
+        for (date, day) in ordered where !day.speeds.isEmpty {
+            let began = calendar.dateInterval(of: .weekOfYear, for: date)?.start
+            if began != week { (week, slow, middle, fast) = (began, 0, 0, 0) }
+            slow += day.speeds[100] ?? 0
+            middle += day.speeds[150] ?? 0
+            fast += day.speeds.filter { $0.key >= 200 }.values.reduce(0, +)
+            if min(slow, middle, fast) >= aMinute { return date }
+        }
+        return nil
     }
 
     /// How close a badge that counts up is, from 0 to 1. Nil for one that does not count.

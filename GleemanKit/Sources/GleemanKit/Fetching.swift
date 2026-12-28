@@ -52,7 +52,9 @@ public enum Fetching {
     /// The line at the top of the library while books are fetched. `held` says why nothing is moving, when nothing is.
     /// `from` is where the books are when they are all in one place, as said under a title: "On your Mac", "In Audiobooks".
     public static func line(total: Int, done: Int, bytesLeft: Int64?, held: String?, from: String? = nil) -> Line {
-        var books = total == 1 ? "1 book" : "\(total) books"
+        // When nothing moves, what is said is what is still to come: the ones already here are not "to fetch".
+        let count = held == nil ? total : max(1, total - done)
+        var books = count == 1 ? "1 book" : "\(count) books"
         if let from, let space = from.firstIndex(of: " ") { books += " from" + from[space...] }
         if let held { return Line(title: "\(books) to fetch", detail: held) }
         let left = bytesLeft.flatMap { $0 > 0 ? "\(size($0)) to go" : nil }
@@ -78,8 +80,10 @@ extension Keeping {
         case .every: return theirs.filter(wanted).map(\.id)
         case .next:
             var ids: [UUID] = []
+            let all = allSeries(books)
             for book in theirs where started.contains(book.id) {
-                if let following = next(after: book, in: books), wanted(following), !started.contains(following.id), !ids.contains(following.id) { ids.append(following.id) }
+                guard let series = all[seriesKey(book.series ?? "")], let index = series.firstIndex(where: { $0.id == book.id }) else { continue }
+                if let following = series[(index + 1)...].first(where: { !$0.finished }), wanted(following), !started.contains(following.id), !ids.contains(following.id) { ids.append(following.id) }
             }
             return ids
         }

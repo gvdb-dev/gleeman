@@ -117,6 +117,27 @@ struct MarkWordsTests {
         #expect(markStart(pressed: 100, words: words(sentencesAt: [58, 70, 82])) == 70)
     }
 
+    /// "A mark keeps the last 15 s" did nothing up to 1.1.1: every mark went back 30 or more.
+    @Test(arguments: [(15.0, 82.0), (30, 62), (45, 50), (60, 38)]) func aMarkGoesBackAsFarAsItWasSet(length: Double, begins: Double) async throws {
+        let store = MarkStore(folder: try emptyFolder())
+        let mark = try await store.press(book: UUID(), place: 100, at: .now, length: length).mark
+        #expect(markStart(pressed: mark.pressed, words: words(sentencesAt: [26, 38, 50, 62, 75, 82, 90]), length: mark.reach) == begins)
+    }
+
+    @Test func pressedTwiceItStillBeginsWhereTheFirstPressAsked() async throws {
+        let store = MarkStore(folder: try emptyFolder()), book = UUID(), now = Date.now
+        _ = try await store.press(book: book, place: 100, at: now, length: 15)
+        let mark = try await store.press(book: book, place: 104, at: now.addingTimeInterval(4), length: 15).mark
+        #expect(markStart(pressed: mark.pressed, words: words(sentencesAt: [62, 75, 85, 88]), length: mark.reach) == 85)
+    }
+
+    @Test(arguments: [15.0, 30, 60]) func pressedAgainAfterSkippingBackItTakesInWhatLedUpToThatToo(length: Double) async throws {
+        let store = MarkStore(folder: try emptyFolder()), book = UUID(), now = Date.now
+        _ = try await store.press(book: book, place: 100, at: now, length: length)
+        let mark = try await store.press(book: book, place: 72, at: now.addingTimeInterval(3), length: length).mark
+        #expect(mark.start == 72 - length && mark.end == 100 && mark.reach == length)
+    }
+
     @Test func withNoEarlySentenceItStartsAtTheFirstWord() {
         #expect(markStart(pressed: 100, words: words(sentencesAt: [80, 90])) == 80)
     }
@@ -176,6 +197,19 @@ struct MarkWordsTests {
         #expect(markEnd(pressed: 92, words: []) == 92)
     }
 
+    @Test func aFileThatCannotBeReadDoesNotKeepTheBinOfTheOthers() async throws {
+        let folder = try emptyFolder(), store = MarkStore(folder: folder), start = Date(timeIntervalSince1970: 0)
+        var books: [UUID] = []
+        for _ in 0..<6 {
+            let book = UUID(), mark = try await store.press(book: book, place: 100, at: start).mark
+            try await store.bin(mark.id, in: book, at: start)
+            books.append(book)
+        }
+        for _ in 0..<3 { try Data("{".utf8).write(to: folder.appending(path: "Marks/\(UUID().uuidString).json")) }
+        try await store.emptyBin(now: start.addingTimeInterval(31 * 86_400))
+        for book in books { #expect(try await store.binned(for: book).isEmpty) }
+    }
+
     @Test func forgettingABookTakesAllItsMarks() async throws {
         let store = MarkStore(folder: try emptyFolder()), book = UUID(), other = UUID()
         _ = try await store.press(book: book, place: 100, at: .now)
@@ -183,5 +217,17 @@ struct MarkWordsTests {
         try await store.forget(book)
         #expect(try await store.marks(for: book).isEmpty)
         #expect(try await store.marks(for: other).count == 1)
+    }
+}
+
+struct MarkWhilePausedTests {
+    @Test func aPressFromOutsideTheAppNeedsTheBookPlaying() {
+        #expect(MarkPress.allowed(inApp: false, playing: true))
+        #expect(!MarkPress.allowed(inApp: false, playing: false))
+    }
+
+    @Test func theAppsOwnButtonMarksWhilePaused() {
+        // The book is in front of the listener, so a paused mark there is meant.
+        #expect(MarkPress.allowed(inApp: true, playing: false))
     }
 }

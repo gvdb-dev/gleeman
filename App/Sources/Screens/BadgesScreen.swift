@@ -31,12 +31,12 @@ struct GoalsScreen: View {
                     .font(.system(size: 14)).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.top, 12)
                 label("Show")
                 card {
-                    row("Goals", nil) { toggle($showGoals) }
+                    row("Goals", nil) { toggle("Goals", $showGoals) }
                     Divider().padding(.horizontal, 16)
-                    row("Badges", nil) { toggle($showBadges) }
+                    row("Badges", nil) { toggle("Badges", $showBadges) }
                     Divider().padding(.horizontal, 16)
                     row("A note when a goal is met", "On the lock screen, once") {
-                        toggle($goalNote).onChange(of: goalNote) {
+                        toggle("A note when a goal is met", $goalNote).onChange(of: goalNote) {
                             if goalNote { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
                         }
                     }
@@ -49,7 +49,7 @@ struct GoalsScreen: View {
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Done") { model.stats.path.removeLast() }.fontWeight(.semibold)
+                Button("Done") { if model.stats.path.last == .goals { model.stats.path.removeLast() } }.fontWeight(.semibold)
             }
         }
     }
@@ -84,8 +84,8 @@ struct GoalsScreen: View {
         .background(Theme.field, in: .rect(cornerRadius: 10))
     }
 
-    private func toggle(_ value: Binding<Bool>) -> some View {
-        Toggle("", isOn: value).labelsHidden().tint(Color.primary.opacity(0.85))
+    private func toggle(_ name: String, _ value: Binding<Bool>) -> some View {
+        Toggle(name, isOn: value).labelsHidden().tint(Color.primary.opacity(0.85))
     }
 }
 
@@ -164,19 +164,22 @@ struct BadgeEarned: View {
                 .clipped()
                 .ignoresSafeArea()
             VStack(spacing: 0) {
-                Text("NEW BADGE").font(.system(size: 15, weight: .medium)).kerning(2.4).foregroundStyle(.white.opacity(0.6)).padding(.top, 70)
-                MedalView(badge: badge).frame(width: 180, height: 180).padding(.top, 40)
+                // Less room above on a short screen, so the words below are not cut.
+                Spacer(minLength: 24).frame(maxHeight: 70)
+                Text("NEW BADGE").font(.system(size: 15, weight: .medium)).kerning(2.4).foregroundStyle(.white.opacity(0.6))
+                Spacer(minLength: 16).frame(maxHeight: 40)
+                MedalView(badge: badge).frame(width: 180, height: 180)
                     .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
                     .scaleEffect(shown ? 1 : 0.6).opacity(shown ? 1 : 0)
-                if Stats.quill { QuillView(mood: .cheer).frame(width: 96, height: 96).padding(.top, 6) }
+                if Stats.quill { LiveQuill(mood: .cheer).frame(width: 96, height: 96).padding(.top, 6) }
                 Text(badge.name).font(.system(size: 34, weight: .bold)).foregroundStyle(.white).padding(.top, Stats.quill ? 8 : 30)
                 Text(stats.story(badge)).font(.system(size: 17)).foregroundStyle(.white.opacity(0.85)).multilineTextAlignment(.center)
-                    .padding(.horizontal, 40).padding(.top, 8)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 40).padding(.top, 8)
                 if let when = stats.earned[badge] {
                     Text(when.formatted(.dateTime.weekday(.wide).day().month(.wide))).font(.system(size: 14))
                         .foregroundStyle(.white.opacity(0.55)).padding(.top, 10)
                 }
-                Spacer()
+                Spacer(minLength: 16)
                 Button { stats.seen(badge) } label: {
                     Text("Lovely").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color(red: 0.07, green: 0.09, blue: 0.09))
                         .frame(maxWidth: .infinity).frame(height: 54).background(.white, in: .capsule)
@@ -193,7 +196,7 @@ struct BadgeEarned: View {
             }
         }
         .preferredColorScheme(.dark)
-        .onAppear { withAnimation(.spring(duration: 0.6, bounce: 0.35)) { shown = true } }
+        .onAppear { model.rating.notThisVisit(); withAnimation(.spring(duration: 0.6, bounce: 0.35)) { shown = true } }
     }
 }
 

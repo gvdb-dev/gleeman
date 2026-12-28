@@ -22,6 +22,8 @@ struct SettingsSection {
 @MainActor final class AppExtensions {
     /// Which features may be used.
     var entitlements: any Entitlements = NoEntitlements()
+    /// The app's number on the App Store, in the build that is sold there. Without it nobody is asked for a rating.
+    var storeID: String?
     /// Called once, when the app has started and the library has been read.
     var onStart: [(Model) -> Void] = []
     /// Groups added to Settings, after the app's own Listening and Marks.
@@ -47,6 +49,9 @@ struct SettingsSection {
     var holdFetch: [@MainActor (Model, Book) -> String?] = []
     /// Books that are fetched without being asked for, and so are not freed again.
     var ahead: [@MainActor (Model) -> Set<UUID>] = []
+
+    /// Told when the listener goes back to the beginning of a book, to hear it again.
+    var onRewind: [@MainActor (Model, Book) -> Void] = []
     /// Where a book that is not on this phone is, in words: "On your Mac".
     var whereabouts: [@MainActor (Model, Book) -> String?] = []
     /// A card shown on the player above the book's title, when there is something to ask.

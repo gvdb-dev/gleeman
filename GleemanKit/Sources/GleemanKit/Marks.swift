@@ -29,6 +29,9 @@ public struct Mark: Codable, Equatable, Identifiable, Sendable {
     public var binned: Date?
     /// True once the listener has set its ends by hand, so finding its words later does not move them.
     public var trimmed: Bool? = nil
+
+    /// How far back from the press it was asked to go, in seconds: the listener's own mark length, or less near the start of a book.
+    public var reach: Double { pressed - start }
 }
 
 public enum MarkError: Error, Equatable { case unreadable }
@@ -62,6 +65,7 @@ public actor MarkStore {
     public func press(book: UUID, place: Double, at: Date, length: Double = 30) throws -> (mark: Mark, isNew: Bool) {
         var kept = try load(book)
         if let last = lastPress, last.book == book, abs(at.timeIntervalSince(last.at)) <= 5, let index = kept.marks.firstIndex(where: { $0.id == last.mark && $0.binned == nil }) {
+            kept.marks[index].start = min(kept.marks[index].start, max(0, place - length))
             kept.marks[index].end = max(kept.marks[index].end, place)
             kept.marks[index].pressed = place
             kept.marks[index].changed = at
@@ -97,7 +101,8 @@ public actor MarkStore {
     /// Deletes marks binned more than `days` ago, in every book, and remembers that they were deleted.
     public func emptyBin(olderThan days: Int = 30, now: Date) throws {
         for book in books() {
-            var kept = try load(book)
+            // One that cannot be read is passed over, so the others are still emptied.
+            guard var kept = try? load(book) else { continue }
             let old = kept.marks.filter { $0.binned.map { now.timeIntervalSince($0) > Double(days) * 86400 } ?? false }
             guard !old.isEmpty else { continue }
             for mark in old { kept.deleted[mark.id] = now }
@@ -130,6 +135,14 @@ public actor MarkStore {
             found += kept.marks.filter { $0.textFrom == .none && $0.binned == nil && $0.made >= since }
         }
         return found.sorted { $0.made < $1.made }
+    }
+
+    /// How many marks a book has, read without the store: for the library, which keeps a removed book only when it has some.
+    static func count(_ book: UUID, in root: URL) -> Int {
+        let url = root.appending(path: "Marks").appending(path: "\(book.uuidString).json")
+        // One that cannot be read now may have some.
+        guard let data = try? Data(contentsOf: url) else { return FileManager.default.fileExists(atPath: url.path) ? 1 : 0 }
+        return (try? JSONDecoder().decode(Kept.self, from: data))?.marks.count { $0.binned == nil } ?? 0
     }
 
     func allBooks() -> [UUID] { books() }
@@ -171,4 +184,10 @@ public struct BookMarksPage: Sendable {
         self.marks = marks.sorted { $0.made > $1.made }
         new = marks.filter { !$0.reviewed }.count
     }
+}
+
+/// Whether a press makes a mark. Away from the app (the lock screen, headphones, Siri, the Action Button, the car)
+/// a press while the book is paused is a slip, so it marks nothing.
+public enum MarkPress {
+    public static func allowed(inApp: Bool, playing: Bool) -> Bool { inApp || playing }
 }

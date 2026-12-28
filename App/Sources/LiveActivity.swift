@@ -1,9 +1,12 @@
 import ActivityKit
 import Foundation
+import GleemanKit
+import UIKit
 
-/// Keeps one panel on the lock screen while a book plays, and takes it down a while after a pause.
+/// Keeps one panel on the lock screen from the first play on. A pause changes what it says but never ends it: iOS lets an app
+/// start a panel only while it is on the screen, so play pressed on the lock screen could not bring an ended one back.
 @MainActor final class LiveActivity {
-    /// How long the panel stays after a pause.
+    /// How long the panel stays after a book is heard to its end.
     static let stay = 30.0 * 60
 
     private func content(marked: Bool = false) -> ActivityContent<PlayingAttributes.ContentState>? {
@@ -16,11 +19,7 @@ import Foundation
         guard Settings.lockScreenMark else { return await hide() }
         guard let model = Model.shared, let book = model.player.book, let content = content(marked: marked) else { return }
         for activity in Activity<PlayingAttributes>.activities where activity.attributes.title == book.title && activity.activityState == .active {
-            await activity.update(content)
-            if model.player.isPlaying { return }
-            // Still paused: keep counting down to when it goes.
-            await activity.end(content, dismissalPolicy: .after(.now.addingTimeInterval(Self.stay)))
-            return
+            return await activity.update(content)
         }
         guard model.player.isPlaying else { return }
         do {
@@ -33,6 +32,23 @@ import Foundation
         }
     }
 
+    /// Another book is open, or none: a panel for the one before would tell of a book that is not there. One for the new book takes its
+    /// place, though it is not playing yet, as none can be started once the phone is locked.
+    func opened(_ book: Book?) async {
+        let shown = Activity<PlayingAttributes>.activities, old = Set(shown.filter { $0.attributes.title != book?.title }.map(\.id))
+        guard !old.isEmpty else { return }
+        if let book, let content = content() {
+            // Behind the lock screen no new one can be made: the old one stays rather than none.
+            guard UIApplication.shared.applicationState != .background else { return }
+            let waiting = shown.contains { old.contains($0.id) && $0.activityState == .active }, has = shown.contains { $0.attributes.title == book.title && $0.activityState == .active }
+            if waiting, !has, Settings.lockScreenMark {
+                guard (try? Activity.request(attributes: PlayingAttributes(title: book.title), content: content)) != nil else { return }
+            }
+        }
+        for activity in Activity<PlayingAttributes>.activities where old.contains(activity.id) { await activity.end(nil, dismissalPolicy: .immediate) }
+        await Model.shared?.log.write("panel of the book before ended")
+    }
+
     /// The panel is switched off in Settings: it goes at once.
     func hide() async {
         let shown = Activity<PlayingAttributes>.activities
@@ -41,11 +57,23 @@ import Foundation
         await Model.shared?.log.write("panel switched off", [:])
     }
 
-    /// The book was paused: the panel says so, and iOS removes it after a while.
+    /// The book was paused: the panel says so and waits for play. At the book's end there is nothing to wait for, and iOS removes it after a while.
     func paused() async {
-        guard let content = content() else { return }
+        guard let player = Model.shared?.player, let book = player.book, let content = content() else { return }
+        let ended = book.isAtEnd(player.place)
         for activity in Activity<PlayingAttributes>.activities where activity.activityState == .active {
-            await activity.end(content, dismissalPolicy: .after(.now.addingTimeInterval(Self.stay)))
+            // One of the book before, still there as no new one could be made: it stops, but says nothing of this book.
+            guard activity.attributes.title == book.title else {
+                var state = activity.content.state
+                state.isPlaying = false
+                await activity.update(ActivityContent(state: state, staleDate: nil))
+                continue
+            }
+            if ended {
+                await activity.end(content, dismissalPolicy: .after(.now.addingTimeInterval(Self.stay)))
+            } else {
+                await activity.update(content)
+            }
         }
     }
 }

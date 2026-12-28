@@ -130,6 +130,8 @@ public struct PlayLog: Codable, Equatable, Sendable {
 /// One small file a book, beside its place.
 public actor PlayLogStore {
     private let folder: URL
+    /// Books opened while their log was there but could not be read: it is not saved over until it has been, as with places.
+    private var unreadable: Set<UUID> = []
 
     public init(folder: URL) {
         self.folder = folder.appending(path: "PlayLogs")
@@ -139,7 +141,17 @@ public actor PlayLogStore {
         (try? Data(contentsOf: file(book))).flatMap { try? JSONDecoder().decode(PlayLog.self, from: $0) } ?? PlayLog()
     }
 
+    /// The log for the player, which goes on with it and saves it.
+    public func logToOpen(for book: UUID) -> PlayLog {
+        switch SavedFile.read(PlayLog.self, from: file(book)) {
+        case .kept(let log): unreadable.remove(book); return log
+        case .missing: unreadable.remove(book); return PlayLog()
+        case .unreadable: unreadable.insert(book); return PlayLog()
+        }
+    }
+
     public func save(_ log: PlayLog, for book: UUID) throws {
+        guard !unreadable.contains(book) else { throw SavedFileUnreadable(file(book)) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try JSONEncoder().encode(log).write(to: file(book), options: .atomic)
     }
@@ -180,7 +192,7 @@ public func visitDetail(_ visit: Visit, chapters: [Chapter], bookTitle: String, 
         words = "\(clock.string(from: visit.began)) · to \(placeWords(visit.to, chapters: chapters, bookTitle: bookTitle))"
     } else {
         words = "\(clock.string(from: visit.began)) to \(clock.string(from: visit.ended)) · "
-        words += visit.quiet ? "played on, nothing touched" : minutesWords(visit.ended.timeIntervalSince(visit.began))
+        words += visit.quiet ? "played on, nothing touched" : lengthWords(max(1, visit.ended.timeIntervalSince(visit.began)))
     }
     return visit.car ? words + " · in the car" : words
 }
@@ -206,11 +218,4 @@ public func visitTarget(_ visit: Visit, chapters: [Chapter]) -> String {
     let place = visit.target
     guard !chapters.isEmpty else { return clockWords(place) }
     return clockWords(place - chapters[chapterIndex(at: place, in: chapters)].start)
-}
-
-/// "36 min", "1 h 12 min", "2 h".
-func minutesWords(_ seconds: Double) -> String {
-    let minutes = max(1, Int((seconds / 60).rounded()))
-    guard minutes >= 60 else { return "\(minutes) min" }
-    return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
 }

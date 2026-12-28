@@ -15,6 +15,11 @@ private func date(_ seconds: Double) -> Date { Date(timeIntervalSince1970: 1_800
     }
     @Test func nonsenseIsNoAddress() {
         #expect(Connecting.address("", port: 8765) == nil)
+        // A password typed into the address is neither kept nor shown.
+        #expect(Connecting.address("http://sam:made-up@books.example.org/abs", port: 8765)?.absoluteString == "http://books.example.org/abs")
+        #expect(!Step.trouble(mac: false, problem: .refused, at: URL(string: "http://sam:made-up@books.example.org")).contains("made-up"))
+        let old = Connection(kind: .audiobookshelf, name: "Books", addresses: [URL(string: "http://sam:made-up@books.example.org")!, URL(string: "http://books.example.org")!], user: "sam")
+        #expect(old.plain.addresses.map(\.absoluteString) == ["http://books.example.org"])
         #expect(Connecting.address("not an address", port: 8765) == nil)
         #expect(Connecting.address("ftp://x", port: 8765) == nil)
     }
@@ -121,6 +126,12 @@ private func date(_ seconds: Double) -> Date { Date(timeIntervalSince1970: 1_800
     }
     @Test func aPlaceOlderThanMineIsIgnored() {
         #expect(Step.offer(mine: 300, saved: date(100), theirs: RemotePlace(seconds: 900, at: date(50), finished: false)) == nil)
+    }
+    @Test func aBookJustBegunHereIsOfferedTheOlderPlace() {
+        // Opening a book saves its place at once, so a book just begun looks newer than any place elsewhere.
+        let theirs = RemotePlace(seconds: 900, at: date(50), finished: false)
+        #expect(Step.offer(mine: 8, saved: date(100), theirs: theirs) == theirs)
+        #expect(Step.offer(mine: 75, saved: date(100), theirs: theirs) == nil)
     }
     @Test func myOwnPlaceComingBackIsIgnored() {
         let theirs = RemotePlace(seconds: 900, at: date(100), finished: false)

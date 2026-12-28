@@ -38,7 +38,6 @@ import UIKit
     @ObservationIgnored private var open: UUID?
     @ObservationIgnored private var lining: Task<Void, Never>?
     @ObservationIgnored private var turn = 0
-    /// A piece of five minutes has been seen to take four seconds. This long, and it has stopped.
     /// How many seconds of a book this iPhone hears in a second, from the last piece it heard. It sets how long a piece is waited for.
     @ObservationIgnored private var pace: Double? = UserDefaults.standard.object(forKey: "readAlong.pace") as? Double
     /// What has been heard of chapters that were left part way, so going back to one does not start it again.
@@ -118,7 +117,7 @@ import UIKit
         await model.log.write("text added", ["words": String(text.words.count), "chapters": String(text.chapters.count)])
         state[book.id] = .same
         await model.refresh()
-        try? FileManager.default.removeItem(at: model.library.folder(for: book.id).appending(path: HeardWords.fileName))
+        // The words made from the audio stay beside it, for the book map and the marks.
         if open == book.id {
             // The old text's lining up must not go on: it would keep a map of words this text does not have.
             lining?.cancel()
@@ -162,6 +161,19 @@ import UIKit
         }
         state[book.id] = nil
         await model.log.write("text removed")
+        // The words made from the audio are still beside it: without them being the book's text again there is no way back to them.
+        if FileManager.default.fileExists(atPath: model.library.folder(for: book.id).appending(path: HeardWords.fileName).path) {
+            var book = book
+            book.text = nil
+            book.readsAlong = nil
+            try? await useHeard(for: book)
+            // On the page too: with every word made, no next piece would show them.
+            if open == book.id {
+                let url = model.library.folder(for: book.id).appending(path: HeardWords.fileName)
+                await WordsFromAudio.shared.flush(model, book.id)
+                if let heard = await Task.detached(operation: { HeardWords.read(url) }).value { await show(heard, of: book) }
+            }
+        }
         await model.refresh()
     }
 
@@ -210,13 +222,17 @@ import UIKit
             if let heard = await Task.detached(operation: { HeardWords.read(url) }).value { await show(heard, of: book) }
             return
         }
-        let url = model.library.folder(for: book.id).appending(path: file.name)
+        let url = model.library.folder(for: book.id).appending(path: file.name), mine = turn
         let read = await Task.detached { try? BookText(epub: url) }.value
-        guard open == book.id, let read else { return }
+        guard open == book.id, turn == mine, let read else { return }
         text = read
         textStamp += 1
-        map = await store.map(book.id)
-        done = await store.chaptersDone(book.id)
+        await store.reread(book.id)
+        let kept = await store.map(book.id), lined = await store.chaptersDone(book.id)
+        // Another book may have been opened during the waits: this one's map is not for it.
+        guard open == book.id, turn == mine else { return }
+        map = kept
+        done = lined
         lineUp()
     }
 
@@ -330,8 +346,9 @@ import UIKit
 
     /// Why lining up should wait. The words a listener is looking at are worth some battery; a whole book at 5% is not.
     /// The phone is asked each time whether it is on its charger, so a later unplugging is noticed.
-    func waiting(for book: Book) -> String? {
-        if !canListen { return "Waiting for the phone to be ready" }
+    /// `listening` is false for what is made of words already here, which a phone that cannot turn speech into words can do too.
+    func waiting(for book: Book, listening: Bool = true) -> String? {
+        if listening, !canListen { return "Waiting for the phone to be ready" }
         if !model.library.hasAudio(book) { return "Waiting for the book" }
         let device = UIDevice.current
         if device.batteryState == .unplugged, device.batteryLevel >= 0, device.batteryLevel < 0.2 { return "Waiting for more battery" }

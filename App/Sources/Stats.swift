@@ -9,6 +9,12 @@ enum StatsPage: Hashable {
     /// Every book's marks.
     case marks
     case badges
+    /// What was kept from books no longer here.
+    case removed
+    /// One of them, on a page of its own.
+    case gone(UUID)
+    /// A book's own page.
+    case book(UUID)
 }
 
 enum StatsPeriod: String, CaseIterable, Hashable {
@@ -38,6 +44,7 @@ enum QuillMood: String {
     /// When the stretch being counted began, on a clock that moving the phone's time does not change.
     @ObservationIgnored private var since: ContinuousClock.Instant?
     @ObservationIgnored private var playing: UUID?
+    @ObservationIgnored private var speed: Double?
     @ObservationIgnored private var ticking: Task<Void, Never>?
     @ObservationIgnored private let saved = UserDefaults.standard
 
@@ -74,8 +81,9 @@ enum QuillMood: String {
     // MARK: Recording
 
     /// A book started playing.
-    func started(_ book: UUID) {
+    func started(_ book: UUID, speed: Double?) {
         flush()
+        self.speed = speed
         since = .now
         playing = book
         ticking?.cancel()
@@ -87,6 +95,13 @@ enum QuillMood: String {
                 self?.flush()
             }
         }
+    }
+
+    /// The speed changed: what was listened to before it counts at the old one.
+    func speed(now new: Double) {
+        guard new != speed else { return }
+        flush()
+        speed = new
     }
 
     /// Playing stopped, or Gleeman is going to the background.
@@ -104,16 +119,16 @@ enum QuillMood: String {
         let now = ContinuousClock.now, end = Date.now
         let part = start.duration(to: now).components, seconds = Double(part.seconds) + Double(part.attoseconds) / 1e18
         since = now
+        let speed = speed
         Task {
-            try? await log.add(seconds: seconds, book: book, endingAt: end, calendar: Self.calendar)
+            try? await log.add(seconds: seconds, book: book, speed: speed, endingAt: end, calendar: Self.calendar)
             await reload()
         }
     }
 
     /// Takes in the library and every book's marks, then looks for new badges.
     func refresh(books: [Book], marks store: MarkStore) async {
-        var all: [Mark] = []
-        for book in books { all += (try? await store.marks(for: book.id)) ?? [] }
+        let here = Set(books.map(\.id)), all = await store.all().filter { here.contains($0.book) }
         // Set together, so a check between them never sees the books without their marks.
         self.books = books
         marks = all
@@ -122,12 +137,14 @@ enum QuillMood: String {
 
     private func reload() async {
         days = await log.days()
-        check()
+        await check()
     }
 
     /// Finds badges just earned, dated when they were earned. The first time, everything already earned is kept quietly, with no screen for each.
-    private func check() {
-        let won = BadgeRules.earned(days: days, books: books, marks: marks, goals: Self.goals, now: .now, calendar: Self.calendar)
+    private func check() async {
+        let days = days, books = books, marks = marks, goals = Self.goals
+        // Away from the screen's own work: it looks at every mark and every day, each minute while a book plays.
+        let won = await Task.detached { BadgeRules.earned(days: days, books: books, marks: marks, goals: goals, now: .now, calendar: Self.calendar) }.value
         let first = saved.object(forKey: "badgesEarned") == nil
         let new = won.keys.filter { earned[$0] == nil }.sorted { (won[$0] ?? .now) < (won[$1] ?? .now) }
         if !new.isEmpty {
@@ -175,6 +192,9 @@ enum QuillMood: String {
     func year(_ now: Date = .now) -> ListeningPeriod { ListeningFigures.year(of: now, days: days, calendar: Self.calendar) }
     func finishedThisYear(_ now: Date = .now) -> [Book] { ListeningFigures.finished(in: now, books: books, calendar: Self.calendar) }
 
+    /// The time spent listening to one book, on every day there was some.
+    func listened(to book: UUID) -> Double { days.values.reduce(0) { $0 + ($1.books[book] ?? 0) } }
+
     func finished(in interval: DateInterval) -> [Book] {
         books.filter { $0.finished && $0.finishedAt.map(interval.contains) == true }
     }
@@ -218,6 +238,13 @@ enum QuillMood: String {
         case .midnightMark: return "A mark made in the very first minute of a day."
         case .hundredDays: return "You have listened on a hundred different days."
         case .manyVoices: return "Books finished in five different voices."
+        case .goldilocks: return "1x, 1.5x and 2x, all in one week. One of them must be just right."
+        case .reReader: return "You finished \(books.first { $0.finishes?.dropFirst().first == when }?.title ?? "a book") for the second time. Old friends are the best."
+        case .weekendWarrior: return "Ten hours between Friday evening and Sunday night. \(name) saluted."
+        case .ultraMarathon: return "Fifteen hours in one day. \(name) is lying down."
+        case .christmas: return "A story on 25 December\(title.map { ", in \($0)" } ?? ""). \(name) wore a hat."
+        case .witchingHour: return "You started \(books.first { $0.firstPlayed == when }?.title ?? "a new book") at 3 in the morning. \(name) kept the light on."
+        case .timeTraveler: return "You listened in two time zones in one day. \(name) has no idea what time it is."
         }
     }
 

@@ -15,8 +15,9 @@ public func withTimeLimit<T: Sendable>(_ seconds: Double, _ work: @escaping @Sen
     let limit = Task {
         try? await Task.sleep(for: .seconds(seconds))
         guard !Task.isCancelled else { return }
-        working.cancel()
+        // The answer first: cancelled work that stops at once would otherwise answer before it, as if it had been called off.
         answer.give(.failure(TimedOut()))
+        working.cancel()
     }
     defer { limit.cancel() }
     return try await withTaskCancellationHandler {

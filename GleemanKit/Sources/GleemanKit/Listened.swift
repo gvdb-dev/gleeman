@@ -39,11 +39,34 @@ public struct Listened: Codable, Equatable, Sendable {
         }
     }
 
+    /// The furthest on in the book that is known: what was heard, or the place when that is further.
+    /// A look ahead shorter than a minute is not counted, nor is going back less than one.
+    public func furthest(_ place: Double) -> Double {
+        let end = stretches.last { $0.upperBound - $0.lowerBound >= MapDoor.skip }?.upperBound ?? place
+        return end - place > MapDoor.skip ? end : place
+    }
+
     /// Counts everything before `place` as listened, the first time a book is opened with no record. Later calls do nothing.
     public mutating func firstOpen(at place: Double) {
         guard !opened else { return }
         opened = true
         add(from: 0, to: place)
+    }
+
+    /// What was heard of books made into one: each with where it starts in the whole.
+    public static func joined(_ parts: [(listened: Listened, offset: Double)]) -> Listened {
+        var out = Listened()
+        out.opened = true
+        for part in parts { for s in part.listened.stretches { out.add(from: s.lowerBound + part.offset, to: s.upperBound + part.offset) } }
+        return out
+    }
+
+    /// What was heard of one part of a book taken apart, from the part's own start.
+    public func part(_ range: Range<Double>) -> Listened {
+        var out = Listened()
+        out.opened = true
+        for s in stretches { out.add(from: max(s.lowerBound, range.lowerBound) - range.lowerBound, to: min(s.upperBound, range.upperBound) - range.lowerBound) }
+        return out
     }
 
     public static func read(_ url: URL) -> Listened? {
@@ -53,6 +76,20 @@ public struct Listened: Codable, Equatable, Sendable {
 
     public func write(to url: URL) throws {
         try JSONEncoder().encode(self).write(to: url, options: .atomic)
+    }
+}
+
+/// Writes what was listened to, away from the screen's own work.
+public actor ListenedStore {
+    private var last: [URL: Int] = [:]
+
+    public init() {}
+
+    /// `turn` counts up with each save asked for: one that comes late never stands over a newer one.
+    public func save(_ listened: Listened, to url: URL, turn: Int) throws {
+        guard turn >= last[url] ?? turn else { return }
+        last[url] = turn
+        try listened.write(to: url)
     }
 }
 

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The words of a book as they were heard in its audio, kept in the book's folder while they are made and after.
 /// They are a text of their own: not the book's, and names and rare words can be wrong.
@@ -17,6 +18,8 @@ public struct HeardWords: Codable, Equatable, Sendable {
     public var from: String?
     /// The stretches heard so far, one for each piece finished, whether or not it held a word. Nil in a file from before they were kept.
     public private(set) var heard: [ClosedRange<Double>]?
+    /// Where the chapters that `done` counts begin, so they can be put right when the book gets others. Nil in words from before this was kept.
+    var numbered: [Double]?
 
     public init(words: [TimedWord] = [], done: Set<Int> = [], paused: Bool = false) {
         self.words = words.sorted { $0.start < $1.start }
@@ -55,9 +58,93 @@ public struct HeardWords: Codable, Equatable, Sendable {
         }
     }
 
+    /// The words of books made into one, in order, each with its own chapters and length. `chapters` and `duration` are the whole's.
+    /// Nil when none of them has any.
+    public static func joined(_ parts: [(words: HeardWords?, chapters: [Chapter], duration: Double)], chapters: [Chapter], duration: Double) -> HeardWords? {
+        let have = parts.compactMap(\.words)
+        guard !have.isEmpty else { return nil }
+        var out = HeardWords(), start = 0.0, all: [TimedWord] = [], made: [ClosedRange<Double>] = []
+        for part in parts {
+            if let w = part.words {
+                all += w.words.map { var t = $0; t.start += start; t.end += start; return t }
+                made += w.made(chapters: part.chapters, duration: part.duration).map { ($0.lowerBound + start)...($0.upperBound + start) }
+            }
+            start += part.duration
+        }
+        out.words = all.sorted { $0.start < $1.start }
+        out.heard = WordsOrder.merged(made)
+        out.paused = have.allSatisfy(\.paused)
+        out.asked = have.contains { $0.asked == true } ? true : nil
+        // Words made on two machines are from neither.
+        out.from = have.count == parts.count && Set(have.map(\.from)).count == 1 ? have[0].from : nil
+        out.close(chapters: chapters, duration: duration)
+        return out
+    }
+
+    /// The words of one part of a book taken apart, from the part's own start. `whole` and `duration` are the book's, `chapters` the part's.
+    /// Nil when nothing of it was made.
+    public func part(_ range: Range<Double>, of whole: [Chapter], duration: Double, chapters: [Chapter]) -> HeardWords? {
+        let made = made(chapters: whole, duration: duration).compactMap { r -> ClosedRange<Double>? in
+            let low = max(r.lowerBound, range.lowerBound), high = min(r.upperBound, range.upperBound)
+            return low < high ? (low - range.lowerBound)...(high - range.lowerBound) : nil
+        }
+        guard !made.isEmpty else { return nil }
+        var out = HeardWords()
+        out.words = words.filter { range.contains($0.start) }.map { var t = $0; t.start -= range.lowerBound; t.end -= range.lowerBound; return t }
+        out.heard = made
+        out.paused = paused
+        out.asked = asked
+        out.from = from
+        out.close(chapters: chapters, duration: range.upperBound - range.lowerBound)
+        return out
+    }
+
+    /// The book has other chapters now: those done are noted by their new numbers. False when it is to be tried again.
+    static func move(_ url: URL, from old: [Chapter], to new: [Chapter], duration: Double) -> Bool {
+        let files = FileManager.default, starts = new.map(\.start)
+        guard files.fileExists(atPath: url.path) || files.fileExists(atPath: url.path + RemovedKeep.packed) else { return true }
+        guard let data = (try? Data(contentsOf: url)) ?? RemovedKeep.unpacked(url) else { return false }
+        // One that makes no sense never will.
+        guard var heard = try? JSONDecoder().decode(HeardWords.self, from: data), heard.numbered != starts else { return true }
+        heard.renumber(from: old, to: new, duration: duration)
+        return (try? heard.write(to: url)) != nil
+    }
+
+    /// Counts by the new chapters, from those these words note, else the old ones, and notes the new.
+    mutating func renumber(from old: [Chapter], to new: [Chapter], duration: Double) {
+        let was = ChapterNumbers.chapters(numbered, else: old)
+        if was.map(\.start) != new.map(\.start), let moved = Self.joined([(self, was, duration)], chapters: new, duration: duration) { self = moved }
+        goes(by: new)
+    }
+
+    /// Notes the chapters these words are counted by: those the book has as they are begun.
+    public mutating func goes(by chapters: [Chapter]) { numbered = chapters.map(\.start) }
+
     public static func read(_ url: URL) -> HeardWords? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        // Of a removed book they are kept small.
+        guard let data = (try? Data(contentsOf: url)) ?? RemovedKeep.unpacked(url) else { return nil }
         return try? JSONDecoder().decode(HeardWords.self, from: data)
+    }
+
+    private struct Recent { var path: String, size: Int, changed: Date, words: HeardWords }
+    private static let last = OSAllocatedUnfairLock<Recent?>(initialState: nil)
+
+    /// As `read`, but the book read last is held until `forget`: a long book's file takes most of a second to read, and the map, the
+    /// card and the sheets all ask for it.
+    public static func recent(_ url: URL) -> HeardWords? {
+        let files = FileManager.default
+        guard let about = (try? files.attributesOfItem(atPath: url.path)) ?? (try? files.attributesOfItem(atPath: url.path + RemovedKeep.packed)), let size = (about[.size] as? NSNumber)?.intValue,
+              let changed = about[.modificationDate] as? Date else { return nil }
+        if let there = last.withLock({ $0 }), there.path == url.path, there.size == size, there.changed == changed { return there.words }
+        guard let words = read(url) else { return nil }
+        last.withLock { $0 = Recent(path: url.path, size: size, changed: changed, words: words) }
+        return words
+    }
+
+    /// Lets go of the words held: the phone wants the memory, or the app is put away.
+    public static func forget() {
+        last.withLock { $0 = nil }
+        MapDoor.forget()
     }
 
     public func write(to url: URL) throws {

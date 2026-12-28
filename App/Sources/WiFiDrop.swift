@@ -24,6 +24,8 @@ import UIKit
     private var shelf = DropShelf()
     private let model: Model
     private let queue = DispatchQueue(label: "Wi-Fi drop")
+    /// What an app that was ended left behind is cleared once, before anything new can be coming in.
+    private static var cleared = false
 
     init(model: Model) { self.model = model }
 
@@ -32,6 +34,10 @@ import UIKit
     func start() {
         guard listener == nil else { return }
         guard let ip = Self.wifiAddress() else { problem = "This iPhone is not on Wi-Fi. Join the same Wi-Fi as your computer, then come back here."; return }
+        if !Self.cleared {
+            Self.cleared = true
+            try? FileManager.default.removeItem(at: Self.incoming)
+        }
         problem = nil
         door = DropDoor()
         let made = (try? NWListener(using: .tcp, on: 8080)) ?? (try? NWListener(using: .tcp))
@@ -41,12 +47,13 @@ import UIKit
             guard let self else { connection.cancel(); return }
             DropConnection(connection: connection, drop: self, queue: self.queue).start()
         }
-        listener.stateUpdateHandler = { [weak self] state in
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
             Task { @MainActor in
-                guard let self else { return }
+                // Word of one that was stopped meanwhile says nothing about the page now.
+                guard let self, let listener, self.listener === listener else { return }
                 switch state {
                 case .ready:
-                    let port = self.listener?.port?.rawValue ?? 8080
+                    let port = listener.port?.rawValue ?? 8080
                     self.address = port == 80 ? ip : "\(ip):\(port)"
                 case .failed:
                     self.problem = "The page stopped. Close this and open it again."
@@ -65,6 +72,8 @@ import UIKit
         listener = nil
         address = nil
         UIApplication.shared.isIdleTimerDisabled = false
+        // What is left of a book that never came whole.
+        for file in shelf.emptied() { try? FileManager.default.removeItem(at: Self.room(of: file)) }
     }
 
     // MARK: From the connections
@@ -83,15 +92,25 @@ import UIKit
     }
 
     /// A file is whole on the phone. Once its book is whole too, the book is added. Answers what the page should say.
-    func arrived(_ file: URL, id: String, name: String, book: String, part: Int, of count: Int) async -> String {
+    func arrived(_ file: URL, id: String, name: String, book: String, part: Int, of count: Int, sending: String) async -> String {
         progress(id, name: name, fraction: Double(part) / Double(max(count, 1)))
-        guard let files = shelf.arrived(file, book: book, part: part, of: count) else { return "waiting" }
+        let held = shelf.arrived(file, book: book, part: part, of: count, drop: sending)
+        for old in held.left { try? FileManager.default.removeItem(at: Self.room(of: old)) }
+        guard let files = held.whole else { return "waiting" }
         set(id, to: .adding)
-        let refusal = await model.add(files, move: true, quietly: true)
+        let whole = Self.gathered(files, book: book)
+        let refusal = await model.add(whole, move: true, quietly: true)
         // Short words, to fit beside the name on the phone and on the page.
-        let why = refusal.map { $0.title == "Already in your library" ? $0.title : $0.title == "This file is protected" ? "Copy protected" : "Not a book Gleeman can play" }
+        let full = whole.contains(where: model.noRoom.contains)
+        let why = refusal.map {
+            switch $0.title {
+            case "Already in your library": $0.title
+            case "This file is protected": "Copy protected"
+            default: full ? "Not enough room on your iPhone" : $0.message.hasSuffix("is not an audio file Gleeman can play.") ? "Not a book Gleeman can play" : "Could not be added"
+            }
+        }
         set(id, to: why.map { .refused($0) } ?? .added)
-        try? FileManager.default.removeItem(at: files[0].deletingLastPathComponent())
+        for file in files + whole { try? FileManager.default.removeItem(at: Self.room(of: file)) }
         await model.log.write("wi-fi drop", ["files": String(files.count), "added": refusal == nil ? "yes" : "no"])
         return why.map { "refused:" + ($0 == "Already in your library" ? "Already on your iPhone" : $0) } ?? "added"
     }
@@ -100,8 +119,23 @@ import UIKit
         if let index = items.firstIndex(where: { $0.id == id }) { items[index].state = state }
     }
 
-    /// Where the files go while they come in: a folder of their own for each book.
+    /// Where the files go while they come in: a folder of its own for each file sent, so none is written over by another.
     nonisolated static var incoming: URL { URL.temporaryDirectory.appending(path: "Wi-Fi drop") }
+
+    /// The folder within `incoming` a file is in.
+    private static func room(of file: URL) -> URL { incoming.appending(path: file.pathComponents[incoming.pathComponents.count]) }
+
+    /// The files of a whole book in one folder with the book's name, which is where its parts are looked for.
+    private static func gathered(_ files: [URL], book: String) -> [URL] {
+        guard files.count > 1 else { return files }
+        let folder = incoming.appending(path: UUID().uuidString).appending(path: book)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return zip(files, DropShelf.names(files.map(\.lastPathComponent))).map { file, name in
+            let to = folder.appending(path: name)
+            // One that cannot be moved is still added from where it is.
+            return (try? FileManager.default.moveItem(at: file, to: to)) == nil ? file : to
+        }
+    }
 
     /// This phone's address on the Wi-Fi.
     nonisolated static func wifiAddress() -> String? {
@@ -125,6 +159,9 @@ private final class DropConnection: @unchecked Sendable {
     private let drop: WiFiDrop
     private let queue: DispatchQueue
     private var buffer = Data()
+    /// Ends the connection when nothing has come for a while: a computer that went to sleep, or one that never asks for anything.
+    private var quiet: DispatchWorkItem?
+    private static let patience: TimeInterval = 60
 
     init(connection: NWConnection, drop: WiFiDrop, queue: DispatchQueue) {
         self.connection = connection
@@ -137,7 +174,16 @@ private final class DropConnection: @unchecked Sendable {
         readHead()
     }
 
+    /// Called on `queue`, as everything that reads is.
+    private func waitForMore() {
+        quiet?.cancel()
+        let end = DispatchWorkItem { [connection] in connection.cancel() }
+        quiet = end
+        queue.asyncAfter(deadline: .now() + Self.patience, execute: end)
+    }
+
     private func readHead() {
+        waitForMore()
         connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [self] data, _, done, error in
             if let data { buffer.append(data) }
             if let end = RequestHead.end(in: buffer), let head = RequestHead(buffer.prefix(end)) {
@@ -152,6 +198,7 @@ private final class DropConnection: @unchecked Sendable {
     }
 
     private func route(_ head: RequestHead, rest: Data) {
+        quiet?.cancel()
         switch (head.method, head.path) {
         case ("GET", "/"):
             reply(200, type: "text/html; charset=utf-8", body: Data(DropPage.html.utf8))
@@ -174,17 +221,24 @@ private final class DropConnection: @unchecked Sendable {
     private func receiveFile(_ head: RequestHead, rest: Data) {
         guard let name = DropName.safe(head.query["name"] ?? ""), DropName.isAudio(name) else { reply(415, body: Data("not audio".utf8)); return }
         let book = DropName.safe(head.query["book"] ?? "") ?? ""
-        let part = Int(head.query["part"] ?? "") ?? 1, count = Int(head.query["of"] ?? "") ?? 1
-        let total = head.length
+        guard let which = DropPart(part: head.query["part"], of: head.query["of"]) else { reply(400, body: Data("part".utf8)); return }
+        let part = which.part, count = which.count, total = head.length, sending = String((head.query["drop"] ?? "").prefix(64))
+        guard total > 0 else { reply(411, body: Data("empty".utf8)); return }
         // A folder's files are one book, so one line on the phone; a file on its own is its own line.
         let grouped = !book.isEmpty && count > 1
         let id = grouped ? "folder|\(book)" : "file|\(name)|\(UUID().uuidString)"
-        let folder = WiFiDrop.incoming.appending(path: book.isEmpty ? UUID().uuidString : book)
+        let room = WiFiDrop.incoming.appending(path: UUID().uuidString), folder = book.isEmpty ? room : room.appending(path: book)
         let file = folder.appending(path: name)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: file.path, contents: nil)
         } catch { reply(500, body: Data("disk".utf8)); return }
+        let free = (try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+        if let free, !DropRoom.has(total, free: free) {
+            try? FileManager.default.removeItem(at: room)
+            reply(507, body: Data("room".utf8))
+            return
+        }
         guard let handle = try? FileHandle(forWritingTo: file) else { reply(500, body: Data("disk".utf8)); return }
         var got = 0, told = -1.0
         let shown = grouped ? "\(book) (\(count) files)" : name
@@ -203,19 +257,22 @@ private final class DropConnection: @unchecked Sendable {
             return true
         }
         func finish() {
+            quiet?.cancel()
             try? handle.close()
             Task { @MainActor in
-                let said = await self.drop.arrived(file, id: id, name: shown, book: book, part: part, of: count)
+                let said = await self.drop.arrived(file, id: id, name: shown, book: book, part: part, of: count, sending: sending)
                 self.reply(200, body: Data(said.utf8))
             }
         }
         func fail() {
+            quiet?.cancel()
             try? handle.close()
-            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: room)
             Task { @MainActor in self.drop.failed(id) }
             connection.cancel()
         }
         func more() {
+            waitForMore()
             connection.receive(minimumIncompleteLength: 1, maximumLength: min(1 << 20, max(1, total - got))) { [self] data, _, done, error in
                 if let data, !data.isEmpty, !write(data) { fail(); return }
                 if got >= total { finish() } else if done || error != nil { fail() } else { more() }
@@ -226,7 +283,7 @@ private final class DropConnection: @unchecked Sendable {
     }
 
     private func reply(_ status: Int, type: String = "text/plain; charset=utf-8", body: Data) {
-        let words = [200: "OK", 403: "Forbidden", 404: "Not Found", 415: "Unsupported Media Type", 423: "Locked", 500: "Server Error"][status] ?? "OK"
+        let words = [200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 411: "Length Required", 415: "Unsupported Media Type", 423: "Locked", 500: "Internal Server Error", 507: "Insufficient Storage"][status] ?? "OK"
         var data = Data("HTTP/1.1 \(status) \(words)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".utf8)
         data.append(body)
         connection.send(content: data, completion: .contentProcessed { [connection] _ in connection.cancel() })
