@@ -1,0 +1,213 @@
+import Foundation
+
+/// Families: people who share a surname, told apart by the title the book gives them. "Mr. Bennet", "Mrs. Bennet" and
+/// "Miss Bennet" are three. The surname alone stays with the man where there is one, as books use it, and so does whatever
+/// the listener fixed by it.
+struct Families {
+    enum Call: CaseIterable { case man, wife, miss }
+
+    struct Family {
+        /// Who the surname alone is.
+        var bare: Call
+        /// Those told apart from them.
+        var apart: Set<Call> = []
+        /// The women whose first names are said with it.
+        var women: [String] = []
+        /// Written before the surname, as said, for whoever has it alone.
+        var titles: Set<String> = []
+    }
+
+    static let calls: [String: Call] = ["Mr": .man, "Mister": .man, "Sir": .man, "Lord": .man, "Monsieur": .man,
+                                        "Mrs": .wife, "Missus": .wife, "Lady": .wife, "Madame": .wife, "Miss": .miss, "Mademoiselle": .miss]
+    /// "Miss Bennet", and not the start of "Miss Elizabeth Bennet".
+    static let titled = Rx(#"\b("# + calls.keys.sorted { $0.count > $1.count }.joined(separator: "|") + #")\.? ([A-Z][A-Za-z]{2,})\b(?! [A-Z][a-z])"#)
+    /// A name, with what is said after it in its sentence.
+    static let pronoun = Rx(#"^[^.!?;"\u201C\u201D]{0,70}?\b(his|himself|her|hers|herself)\b"#)
+    /// A title said this often is someone. Under it, it can be a slip of the ear.
+    static let fewest = 3
+
+    private(set) var families: [String: Family] = [:]
+    /// Which of the names of these families are men's and which women's.
+    private(set) var isMan: [String: Bool] = [:]
+
+    /// How often each name has a title straight before it.
+    private(set) var titledUses: [String: Int] = [:]
+
+    init() {}
+
+    init(lines: [StoryNames.Line], names: [[String]]) {
+        var said: [String: [Call: Int]] = [:], titles: [String: Set<String>] = [:]
+        for l in lines {
+            for g in Self.titled.groups(l.text) {
+                guard let c = Self.calls[g[0]] else { continue }
+                said[g[1], default: [:]][c, default: 0] += 1
+                titledUses[g[1], default: 0] += 1
+                if c == .man { titles[g[1], default: []].insert(g[0]) }
+            }
+        }
+        let could = said.filter { ($0.value[.wife] ?? 0) >= Self.fewest || ($0.value[.miss] ?? 0) >= Self.fewest }
+        if could.isEmpty { return }
+        // The first names said with each surname.
+        var firsts: [String: Tally] = [:]
+        for n in names.joined() {
+            let w = Spelling.words(Spelling.clean(n))
+            guard w.count == 2, could[w[1]] != nil, Self.calls[w[0]] == nil, Book.knownShape.search(w[0]) else { continue }
+            firsts[w[1], default: Tally()].add(w[0])
+        }
+        let men = Self.men(Set(firsts.values.flatMap(\.keys)), surnames: Set(could.keys), lines: lines)
+        for (surname, calls) in could {
+            let wife = calls[.wife] ?? 0, miss = calls[.miss] ?? 0
+            var family: Family
+            if (calls[.man] ?? 0) >= 2 || men[surname] == true {
+                family = Family(bare: .man)
+                if wife >= Self.fewest { family.apart.insert(.wife) }
+                if miss >= Self.fewest { family.apart.insert(.miss) }
+            } else if wife >= Self.fewest, miss >= Self.fewest {
+                // The surname alone is the one said most.
+                family = Family(bare: wife >= miss ? .wife : .miss)
+                family.apart = [.wife, .miss]
+            } else {
+                // One woman, called by her surname and by her title.
+                continue
+            }
+            family.titles = titles[surname] ?? []
+            isMan[surname] = family.bare == .man
+            for f in firsts[surname]?.keys ?? [] {
+                guard let man = men[f] else { continue }
+                isMan[f] = man
+                if !man, !family.women.contains(where: { Spelling.sameFirst($0, f) }) { family.women.append(f) }
+            }
+            families[surname] = family
+        }
+    }
+
+    typealias Book = StoryPeople.Book
+
+    /// Whether each of these names is a man's, by "his" and "her" after it in its sentence, and "Miss" before a first name. Only those it is
+    /// plain of. In ten novels every woman had "her" at least twice as often as "his", and no man did; "he" and "she" are as often someone else.
+    static func men(_ firsts: Set<String>, surnames: Set<String>, lines: [StoryNames.Line]) -> [String: Bool] {
+        let names = firsts.union(surnames)
+        if names.isEmpty { return [:] }
+        let rx = Rx(#"(?:\b([A-Z][a-z]+)\.? )?\b("# + names.sorted { $0.count != $1.count ? $0.count > $1.count : $0 < $1 }.map(Rx.escape).joined(separator: "|") + #")\b"#)
+        var he: [String: Int] = [:], she: [String: Int] = [:]
+        for l in lines {
+            let ns = l.text as NSString
+            for m in rx.re.matches(in: l.text, range: NSRange(location: 0, length: ns.length)) {
+                let name = ns.substring(with: m.range(at: 2)), title = m.range(at: 1).location == NSNotFound ? "" : ns.substring(with: m.range(at: 1))
+                if let c = calls[title] {
+                    // "Miss Jane" is a woman, but "Mrs. Lovell Mingott" has her husband's name, and "Mrs. Bennet" says nothing of who is called Bennet.
+                    if firsts.contains(name), title != "Mrs", title != "Madame" { if c == .man { he[name, default: 0] += 1 } else { she[name, default: 0] += 1 } }
+                    continue
+                }
+                let from = m.range.location + m.range.length
+                let rest = ns.substring(with: NSRange(location: from, length: min(90, ns.length - from)))
+                guard let p = pronoun.groups(rest).first?.first else { continue }
+                if p.hasPrefix("hi") { he[name, default: 0] += 1 } else { she[name, default: 0] += 1 }
+            }
+        }
+        var out: [String: Bool] = [:]
+        for n in names {
+            let h = he[n] ?? 0, s = she[n] ?? 0
+            if s >= 3, s >= 2 * h { out[n] = false } else if h >= 3, h >= s { out[n] = true }
+        }
+        return out
+    }
+
+    /// Whether one of these is a man and the other a woman of the same families.
+    func clash(_ a: [String], _ b: [String]) -> Bool {
+        if families.isEmpty { return false }
+        func men(_ names: [String]) -> Set<Bool> {
+            Set(names.compactMap { n in
+                let w = Spelling.words(n)
+                guard let first = w.first, let last = w.last else { return nil }
+                return w.count == 1 ? isMan[first] : families[last] != nil ? isMan[first] : nil
+            })
+        }
+        let x = men(a), y = men(b)
+        return !x.isEmpty && !y.isEmpty && x.isDisjoint(with: y)
+    }
+
+    /// Someone told apart by a title: how they are said, and in which lines.
+    struct Apart {
+        var surname: String, call: Call
+        var said: [(spelling: String, line: Int)] = []
+    }
+
+    /// Takes the titled uses of those told apart out of the names of each line.
+    func takeApart(lines: [StoryNames.Line], names: inout [[String]]) -> [Apart] {
+        if families.isEmpty { return [] }
+        var out: [String: [Call: Apart]] = [:]
+        for (i, l) in lines.enumerated() {
+            for g in Self.titled.groups(l.text) {
+                guard let family = families[g[1]], let c = Self.calls[g[0]], family.apart.contains(c) else { continue }
+                let spelling = g.joined(separator: " ")
+                out[g[1], default: [:]][c, default: Apart(surname: g[1], call: c)].said.append((spelling, i))
+                if let at = names[i].firstIndex(where: { let n = Spelling.clean($0); return n == g[1] || n == spelling }) { names[i].remove(at: at) }
+            }
+            // The tagger misses some: each use with his own title is his.
+            for (surname, uses) in Dictionary(grouping: titles(in: l.text), by: \.surname) {
+                let have = names[i].count { Spelling.words(Spelling.clean($0)).last == surname }
+                if have < uses.count { names[i] += Array(repeating: surname, count: uses.count - have) }
+            }
+        }
+        return out.sorted { $0.key < $1.key }.flatMap { _, calls in Call.allCases.compactMap { calls[$0] } }
+    }
+
+    /// Whose "Miss Quill" is, of the Quills. Nil for another name.
+    static func call(_ spelling: String, _ surname: String) -> Call? {
+        let w = Spelling.words(spelling)
+        return w.count == 2 && w[1] == surname ? calls[w[0]] : nil
+    }
+
+    /// How often each title is said before a surname that is his, line by line.
+    func titles(in line: String) -> [(surname: String, spelling: String)] {
+        Self.titled.groups(line).compactMap { g in
+            guard let family = families[g[1]], Self.calls[g[0]] == family.bare, !family.apart.contains(family.bare) else { return nil }
+            return (g[1], g.joined(separator: " "))
+        }
+    }
+}
+
+extension StoryPeople {
+    /// Those told apart by a title, put beside the others. The one woman of the family whose first name the book gives is
+    /// Miss Bennet, or Mrs. where there is no Miss, unless the two are said together.
+    static func addApart(_ clusters: inout [Cluster], _ apart: [(who: Families.Apart, chapters: Set<Int>)], families: Families, lines: [StoryNames.Line]) {
+        for (who, chapters) in apart {
+            let new = Cluster(sp: Tally(who.said.map { ($0.spelling, 1) }), chapters: chapters, times: who.said.map { lines[$0.line].start }, said: who.said.map(\.spelling))
+            let family = families.families[who.surname]!
+            if family.women.count == 1, who.call == .miss || !family.apart.contains(.miss), let first = family.women.first,
+               // A wife the book calls mostly by her title is as likely the mother of the one with a first name.
+               who.call == .miss || clusters.contains(where: { $0.sp[first] >= who.said.count }) {
+                let both = Rx(#"\b\#(who.said[0].spelling.split(separator: " ")[0])\.? \#(who.surname)\b[^.!?;]*\b\#(first)\b|\b\#(first)\b[^.!?;]*\b\#(who.said[0].spelling.split(separator: " ")[0])\.? \#(who.surname)\b"#)
+                let together = Set(who.said.map(\.line)).reduce(0) { $0 + both.count(lines[$1].text) }
+                if together < 2 || 20 * together < who.said.count, let her = clusters.first(where: { c in c.sp[first] > 0 && c.sp.keys.allSatisfy { !families.clash([$0], [first]) } }) {
+                    new.merge(into: her)
+                    continue
+                }
+            }
+            clusters.append(new)
+        }
+        // Of two women, one use of the title they are said most by stays as the surname, so what the listener fixed by it is found.
+        for (surname, family) in families.families where family.bare != .man && !clusters.contains(where: { $0.sp[surname] > 0 }) {
+            guard let c = clusters.first(where: { c in c.said.contains { Families.call($0, surname) == family.bare } }),
+                  let i = c.said.firstIndex(where: { Families.call($0, surname) == family.bare }) else { continue }
+            c.said[i] = surname
+            c.sp = Tally(c.said.map { ($0, 1) })
+        }
+        // "Mr Bennet" where the book says so, for whoever has the surname alone. One use stays as the surname,
+        // so what the listener fixed by it is found.
+        if families.families.isEmpty { return }
+        var titled: [Double: [(surname: String, spelling: String)]] = [:]
+        for l in lines { let t = families.titles(in: l.text); if !t.isEmpty { titled[l.start, default: []] += t } }
+        for c in clusters {
+            var kept: [String: Int] = [:]
+            for i in c.said.indices {
+                guard let at = titled[c.times[i]]?.firstIndex(where: { $0.surname == c.said[i] }), let title = titled[c.times[i]]?.remove(at: at) else { continue }
+                if c.sp[c.said[i]] - (kept[title.surname] ?? 0) <= 1 { continue }
+                kept[title.surname, default: 0] += 1
+                c.said[i] = title.spelling
+            }
+            if !kept.isEmpty { c.sp = Tally(c.said.map { ($0, 1) }) }
+        }
+    }
+}

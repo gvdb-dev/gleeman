@@ -733,7 +733,7 @@ public func justHeard(_ words: [TimedWord], people: [Person], shown: [Int: Strin
     for k in known {
         for i in k.person.kind == .person ? places(k.parts) : loose(k.parts) {
             taken.formUnion(i..<(i + k.parts.count))
-            let name = shown[k.person.id] ?? (k.person.typedName ? k.person.name : k.spelling), at = near[i].start
+            let name = shown[k.person.id] ?? (k.person.typedName ? k.person.name : writtenName(k.spelling)), at = near[i].start
             found.append(("\(k.person.id)", JustHeard(name: name, spelling: k.spelling, text: sentence(at), known: true, at: at, kind: k.person.kind)))
         }
     }

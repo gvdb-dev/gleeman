@@ -200,6 +200,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
 
     /// With a place or a thing of a map made elsewhere found by the spelling the listener already keeps it by: "harbour" for "The harbour".
     func adopted(_ people: [Person]) -> [Person] {
+        let people = titled(people)
         guard !kinds.isEmpty, people.contains(where: { $0.madeKind != nil }) else { return people }
         var out = people
         let have = Set(people.flatMap(\.spellings.keys))
@@ -211,6 +212,21 @@ public struct CastEdits: Codable, Equatable, Sendable {
             out[i].spellings[new] = out[i].spellings.removeValue(forKey: old)
             out[i].mentionSpellings = out[i].mentionSpellings.map { $0 == old ? new : $0 }
             for j in out[i].madeNames.indices where out[i].madeNames[j].spelling == old { out[i].madeNames[j].spelling = new }
+        }
+        return out
+    }
+
+    /// With "Mrs Bennet" of the story spelled as the listener kept her, "Mrs. Bennet", so she is not there twice.
+    private func titled(_ people: [Person]) -> [Person] {
+        let mine = Set((kept.map(\.spelling) + lines.compactMap(\.to) + known).filter { $0.contains(". ") })
+        guard !mine.isEmpty else { return people }
+        var out = people
+        let have = Set(people.flatMap(\.spellings.keys))
+        for name in mine.subtracting(have).sorted() {
+            let old = name.replacingOccurrences(of: ". ", with: " ")
+            guard let i = out.firstIndex(where: { $0.spellings[old] != nil }) else { continue }
+            out[i].spellings[name] = out[i].spellings.removeValue(forKey: old)
+            out[i].mentionSpellings = out[i].mentionSpellings.map { $0 == old ? name : $0 }
         }
         return out
     }

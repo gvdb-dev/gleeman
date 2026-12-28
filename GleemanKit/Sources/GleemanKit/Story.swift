@@ -56,8 +56,9 @@ public struct Story: Codable, Equatable, Sendable {
     static let sceneGap = 2.5
 
     /// How the story was made. A story file from an older way is made again: version 2 keeps the spelling of each mention,
-    /// version 3 counts every use of a name and keeps the moment each is said.
-    public static let currentVersion = 3
+    /// version 3 counts every use of a name and keeps the moment each is said,
+    /// version 4 tells a family with one surname apart.
+    public static let currentVersion = 4
     public var version: Int
     public var people: [Person]
     public var scenes: [Scene]

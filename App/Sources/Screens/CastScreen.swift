@@ -911,7 +911,7 @@ private struct SplitSheet: View {
                                     .overlay(Circle().stroke(on ? Theme.ink : Color.secondary.opacity(0.5), lineWidth: 2))
                                     .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(s.spelling).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
+                                    Text(writtenName(s.spelling)).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
                                     Text(span(s.first, s.last)).font(.system(size: 12.5)).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 6)
