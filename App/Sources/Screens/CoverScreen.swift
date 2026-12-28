@@ -149,6 +149,8 @@ struct CoverScreen: View {
                             .transition(.scale(scale: 0.9, anchor: menu == .speed ? .bottomLeading : menu == .sleep ? .bottomTrailing : .bottom).combined(with: .opacity))
                         }
                     }
+                    // On its way out it takes no touches: a quick tap on the next button is that button's.
+                    .allowsHitTesting(menu != nil)
                     // VoiceOver stays in the menu until it is closed: by a choice, by Close, or by its two-finger scrub.
                     .accessibilityElement(children: .contain).accessibilityAddTraits(menu == nil ? [] : .isModal)
                     .accessibilityAction(.escape) { menu = nil }
