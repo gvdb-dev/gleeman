@@ -103,7 +103,9 @@ struct SettingsScreen: View {
                     ("Keep the books I am listening to", AnyView(toggle("Keep the books I am listening to", $keepStarted).onChange(of: keepStarted) { tidy() }), "A linked book is copied to this iPhone when you start it."),
                     ("Free the space when I finish a book", AnyView(toggle("Free the space when I finish a book", $freeFinished).onChange(of: freeFinished) { tidy() }), "The book stays in your library and in its folder."),
                 ])
-                if shows("Advanced") || shows("Cover depth", "tilt motion") || shows("Show the tips again") || shows("Share the log") || (Self.developing && shows("Detailed log")) {
+                if shows("Advanced") || shows("Cover depth", "The cover moves a little as you tilt the iPhone. Off when Reduce Motion is on.")
+                    || shows("Show the tips again", "What a first mark, Read along and sending marks do, once more.")
+                    || shows("Share the log", "What the app did and when, for when something goes wrong. No book text.") || (Self.developing && shows("Detailed log")) {
                     VStack(spacing: 0) {
                         Button { withAnimation(.snappy) { advanced.toggle() } } label: {
                             HStack {

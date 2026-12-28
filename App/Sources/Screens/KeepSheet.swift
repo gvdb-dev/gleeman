@@ -133,7 +133,8 @@ struct KeepSheet: View {
 
     /// The sentence from a word before the name, so the name shows on one line.
     private func snippet(_ item: JustHeard) -> String {
-        guard let found = item.text.range(of: item.spelling, options: item.kind == .person ? [] : .caseInsensitive) else { return item.text }
+        // "Mrs Quill" is "Mrs. Quill" in the text.
+        guard let found = [item.spelling, writtenName(item.spelling)].lazy.compactMap({ item.text.range(of: $0, options: item.kind == .person ? [] : .caseInsensitive) }).first else { return item.text }
         let before = item.text[..<found.lowerBound].split(separator: " ")
         guard before.count > 2 else { return item.text }
         return "\u{2026}" + before.suffix(item.kind == .person ? 1 : 3).joined(separator: " ") + " " + item.text[found.lowerBound...]

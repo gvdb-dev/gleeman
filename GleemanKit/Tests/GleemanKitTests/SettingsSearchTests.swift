@@ -19,4 +19,10 @@ import Testing
         #expect(settingFound("", in: connect))
         #expect(settingFound("  ", in: connect))
     }
+
+    /// The keyboard types a curly apostrophe, or a straight one.
+    @Test func eitherApostropheFinds() {
+        #expect(settingFound("what\u{2019}s", in: ["What's new"]))
+        #expect(settingFound("what's", in: ["What\u{2019}s new"]))
+    }
 }

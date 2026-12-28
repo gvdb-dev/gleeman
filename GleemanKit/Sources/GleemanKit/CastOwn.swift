@@ -395,18 +395,27 @@ extension CastEdits {
             var moved: [Double] = [], holder: [String: Int?] = [:]
             for (t, s) in zip(fix.times, fix.said) {
                 if holder[s] == nil { holder[s] = .some(out.firstIndex { $0.spellings[s] != nil }) }
-                guard let i = holder[s] ?? nil else { continue }
                 // The nearest of that name. They are in order.
-                var m: Int?, k = Story.index(out[i].mentions, from: t - 0.6)
-                while k < out[i].mentions.count, out[i].mentions[k] < t + 0.6 {
-                    let far = abs(out[i].mentions[k] - t)
-                    if far < 0.6, out[i].mentionSpellings[k] == s, m.map({ far < abs(out[i].mentions[$0] - t) }) ?? true { m = k }
-                    k += 1
+                func near(_ i: Int, _ same: (String) -> Bool) -> Int? {
+                    var m: Int?, k = Story.index(out[i].mentions, from: t - 0.6)
+                    while k < out[i].mentions.count, out[i].mentions[k] < t + 0.6 {
+                        let far = abs(out[i].mentions[k] - t)
+                        if far < 0.6, same(out[i].mentionSpellings[k]), m.map({ far < abs(out[i].mentions[$0] - t) }) ?? true { m = k }
+                        k += 1
+                    }
+                    return m
                 }
-                guard let m else { continue }
+                var found = (holder[s] ?? nil).flatMap { i in near(i) { $0 == s }.map { (i, $0) } }
+                if found == nil, !s.contains(" ") {
+                    // "Bennet" when the line was put right, and since told apart as "Mrs Bennet".
+                    found = out.indices.lazy.compactMap { i in near(i) { Families.call($0.replacingOccurrences(of: ". ", with: " "), s) != nil }.map { (i, $0) } }.first
+                    // Hers already.
+                    if let to = fix.to, let i = found?.0, out[i].spellings[to] != nil { continue }
+                }
+                guard let (i, m) = found else { continue }
                 moved.append(out[i].mentions.remove(at: m))
-                out[i].mentionSpellings.remove(at: m)
-                out[i].spellings[s] = max(1, (out[i].spellings[s] ?? 1) - 1)
+                let was = out[i].mentionSpellings.remove(at: m)
+                out[i].spellings[was] = max(1, (out[i].spellings[was] ?? 1) - 1)
             }
             guard let to = fix.to, !moved.isEmpty, let i = out.firstIndex(where: { $0.spellings[to] != nil }) else { continue }
             for t in moved {
@@ -660,7 +669,7 @@ public func castFixes(_ who: Person, story: Story, listened: Listened, place: Do
         var text: String?
         switch fix {
         case .name(let s):
-            if mine.contains(s), let to = edits.names[s], who.name == to, !CastEdits.onlyArticle(s, to) { text = "Renamed to \(to)" }
+            if let to = edits.names[s], who.name == to, mine.contains(s) || mine.contains(to) || CastEdits.hers(s, to).map(mine.contains) == true, !CastEdits.onlyArticle(s, to) { text = "Renamed to \(to)" }
         case .merge(let g), .split(let g):
             // The whole map is made again without each: the newest of very many.
             guard weighed.contains(fix.key) else { continue }

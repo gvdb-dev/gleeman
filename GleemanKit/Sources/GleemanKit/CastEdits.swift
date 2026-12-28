@@ -110,10 +110,10 @@ public struct CastEdits: Codable, Equatable, Sendable {
         var out = people
         var nextID = (people.map(\.id).max() ?? 0) + 1
         for group in merged {
-            let spellings = Set(group)
+            let spellings = still(group, in: out)
             let holders = out.indices.filter { !spellings.isDisjoint(with: out[$0].spellings.keys) }
             guard holders.count >= 2,
-                  let target = group.lazy.compactMap({ s in holders.first { out[$0].spellings[s] != nil } }).first else { continue }
+                  let target = group.lazy.filter(spellings.contains).compactMap({ s in holders.first { out[$0].spellings[s] != nil } }).first else { continue }
             var joined = out[target]
             // The picked person's own spellings choose the name.
             joined.nameFrom = joined.nameFrom ?? Array(joined.spellings.keys)
@@ -146,7 +146,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
                 nextID += 1
             }
             person.nameFrom = nil
-            person.name = displayName(person.spellings)
+            person.name = Self.bookName(person)
             out = out.indices.filter { !gone.contains($0) }.map { out[$0] }
             out.append(person)
         }
@@ -162,7 +162,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
                 place.id = nextID
                 nextID += 1
                 place.nameFrom = nil
-                place.name = displayName(place.spellings)
+                place.name = Self.bookName(place)
                 out[i] = rest
                 out.append(place)
             }
@@ -172,13 +172,19 @@ public struct CastEdits: Codable, Equatable, Sendable {
             out[i].nameFrom = from.filter { out[i].spellings[$0] != nil }
         }
         out = finish(out)
+        var names = names
+        for (s, name) in self.names {
+            guard let her = Self.hers(s, name), let found = [her, name].first(where: { h in out.contains { $0.spellings[h] != nil && $0.spellings[s] == nil } }) else { continue }
+            names[s] = nil
+            if names[found] == nil { names[found] = name }
+        }
         for i in out.indices {
             out[i].kind = kind(of: out[i])
             if let name = first(out[i], "name", { names[$0] != nil }).flatMap({ names[$0] }) {
                 out[i].name = name
                 out[i].typedName = true
             } else if let from = out[i].nameFrom.map(Set.init) {
-                out[i].name = displayName(out[i].spellings.filter { from.contains($0.key) }, narrator: out[i].narrator)
+                out[i].name = Self.bookName(out[i], from: from)
             }
         }
         return out.enumerated().sorted { a, b in
@@ -226,7 +232,31 @@ public struct CastEdits: Codable, Equatable, Sendable {
             let old = name.replacingOccurrences(of: ". ", with: " ")
             guard let i = out.firstIndex(where: { $0.spellings[old] != nil }) else { continue }
             out[i].spellings[name] = out[i].spellings.removeValue(forKey: old)
+            // What is written about her by the story's spelling still finds her.
+            if names[old] != nil || notes[old] != nil || kinds[old] != nil || ties.contains(where: { $0.a == old || $0.b == old }) { out[i].spellings[old] = 0 }
             out[i].mentionSpellings = out[i].mentionSpellings.map { $0 == old ? name : $0 }
+        }
+        return out
+    }
+
+    /// What the book calls someone, by all their spellings or some of them.
+    static func bookName(_ p: Person, from: Set<String>? = nil) -> String {
+        displayName(p.spellings.filter { from?.contains($0.key) ?? true }, narrator: p.narrator, titled: p.titled, of: p.spellings)
+    }
+
+    /// The woman of the family a name typed for a surname alone is of: "Mrs Bennet" for "Mrs. Bennet", typed when all the family was "Bennet".
+    static func hers(_ surname: String, _ typed: String) -> String? {
+        let name = typed.replacingOccurrences(of: ". ", with: " ")
+        return Families.call(name, surname).map { $0 == .man ? nil : name } ?? nil
+    }
+
+    /// A join without the surname alone that one of them had when the join was made, where it has since been found to be someone else's.
+    /// The first is the one picked, and a join of two is of both.
+    private func still(_ group: [String], in people: [Person]) -> Set<String> {
+        var out = Set(group)
+        for s in group.dropFirst() where Spelling.words(s).count == 1 {
+            guard let his = people.firstIndex(where: { $0.spellings[s] != nil && $0.titled.keys.contains { Spelling.words($0).last == s } }), out.isDisjoint(with: people[his].spellings.keys.filter { $0 != s }) else { continue }
+            if people.indices.count(where: { $0 != his && !out.isDisjoint(with: people[$0].spellings.keys) }) >= 2 { out.remove(s) }
         }
         return out
     }
@@ -250,6 +280,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
         out.narrated = (a.narrated + b.narrated).sorted()
         out.sure = a.sure.union(b.sure)
         out.madeNames = a.madeNames + b.madeNames
+        out.titled.merge(b.titled, uniquingKeysWith: +)
         return out
     }
 
@@ -262,7 +293,10 @@ public struct CastEdits: Codable, Equatable, Sendable {
         part.kind = p.kind
         part.madeKind = p.madeKind
         part.madeNames = p.madeNames
+        func goes(_ titled: String) -> Bool { Spelling.words(titled).last.map(spellings.contains) ?? false }
+        part.titled = p.titled.filter { goes($0.key) }
         var rest = p
+        rest.titled = p.titled.filter { !goes($0.key) }
         rest.spellings = p.spellings.filter { !spellings.contains($0.key) }
         rest.mentions = []
         rest.mentionSpellings = []
@@ -287,7 +321,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
         rest.kept = p.kept.filter { !spellings.contains($0.spelling) }
         let from = (p.nameFrom ?? Array(p.spellings.keys)).filter { !spellings.contains($0) }, named = Set(from)
         rest.nameFrom = from.isEmpty ? nil : from
-        rest.name = displayName(rest.spellings.filter { named.isEmpty || named.contains($0.key) }, narrator: rest.narrator)
+        rest.name = Self.bookName(rest, from: named.isEmpty ? nil : named)
         return (part, rest)
     }
 
@@ -304,6 +338,7 @@ public struct CastEdits: Codable, Equatable, Sendable {
             if let r = replaced.removeValue(forKey: CastFix.name(s).key) { typed.merge(r.gone.names) { a, _ in a } }
             names[s] = nil
         }
+        for (s, old) in names { if let her = Self.hers(s, old), who.spellings[s] == nil, who.spellings[her] != nil || who.spellings[old] != nil { names[s] = nil } }
         guard !name.isEmpty, let lead = Self.lead(who) else { return names.merge(typed) { a, _ in a } }
         names[lead] = name
         when[CastFix.name(lead).key] = nil
@@ -629,7 +664,7 @@ func heardName(_ p: Person, _ said: [(t: Double, spelling: String)], book: CastB
     if p.kind != .person, let most = counts.max(by: { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key })?.key ?? CastEdits.ordered(p).first {
         return most.prefix(1).uppercased() + most.dropFirst()
     }
-    if !counts.isEmpty || (p.narrator && p.spellings.isEmpty) { return displayName(counts, narrator: p.narrator) }
+    if !counts.isEmpty || (p.narrator && p.spellings.isEmpty) { return displayName(counts, narrator: p.narrator, titled: p.titled, of: p.spellings) }
     let ordered = CastEdits.ordered(p)
     return ordered.first { Spelling.words($0).count == 1 } ?? ordered.first ?? p.name
 }

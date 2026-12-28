@@ -174,7 +174,13 @@ extension MadeMap {
             let all = zip(p.mentions, CastEdits.said(p)).filter { heard.has($0.0) && (!sure || known.count == 1 || !$0.1.isEmpty) }.map { (at: $0.0, name: $0.1.isEmpty ? lead : $0.1) }
             let at = known.lazy.compactMap({ holder[$0] }).first
             guard at != nil || finding else { continue }
-            let said = Dictionary(grouping: at == nil ? all : all.filter { $0.at > read }, by: \.name).mapValues { $0.map(\.at).sorted() }.sorted { $0.key < $1.key }
+            // A map from before families were told apart has her uses as the surname's: those are not said twice.
+            func there(_ use: (at: Double, name: String)) -> Bool {
+                guard let surname = Spelling.words(use.name).last, Families.call(use.name, surname) != nil, let i = holder[surname],
+                      let said = things.indices.contains(i) ? things[i].names.first(where: { $0.name == surname })?.said : nil else { return false }
+                return Story.first(said, from: use.at - 0.6, to: use.at + 0.6) != nil
+            }
+            let said = Dictionary(grouping: at == nil ? all.filter { !there($0) } : all.filter { $0.at > read }, by: \.name).mapValues { $0.map(\.at).sorted() }.sorted { $0.key < $1.key }
             guard !said.isEmpty else { continue }
             let i = at ?? out.things.count
             if at == nil { out.things.append(Thing(kind: MapKind.person.rawValue, names: [])) }

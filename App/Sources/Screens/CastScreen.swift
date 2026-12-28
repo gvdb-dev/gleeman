@@ -902,7 +902,7 @@ private struct SplitSheet: View {
                     HStack(spacing: 12) {
                         Button {
                             if on { ticked.remove(s.spelling) } else { ticked.insert(s.spelling) }
-                            if !typed { name = ticked.max { $0.count != $1.count ? $0.count < $1.count : $0 > $1 } ?? "" }
+                            if !typed { name = ticked.max { $0.count != $1.count ? $0.count < $1.count : $0 > $1 }.map(writtenName) ?? "" }
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(on ? Theme.ground : .clear)

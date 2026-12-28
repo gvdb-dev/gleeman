@@ -4,15 +4,15 @@ import Testing
 
 /// Families with one surname, told apart by how the book calls them. Made-up lines only.
 struct StoryFamiliesTests {
-    /// Each line is 1 s long with 1.5 s between starts. `names` are what the tagger finds, with "|place" for a place.
+    /// Each line is 1 s long with 1.5 s between starts. `names` are what the tagger finds, with "|place" for a place and "|organisation" for one.
     private func people(_ lines: [(text: String, names: [String])]) -> [Person] {
         var hits: [NameHit] = [], out: [StoryNames.Line] = []
         for (i, l) in lines.enumerated() {
             let t = Double(i) * 1.5
             out.append((l.text, t, t + 1))
             for n in l.names {
-                let place = n.hasSuffix("|place")
-                hits.append(NameHit(name: place ? String(n.dropLast(6)) : n, at: t, kind: place ? .place : .person))
+                let parts = n.split(separator: "|")
+                hits.append(NameHit(name: String(parts[0]), at: t, kind: parts.count == 1 ? .person : parts[1] == "place" ? .place : .organisation))
             }
         }
         return StoryPeople.people(hits: hits, lines: out, chapters: [Chapter(title: "Chapter 1.", start: 0)])
@@ -37,13 +37,125 @@ struct StoryFamiliesTests {
         #expect(named(people(lines)) == ["Mr. Quill": 7, "Mrs. Quill": 8])
     }
 
-    /// What a listener fixed was kept by "Quill": someone still answers to it, whatever the book calls him.
+    /// What a listener fixed was kept by "Quill": he answers to it at every use, whatever the book calls him.
     @Test func theSurnameAloneStaysWithTheMan() {
         let man = people(quills).first { $0.name == "Mr. Quill" }
-        #expect(man?.spellings == ["Quill": 1, "Mr Quill": 5])
+        #expect(man?.spellings == ["Quill": 6])
+        #expect(man?.titled == ["Mr Quill": 6])
         var e = CastEdits()
         e.names["Quill"] = "The Quills"
         #expect(e.apply(to: people(quills)).map(\.name).sorted() == ["Miss Quill", "Mrs. Quill", "The Quills"])
+    }
+
+    // MARK: Fixes made before families were told apart
+
+    @Test func aManTakenOutStaysOut() {
+        var e = CastEdits()
+        e.hidden = [["Quill"]]
+        #expect(named(e.apply(to: people(quills))) == ["Mrs. Quill": 5, "Miss Quill": 4])
+    }
+
+    @Test func aManTakenApartIsThereOnce() {
+        var e = CastEdits()
+        e.split = [["Quill"]]
+        #expect(named(e.apply(to: people(quills))) == ["Mr. Quill": 6, "Mrs. Quill": 5, "Miss Quill": 4])
+    }
+
+    /// The first line is his, the seventh hers. Both were "Quill" when they were put right.
+    @Test func linesPutRightStayRight() {
+        let nora = rep(8, "Then Nora said that her mind was made up.", "Nora") + rep(4, "Then Nora Quill said that her mind was made up.", "Nora Quill")
+            + rep(3, "Then Ada Quill said that her mind was made up.", "Ada Quill")
+        var e = CastEdits()
+        e.lines = [CastLineFix(times: [0], said: ["Quill"], to: "Nora", kept: []), CastLineFix(times: [6 * 1.5 + 0.3], said: ["Quill"], to: "Nora", kept: [])]
+        let after = named(e.apply(to: people(quills + nora)))
+        #expect(after["Mr. Quill"] == 5 && after["Mrs. Quill"] == 4 && after["Nora Quill"] == 14)
+        // Given to her then, she has it now.
+        e.lines = [CastLineFix(times: [6 * 1.5 + 0.3], said: ["Quill"], to: "Mrs. Quill", kept: [])]
+        #expect(named(e.apply(to: people(quills)))["Mrs. Quill"] == 5)
+    }
+
+    /// "Quill" was called "Mrs Quill" when all of it was one person.
+    @Test func aNameTypedForHerIsHers() {
+        for typed in ["Mrs Quill", "Mrs. Quill"] {
+            var e = CastEdits()
+            e.names["Quill"] = typed
+            let after = e.apply(to: people(quills))
+            #expect(after.first { $0.spellings["Quill"] != nil }?.name == "Mr. Quill")
+            #expect(after.first { $0.spellings["Mrs Quill"] != nil }?.name == typed)
+            // Taking the name back takes it back.
+            e.rename(after.first { $0.spellings["Mrs Quill"] != nil }!, to: "")
+            #expect(e.names.isEmpty)
+        }
+    }
+
+    /// Nora had her father's uses when Nonie was joined to her.
+    @Test func aJoinDoesNotBringTheFather() {
+        let girls = rep(8, "Then Nora said that her mind was made up.", "Nora") + rep(4, "Then Nora Quill said that her mind was made up.", "Nora Quill")
+            + rep(3, "Then Ada Quill said that her mind was made up.", "Ada Quill") + rep(5, "Then Bettina said that her mind was made up.", "Bettina")
+        var e = CastEdits()
+        e.merged = [["Nora", "Quill", "Nora Quill", "Bettina"]]
+        let after = named(e.apply(to: people(quills + girls)))
+        #expect(after["Mr. Quill"] == 6 && after["Nora Quill"] == 17)
+        // One who is him is still joined to him.
+        e.merged = [["Bettina", "Quill"]]
+        #expect(e.apply(to: people(quills + girls)).first { $0.spellings["Bettina"] != nil }?.mentions.count == 11)
+    }
+
+    /// Named while she was "Mrs Quill", then kept by hand as "Mrs. Quill".
+    @Test func aNameAndANoteOutliveKeepingHer() {
+        var e = CastEdits()
+        e.names["Mrs Quill"] = "Mother"
+        e.notes["Mrs Quill"] = "Asks a lot"
+        e.kept = [CastKept(at: 9, spelling: "Mrs. Quill")]
+        let her = e.apply(to: people(quills)).filter { $0.name == "Mother" }
+        #expect(her.count == 1)
+        #expect(her.first.flatMap(e.note) == "Asks a lot")
+    }
+
+    @Test func aStoryKeepsWhatHeIsCalled() throws {
+        let man = try #require(people(quills).first { $0.name == "Mr. Quill" })
+        let read = try JSONDecoder().decode(Person.self, from: JSONEncoder().encode(man))
+        #expect(read == man)
+        #expect(heardName(read, [(0, "Quill")]) == "Mr. Quill")
+    }
+
+    /// A map made before families were told apart has his wife's uses as his. What this app finds adds her for what came after.
+    @Test func herUsesAreNotCountedTwiceInAMapFromBefore() {
+        var old = MadeMap()
+        old.things = [.init(kind: "person", names: [.init(name: "Quill", proper: true, told: .init(places: [0]), said: [0, 1.5, 9.3, 10.8])])]
+        let all = people(quills), own = Story(people: all, scenes: [], links: [], kind: .on, madeFrom: 0, music: false)
+        let made = old.extended(by: own, after: 11, heard: Heard(stretches: [0...100], place: 100), finding: true)
+        #expect(all.first { $0.name == "Mrs. Quill" }?.mentions == [9, 10.5, 12, 13.5, 15])
+        #expect(made.things.flatMap(\.names).first { $0.name == "Mrs Quill" }?.said == [12, 13.5, 15])
+    }
+
+    // MARK: Who is there
+
+    /// The tagger calls her an organisation, and the book gives her whole name.
+    @Test func aWholeNameOfTheFamilyIsSomeone() {
+        let nurse = (0..<8).map { _ in (text: "They thought of Nanny Quill and her hat.", names: ["Nanny Quill|organisation"]) } + rep(3, "They thought of Nanny Quill and her hat.", "Nanny Quill")
+            + rep(3, "They thought of Nanny and her hat.", "Nanny|organisation")
+        #expect(named(people(quills.prefix(11) + nurse)) == ["Mr. Quill": 6, "Mrs. Quill": 5, "Nanny Quill": 14])
+    }
+
+    @Test func aDoubleSurnameIsNotTheFirstHalf() {
+        for name in ["Quill-Brann", "Quill de Brann", "Quill von Brann"] {
+            #expect(Families.titled.groups("Then Mrs. \(name) said no.").isEmpty)
+        }
+        #expect(Families.titled.groups("Then Mrs. Quill - who knew - said no.").count == 1)
+    }
+
+    /// Words with no pause in them are one line.
+    @Test func aLongLineIsQuick() {
+        let n = 12_000
+        let text = String(repeating: "Then Mr. Quill asked Mrs. Quill and she said no. ", count: n)
+        var names = [Array(repeating: "Nora", count: n) + Array(repeating: "Quill", count: 2 * n)]
+        let lines: [StoryNames.Line] = [(text, 0, 1)]
+        let families = Families(lines: lines, names: names)
+        let start = ContinuousClock.now
+        let apart = families.takeApart(lines: lines, names: &names)
+        #expect(apart.first?.said.count == n && names[0].count == 2 * n)
+        #expect(ContinuousClock.now - start < .seconds(3))
     }
 
     @Test func aDaughterWithHerFirstNameIsNotHerFather() {

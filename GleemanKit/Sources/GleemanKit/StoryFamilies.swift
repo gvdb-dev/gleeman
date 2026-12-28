@@ -1,8 +1,8 @@
 import Foundation
 
 /// Families: people who share a surname, told apart by the title the book gives them. "Mr. Bennet", "Mrs. Bennet" and
-/// "Miss Bennet" are three. The surname alone stays with the man where there is one, as books use it, and so does whatever
-/// the listener fixed by it.
+/// "Miss Bennet" are three. The surname alone stays with the man where there is one, as books use it, and every use of his is kept
+/// by it, so whatever the listener fixed by it is still his.
 struct Families {
     enum Call: CaseIterable { case man, wife, miss }
 
@@ -19,8 +19,8 @@ struct Families {
 
     static let calls: [String: Call] = ["Mr": .man, "Mister": .man, "Sir": .man, "Lord": .man, "Monsieur": .man,
                                         "Mrs": .wife, "Missus": .wife, "Lady": .wife, "Madame": .wife, "Miss": .miss, "Mademoiselle": .miss]
-    /// "Miss Bennet", and not the start of "Miss Elizabeth Bennet".
-    static let titled = Rx(#"\b("# + calls.keys.sorted { $0.count > $1.count }.joined(separator: "|") + #")\.? ([A-Z][A-Za-z]{2,})\b(?! [A-Z][a-z])"#)
+    /// "Miss Bennet", and not the start of "Miss Elizabeth Bennet", "Miss Bennet-Hill" or "Miss Bennet de Hill".
+    static let titled = Rx(#"\b("# + calls.keys.sorted { $0.count > $1.count }.joined(separator: "|") + #")\.? ([A-Z][A-Za-z]{2,})\b(?! [A-Z][a-z]|-[A-Za-z]| (?:de|della|del|der|den|di|du|la|le|van|von)\b)"#)
     /// A name, with what is said after it in its sentence.
     static let pronoun = Rx(#"^[^.!?;"\u201C\u201D]{0,70}?\b(his|himself|her|hers|herself)\b"#)
     /// A title said this often is someone. Under it, it can be a slip of the ear.
@@ -55,7 +55,8 @@ struct Families {
             firsts[w[1], default: Tally()].add(w[0])
         }
         let men = Self.men(Set(firsts.values.flatMap(\.keys)), surnames: Set(could.keys), lines: lines)
-        for (surname, calls) in could {
+        // In order, since a name can be a first name in one family and the surname of another.
+        for (surname, calls) in could.sorted(by: { $0.key < $1.key }) {
             let wife = calls[.wife] ?? 0, miss = calls[.miss] ?? 0
             var family: Family
             if (calls[.man] ?? 0) >= 2 || men[surname] == true {
@@ -138,16 +139,34 @@ struct Families {
         if families.isEmpty { return [] }
         var out: [String: [Call: Apart]] = [:]
         for (i, l) in lines.enumerated() {
-            for g in Self.titled.groups(l.text) {
-                guard let family = families[g[1]], let c = Self.calls[g[0]], family.apart.contains(c) else { continue }
-                let spelling = g.joined(separator: " ")
-                out[g[1], default: [:]][c, default: Apart(surname: g[1], call: c)].said.append((spelling, i))
-                if let at = names[i].firstIndex(where: { let n = Spelling.clean($0); return n == g[1] || n == spelling }) { names[i].remove(at: at) }
+            let titles = Self.titled.groups(l.text)
+            if titles.isEmpty { continue }
+            // Words with no pause in them are one long line: its names are looked through once.
+            var at: [String: [Int]] = [:], have: [String: Int] = [:], gone = Set<Int>()
+            for (k, n) in names[i].enumerated().reversed() {
+                let clean = Spelling.clean(n)
+                at[clean, default: []].append(k)
+                if let last = Spelling.words(clean).last { have[last, default: 0] += 1 }
             }
+            var his: [String: Int] = [:]
+            for g in titles {
+                guard let family = families[g[1]], let c = Self.calls[g[0]] else { continue }
+                if family.apart.contains(c) {
+                    let spelling = g.joined(separator: " ")
+                    out[g[1], default: [:]][c, default: Apart(surname: g[1], call: c)].said.append((spelling, i))
+                    let bare = at[g[1]]?.last ?? .max, full = at[spelling]?.last ?? .max
+                    if min(bare, full) == .max { continue }
+                    at[bare < full ? g[1] : spelling]?.removeLast()
+                    gone.insert(min(bare, full))
+                    have[g[1], default: 0] -= 1
+                } else if c == family.bare {
+                    his[g[1], default: 0] += 1
+                }
+            }
+            if !gone.isEmpty { names[i] = names[i].indices.filter { !gone.contains($0) }.map { names[i][$0] } }
             // The tagger misses some: each use with his own title is his.
-            for (surname, uses) in Dictionary(grouping: titles(in: l.text), by: \.surname) {
-                let have = names[i].count { Spelling.words(Spelling.clean($0)).last == surname }
-                if have < uses.count { names[i] += Array(repeating: surname, count: uses.count - have) }
+            for (surname, uses) in his.sorted(by: { $0.key < $1.key }) where uses > have[surname, default: 0] {
+                names[i] += Array(repeating: surname, count: uses - have[surname, default: 0])
             }
         }
         return out.sorted { $0.key < $1.key }.flatMap { _, calls in Call.allCases.compactMap { calls[$0] } }
@@ -187,27 +206,35 @@ extension StoryPeople {
             }
             clusters.append(new)
         }
-        // Of two women, one use of the title they are said most by stays as the surname, so what the listener fixed by it is found.
+        // Of two women, the one who is mostly meant by the surname has it, where nobody else does.
         for (surname, family) in families.families where family.bare != .man && !clusters.contains(where: { $0.sp[surname] > 0 }) {
-            guard let c = clusters.first(where: { c in c.said.contains { Families.call($0, surname) == family.bare } }),
-                  let i = c.said.firstIndex(where: { Families.call($0, surname) == family.bare }) else { continue }
-            c.said[i] = surname
+            guard let c = clusters.first(where: { c in c.said.contains { Families.call($0, surname) == family.bare } }) else { continue }
+            for i in c.said.indices where Families.call(c.said[i], surname) == family.bare {
+                c.titled[c.said[i], default: 0] += 1
+                c.said[i] = surname
+            }
             c.sp = Tally(c.said.map { ($0, 1) })
         }
-        // "Mr Bennet" where the book says so, for whoever has the surname alone. One use stays as the surname,
-        // so what the listener fixed by it is found.
+        // How often he is "Mr Bennet".
         if families.families.isEmpty { return }
-        var titled: [Double: [(surname: String, spelling: String)]] = [:]
-        for l in lines { let t = families.titles(in: l.text); if !t.isEmpty { titled[l.start, default: []] += t } }
+        var titled: [Double: [String: [String]]] = [:]
+        for l in lines { for t in families.titles(in: l.text).reversed() { titled[l.start, default: [:]][t.surname, default: []].append(t.spelling) } }
         for c in clusters {
-            var kept: [String: Int] = [:]
             for i in c.said.indices {
-                guard let at = titled[c.times[i]]?.firstIndex(where: { $0.surname == c.said[i] }), let title = titled[c.times[i]]?.remove(at: at) else { continue }
-                if c.sp[c.said[i]] - (kept[title.surname] ?? 0) <= 1 { continue }
-                kept[title.surname, default: 0] += 1
-                c.said[i] = title.spelling
+                if let title = titled[c.times[i]]?[c.said[i]]?.popLast() { c.titled[title, default: 0] += 1 }
             }
-            if !kept.isEmpty { c.sp = Tally(c.said.map { ($0, 1) }) }
         }
+    }
+
+    /// These uses with those of a surname that have a title taken as said with it, by their share of all that person's.
+    static func called(_ sp: Tally, _ titled: [String: Int], of all: [String: Int]) -> Tally {
+        var with: [(String, Int)] = [], left = sp.counts
+        for (name, uses) in titled.sorted(by: { $0.key < $1.key }) {
+            guard let surname = Spelling.words(name).last, sp[surname] > 0 else { continue }
+            let n = min(left[surname] ?? 0, Int((Double(sp[surname]) * Double(uses) / Double(max(uses, all[surname] ?? 0, 1))).rounded()))
+            left[surname, default: 0] -= n
+            with.append((name, n))
+        }
+        return Tally((sp.items.map { ($0.0, left[$0.0] ?? 0) } + with).filter { $0.1 > 0 })
     }
 }
