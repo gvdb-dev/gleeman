@@ -157,12 +157,94 @@ struct StoryFamiliesTests {
         // Ticked by hand out of one person, both stay.
         e = CastEdits()
         e.split = [["Ada", "Nora Quill", "Quill"]]
-        #expect(e.carried(from: old, to: new).split == [["Ada", "Nora Quill"]])
+        let ticks = [one(1, ["Nora": 9, "Quill": 2, "Nora Quill": 4, "Ada": 3])]
+        #expect(e.carried(from: ticks, to: new).split == [["Ada", "Nora Quill"]])
         // Bettina is called so by two of them: taking the father out does not take her.
         let shared = [one(1, ["Bettina": 90]), one(2, ["Quill": 9, "Bettina": 2])]
         e = CastEdits()
         e.hidden = [["Quill", "Bettina"]]
         #expect(e.carried(from: shared, to: new).hidden == [["Quill"]])
+    }
+
+    /// Someone said at these times, by these spellings.
+    private func said(_ id: Int, _ uses: [(Double, String)]) -> Person {
+        var p = one(id, Dictionary(uses.map { ($0.1, 1) }, uniquingKeysWith: +))
+        (p.mentions, p.mentionSpellings) = (uses.map(\.0), uses.map(\.1))
+        return p
+    }
+
+    /// She was called Quill more than Nora when all the family was, and most of what was hers is still hers.
+    @Test func aFixIsCarriedByWhereTheyAreInTheBook() {
+        let old = [said(1, [(1, "Quill"), (2, "Quill"), (3, "Quill"), (4, "Nora"), (5, "Nora"), (6, "Nora Quill"), (7, "Quill"), (8, "Quill")]), said(2, [(20, "Bettina")])]
+        var father = said(1, [(1, "Quill"), (2, "Quill")])
+        father.titled = ["Mr Quill": 2]
+        let new = [father, said(2, [(4, "Nora"), (5, "Nora"), (6, "Nora Quill"), (6.5, "Miss Quill")]), said(3, [(20, "Bettina")])]
+        var e = CastEdits()
+        e.hidden = [["Quill", "Nora", "Nora Quill"]]
+        e.merged = [["Bettina", "Quill", "Nora", "Nora Quill"]]
+        let now = e.carried(from: old, to: new)
+        #expect(Set(now.hidden.joined()) == ["Nora", "Nora Quill", "Miss Quill"])
+        var hides = now
+        hides.merged = []
+        #expect(hides.apply(to: new).map(\.id).sorted() == [1, 3])
+        #expect(Set(now.merged.joined()) == ["Bettina", "Nora", "Nora Quill", "Miss Quill"])
+        #expect(now.carried(from: old, to: new) == now)
+        // Known only as "Miss Quill" now.
+        let sister = [father, said(2, [(3, "Miss Quill"), (7, "Miss Quill"), (8, "Miss Quill")])]
+        e = CastEdits()
+        e.hidden = [["Quill"]]
+        #expect(e.carried(from: [said(1, [(1, "Quill"), (3, "Quill"), (7, "Quill"), (8, "Quill")])], to: sister).hidden == [["Miss Quill"]])
+    }
+
+    /// "NORA QUILL" was read as Cole's by mistake, and is hers as well since: joining Cole does not bring her.
+    @Test func aSpellingSharedSinceBringsNobodyAlong() {
+        let old = [said(1, [(1, "Cole"), (2, "Cole"), (3, "NORA QUILL")]), said(2, [(20, "Bettina")]), said(3, [(30, "Nora"), (31, "Nora"), (32, "Nora")])]
+        let new = [old[0], old[1], said(3, [(30, "Nora"), (31, "Nora"), (32, "Nora"), (33, "NORA QUILL")])]
+        var e = CastEdits()
+        e.merge(old[0], into: old[1], people: old)
+        #expect(e.apply(to: new).count == 1)
+        #expect(Set(e.carried(from: old, to: new).apply(to: new).map(\.mentions.count)) == [4])
+        #expect(e.carried(from: old, to: new).apply(to: new).count == 2)
+    }
+
+    /// A name goes with who had it, never to who has the surname now, and one split off stays as it was chosen.
+    @Test func aNameIsCarriedToItsOwner() {
+        let old = [said(1, [(1, "Quill"), (2, "Quill"), (3, "Quill"), (4, "Nora"), (5, "Nora")]), said(2, [(20, "Bettina")])]
+        var father = said(1, [(1, "Quill")])
+        father.titled = ["Mr Quill": 1]
+        let new = [father, said(2, [(4, "Nora"), (5, "Nora")]), said(3, [(2, "Mrs Quill"), (3, "Mrs Quill")]), said(4, [(20, "Bettina")])]
+        var e = CastEdits()
+        e.rename(old[0], to: "Our girl")
+        #expect(e.names == ["Quill": "Our girl"])
+        // As many of hers are his wife's: the first of the two.
+        let named = e.carried(from: old, to: new)
+        #expect(named.names["Quill"] == nil)
+        #expect(named.names.values.sorted() == ["Our girl"])
+        e = CastEdits()
+        e.rename(old[0], to: "Mr. Quill")
+        #expect(e.carried(from: old, to: new) == e)
+        e = CastEdits()
+        e.split(["Quill"], from: old[0], named: "Papa", people: old)
+        #expect(e.carried(from: old, to: new) == e)
+        #expect(e.apply(to: new).first { $0.name == "Papa" }?.mentions == [1])
+    }
+
+    /// Two joins made on the old map, the second undone on the new: the first is still only hers.
+    @Test func undoingAfterwardsBringsBackWhatWasCarried() {
+        let old = [said(1, [(4, "Nora"), (5, "Nora"), (6, "Nora Quill"), (1, "Quill")]), said(2, [(20, "Bettina")]), said(3, [(30, "Cole")])]
+        var father = said(1, [(1, "Quill")])
+        father.titled = ["Mr Quill": 1]
+        let new = [father, said(2, [(4, "Nora"), (5, "Nora"), (6, "Nora Quill")]), said(3, [(20, "Bettina")]), said(4, [(30, "Cole")])]
+        var e = CastEdits()
+        for who in ["Bettina", "Cole"] {
+            let there = e.apply(to: old)
+            e.merge(there.first { $0.spellings[who] != nil }!, into: there.first { $0.spellings["Nora"] != nil }!, people: old)
+        }
+        var now = e.carried(from: old, to: new)
+        #expect(now.apply(to: new).map(\.mentions.count).sorted() == [1, 5])
+        now = now.without(now.fixes.last { if case .merge = $0 { true } else if case .split = $0 { true } else { false } }!)
+        #expect(now.apply(to: new).first { $0.spellings["Quill"] != nil }?.spellings == ["Quill": 1])
+        #expect(now.apply(to: new).map(\.mentions.count).sorted() == [1, 1, 4])
     }
 
     @Test func aMisterKeptByHandIsNotThereTwice() {

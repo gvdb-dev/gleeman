@@ -113,7 +113,7 @@ import UIKit
     var importProblem: (title: String, message: String)? { didSet { if importProblem != nil { rating.notThisVisit() } } }
     /// A map someone sent, opened and not yet answered.
     var openedMap: OpenedMap?
-    /// Goes up when a sent map is taken into use, maps are turned on or off, or the people of a book that was behind are found, so a
+    /// Goes up when a sent map is taken into use, maps are turned on or off, or the people of a book that was behind or had an old map are found, so a
     /// page showing a book reads it again.
     var mapsUsed = 0
     /// Whether book maps show at all: the switch in Settings.

@@ -408,7 +408,7 @@ extension CastEdits {
                 var found = holders[s]!.compactMap { i in near(i) { $0 == s }.map { (i, $0) } }.min { abs(out[$0.0].mentions[$0.1] - t) < abs(out[$1.0].mentions[$1.1] - t) }
                 if found == nil, !s.contains(" ") {
                     // "Bennet" when the line was put right, and since told apart as "Mrs Bennet", which is timed at the "Mrs.".
-                    found = out.indices.lazy.compactMap { i in near(i, before: 1.5) { Families.call($0.replacingOccurrences(of: ". ", with: " "), s) != nil }.map { (i, $0) } }.first
+                    found = out.indices.lazy.compactMap { i in near(i, before: 1) { Families.call($0.replacingOccurrences(of: ". ", with: " "), s) != nil }.map { (i, $0) } }.first
                     // Hers already.
                     if let to = fix.to, let i = found?.0, out[i].spellings[to] != nil { continue }
                 }

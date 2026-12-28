@@ -231,6 +231,8 @@ struct CastScreen: View {
             await reload()
             if let start, let load, member(start, in: load) != nil { trail = [.person(start)] }
         }
+        // Made again in a new way while it was open: a fix is never made on the old one.
+        .onChange(of: model.mapsUsed) { Task { await reload() } }
         .sheet(item: $sheet, onDismiss: { next?(); next = nil }) { which in
             if let load { sheetView(which, load).presentationDragIndicator(.visible) }
         }

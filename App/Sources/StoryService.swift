@@ -225,12 +225,21 @@ import GleemanKit
             story.madeOver = heard.made(chapters: chapters, duration: duration)
             return (story, spellings, changed)
         }.value
-        // Fixes made on a map of the old kind go to who they were made on, before that map goes.
-        if older, let was = old?.people {
-            let moves = await Task.detached { let edits = CastEdits.read(edited); return edits.carried(from: was, to: story.people) != edits }.value
+        // Fixes made on a map of the old kind go to who they were made on, before that map goes. Those made on a map from elsewhere
+        // are by its names, which stay as they are.
+        if older, let was = old?.people, await Task.detached(operation: { !MapDoor(book, folder: folder, map: edited).isMade }).value {
+            let moves = await Task.detached {
+                switch SavedFile.read(CastEdits.self, from: edited) {
+                case .kept(let edits): edits.carried(from: was, to: story.people) != edits
+                case .missing: false
+                case .unreadable: true
+                }
+            }.value
             if moves {
                 let kept = await CastLoad.change(model, book, ownOnly: true) { $0 = $0.carried(from: was, to: story.people) }
                 await model.log.write("map fixes carried", ["kept": String(kept)])
+                // The old map stays, and with it who they were made on, until this can be done.
+                guard kept else { return }
             }
         }
         let made = await Task.detached { Result { try story.write(to: storyURL) } }.value
@@ -255,8 +264,8 @@ import GleemanKit
                                                  "links": String(story.links.count), "kind": story.kind.rawValue, "music": String(story.music),
                                                  "epub spellings": String(spellings), "took": String(format: "%.1f", Date.now.timeIntervalSince(began))])
             // What shows the book was made before its people were found.
+            if wasBehind || older { model.mapsUsed += 1 }
             if wasBehind {
-                model.mapsUsed += 1
                 if let open = model.player.book, open.id == book.id { await model.comeback.prepare(model, open, again: true) }
             }
         case .failure(let error):
