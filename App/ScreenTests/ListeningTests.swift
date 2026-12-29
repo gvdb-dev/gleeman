@@ -49,6 +49,31 @@ import XCTest
         see(app.buttons["Sleep timer"], "the timer is off")
     }
 
+    /// Stop, until the listener chooses, and the choice outlives the app.
+    func testWhatHappensWhenABookEndsIsChosen() {
+        launchWithSample()
+        button("Settings").tap()
+        let row = app.buttons["When a book ends"].firstMatch
+        see(row, "the row")
+        if row.value as? String != "Stop" {
+            row.tap()
+            button("Stop").tap()
+        }
+        until("it stops") { row.value as? String == "Stop" }
+        row.tap()
+        see(app.buttons["Play the rest of the series"], "the choices")
+        picture("When a book ends")
+        button("Play everything").tap()
+        until("it plays everything") { row.value as? String == "Play everything" }
+        launchWithSample()
+        button("Settings").tap()
+        see(row, "the row again")
+        XCTAssertEqual(row.value as? String, "Play everything")
+        row.tap()
+        button("Stop").tap()
+        until("it stops again") { row.value as? String == "Stop" }
+    }
+
     func testAMarkIsKeptWithItsWordsAndOutlivesTheApp() {
         launchWithSample()
         openThePlayer()

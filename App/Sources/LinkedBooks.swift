@@ -346,7 +346,7 @@ extension Model {
     func tidyCopies() async {
         await refresh()
         let keeps = Settings.keepStarted, frees = Settings.freeFinished
-        let ahead = extensions.ahead.reduce(into: Set<UUID>()) { $0.formUnion($1(self)) }
+        let ahead = extensions.ahead.reduce(into: Set([playingOn.copied].compactMap { $0 })) { $0.formUnion($1(self)) }
         var freed = 0
         for book in books where book.link != nil && !fetching.contains(book.id) && library.hasAudio(book) {
             if Keeping.wants(book, started: (progress[book.id] ?? 0) > 0, open: player.holds(book.id), keepsStarted: keeps, freesFinished: frees, ahead: ahead.contains(book.id)) { continue }

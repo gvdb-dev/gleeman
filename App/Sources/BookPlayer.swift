@@ -61,7 +61,8 @@ enum SleepLength: Equatable {
     @ObservationIgnored var onWillJump: () -> Void = {}
     /// A play or play/pause press from headphones, the lock screen or the car. True when it was taken (Previously stopped),
     /// and the book is not started.
-    @ObservationIgnored var onRemotePlay: () -> Bool = { false }
+    /// Told whether it was Play, or the one button that is both.
+    @ObservationIgnored var onRemotePlay: (CountToNext.Press) -> Bool = { _ in false }
     /// When Previously last stopped or finished after being heard. A play within 10 minutes of it goes on from the place
     /// itself, without going back a little; it is used once.
     @ObservationIgnored var replayStopped: Date?
@@ -80,6 +81,13 @@ enum SleepLength: Equatable {
     @ObservationIgnored var onOpen: (Book?) -> Void = { _ in }
     /// A book played to its end.
     @ObservationIgnored var onFinish: (Book) -> Void = { _ in }
+    /// The open book has less than `PlayingOn.ahead` left. Told once each time it is opened.
+    @ObservationIgnored var onNearEnd: (Book) -> Void = { _ in }
+    @ObservationIgnored private var toldNearEnd = false
+    /// The next book, while it is counted down: the lock screen names it, and shows a pause button.
+    @ObservationIgnored var announces: Book? { didSet { if announces?.id != oldValue?.id { showNowPlaying() } } }
+    /// The book gone on to by itself, which keeps the sleep timer that is running.
+    @ObservationIgnored var goesOnTo: UUID?
 
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let places: PlaceStore
@@ -109,7 +117,7 @@ enum SleepLength: Equatable {
     @ObservationIgnored private var moves = 0
     @ObservationIgnored private var moving: Date?
     @ObservationIgnored private var stopped = Date.distantPast
-    @ObservationIgnored private var sleepStopped = Date.distantPast
+    @ObservationIgnored private(set) var sleepStopped = Date.distantPast
     @ObservationIgnored private var lastSleep: SleepLength?
     @ObservationIgnored private var artwork: MPMediaItemArtwork?
     @ObservationIgnored private static weak var current: BookPlayer?
@@ -250,7 +258,9 @@ enum SleepLength: Equatable {
         offerChanged()
         stretch = ListeningStretch()
         speed = book.speed ?? Settings.defaultSpeed
-        sleep(nil)
+        toldNearEnd = false
+        let goesOn = goesOnTo == book.id
+        if !goesOn { sleep(nil) }
         artwork = cover.map { Self.artwork(UIImage(cgImage: $0)) }
         guard let item = await item(for: book) else { wish.clear(); onOpen(book); return true }
         item.audioTimePitchAlgorithm = .timeDomain
@@ -267,7 +277,7 @@ enum SleepLength: Equatable {
         showNowPlaying()
         await log.write("book opened", ["place": String(Int(place))])
         onOpen(book)
-        if wish.taken(book.id) { play() }
+        if wish.taken(book.id) { play(byItself: goesOn) }
         return true
     }
 
@@ -652,6 +662,10 @@ enum SleepLength: Equatable {
             player.volume = Float(sleepVolume(secondsLeft: left))
             if left <= 0 { stopForSleep() }
         }
+        if !toldNearEnd, (book.duration - seconds) / speed < PlayingOn.ahead {
+            toldNearEnd = true
+            onNearEnd(book)
+        }
         if book.isOver(at: seconds) { finish() }
     }
 
@@ -709,6 +723,10 @@ enum SleepLength: Equatable {
             MPNowPlayingInfoPropertyDefaultPlaybackRate: speed,
         ]
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+        if let announces {
+            info = [MPMediaItemPropertyTitle: announces.title, MPMediaItemPropertyArtist: "Next, in a few seconds", MPMediaItemPropertyAlbumTitle: announces.author,
+                    MPMediaItemPropertyPlaybackDuration: PlayingOn.wait, MPNowPlayingInfoPropertyElapsedPlaybackTime: 0.0, MPNowPlayingInfoPropertyPlaybackRate: 1.0]
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
@@ -735,9 +753,9 @@ enum SleepLength: Equatable {
                 return .success
             }
         }
-        on(remote.playCommand, "play") { player, _ in if !player.onRemotePlay() { player.play() } }
+        on(remote.playCommand, "play") { player, _ in if !player.onRemotePlay(.play) { player.play() } }
         on(remote.pauseCommand, "pause") { player, _ in player.pause() }
-        on(remote.togglePlayPauseCommand, "toggle") { player, _ in if !player.onRemotePlay() { player.toggle() } }
+        on(remote.togglePlayPauseCommand, "toggle") { player, _ in if !player.onRemotePlay(.toggle) { player.toggle() } }
         on(remote.nextTrackCommand, "next") { $0.onNextTrack($1) }
         on(remote.previousTrackCommand, "previous") { player, _ in player.previousChapter() }
         on(remote.skipForwardCommand, "forward") { player, _ in player.skip(Settings.skipForward, why: "remote forward") }

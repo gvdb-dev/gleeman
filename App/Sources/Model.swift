@@ -44,6 +44,8 @@ import UIKit
     static let detailedLog = false
     #endif
     static var sleepDefault: Int { saved.integer(forKey: "sleepDefault") }
+    /// What happens when a book has played to its end.
+    static var whenBookEnds: WhenBookEnds { WhenBookEnds(saved: saved.string(forKey: "whenBookEnds")) }
     static var evenVolume: Bool { saved.bool(forKey: "evenVolume") }
     static var louder: Bool { saved.bool(forKey: "louder") }
     /// The size of the Mark button for a book with no choice of its own.
@@ -89,6 +91,7 @@ import UIKit
     let extensions = AppExtensions()
     @ObservationIgnored private(set) var marking: Marking!
     @ObservationIgnored private(set) var readAlong: ReadAlong!
+    @ObservationIgnored private(set) var playingOn: PlayingOn!
 
     private(set) var books: [Book] = []
     /// False until the library has been read once, so the empty screen is not shown by mistake.
@@ -246,6 +249,7 @@ import UIKit
         stats = Stats(folder: root)
         marking = Marking(model: self)
         readAlong = ReadAlong(model: self)
+        playingOn = PlayingOn(model: self)
         installExtensions(into: extensions)
         player.onItem = { [extensions] item, book in for prepare in extensions.onItem { await prepare(item, book) } }
     }
@@ -255,10 +259,12 @@ import UIKit
         clearOutbox()
         MarkIntent.run = { [weak self] source, pressed in await self?.marking.mark(from: source, pressed: pressed) ?? true }
         player.onWillPlay = { [weak self] in
+            self?.playingOn.forget()
             self?.previously.stop()
             MarkPlayer.quiet()
         }
         player.onWillPause = { [weak self] in
+            self?.playingOn.stay(why: "pause")
             self?.previously.stop()
             MarkPlayer.quiet()
         }
@@ -268,9 +274,11 @@ import UIKit
             return true
         }
         // A press while a mark or Previously is heard stops that, and does not start the book.
-        player.onRemotePlay = { MarkPlayer.quiet() || stopReplay() }
+        player.onRemotePlay = { [weak self] press in MarkPlayer.quiet() || stopReplay() || self?.playingOn.pressed(press) == true }
         player.onWillSkip = { MarkPlayer.quiet() || stopReplay() }
+        player.onNearEnd = { [weak self] in self?.playingOn.nearEnd($0) }
         player.onWillJump = { [weak self] in
+            self?.playingOn.stay(why: "moved")
             self?.previously.stop()
             MarkPlayer.giveWay()
         }
@@ -292,9 +300,11 @@ import UIKit
             self?.justFinished = book.id
             self?.rating.heardOut(book)
             self?.stats.flush()
+            self?.playingOn.finished(book)
         }
         player.onWillOpen = { [weak self] book in await self?.withChapters(book) ?? book }
         player.onOpen = { [weak self] book in
+            self?.playingOn.opened()
             // Joined or split, the open book is closed for a moment: its panel waits for what comes of it.
             if let self, book != nil || !remaking { Task { await self.activity.opened(book) } }
             Task { await self?.readAlong.opened(book) }
@@ -431,6 +441,7 @@ import UIKit
 
     /// Opens a book on the cover screen, without starting it.
     func open(_ book: Book) async {
+        playingOn.stay(why: "another book")
         player.chosen(book.id)
         asked = book.id
         guard let book = await ready(book), asked == book.id else { return }
@@ -445,6 +456,7 @@ import UIKit
 
     /// Starts a book from the library without opening it.
     func play(_ book: Book) async {
+        playingOn.stay(why: "another book")
         player.chosen(book.id)
         asked = book.id
         guard let book = await ready(book), asked == book.id else { return }
@@ -457,6 +469,7 @@ import UIKit
     /// Plays a stretch already heard, on Previously's playhead. A book that is not in the player is opened there first, at its place.
     func hear(_ book: Book, _ range: ClosedRange<Double>) {
         guard !isGone(book.id) else { return }
+        playingOn.stay(why: "previously")
         if player.book?.id == book.id { return previously.play(self, book, range) }
         asked = book.id
         Task {

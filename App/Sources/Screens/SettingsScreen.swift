@@ -12,6 +12,7 @@ struct SettingsScreen: View {
     @AppStorage("restartEarlier") private var restartEarlier = true
     @AppStorage("evenVolume") private var evenVolume = false
     @AppStorage("louder") private var louder = false
+    @AppStorage("whenBookEnds") private var whenBookEnds = WhenBookEnds.stop.rawValue
     @AppStorage("keepStarted") private var keepStarted = true
     @AppStorage("freeFinished") private var freeFinished = true
     @AppStorage("coverDepth") private var coverDepth = true
@@ -51,6 +52,7 @@ struct SettingsScreen: View {
                     ("Skip forward", AnyView(choice("Skip forward", $skipForward, lengths) { "\(Int($0)) s" }), "Hold either skip button to change chapter."),
                     ("Speed for new books", AnyView(choice("Speed for new books", $defaultSpeed, [0.8, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2]) { Words.speed($0) }), nil),
                     ("Sleep timer starts at", AnyView(choice("Sleep timer starts at", $sleepDefault, [5, 15, 30, 45, 60]) { "\($0) min" }), nil),
+                    ("When a book ends", AnyView(choice("When a book ends", $whenBookEnds, WhenBookEnds.allCases.map(\.rawValue), short: { WhenBookEnds(saved: $0).short }) { WhenBookEnds(saved: $0).name }), "The next one can start by itself."),
                     ("Sound for all books", AnyView(choice("Sound for all books", $allSound, SoundPreset.allCases.filter { $0 != .custom || allSound == .custom }) { $0.name }.onChange(of: allSound) {
                         guard allSound != Settings.sounds.all.preset else { return }
                         var sounds = Settings.sounds
@@ -256,7 +258,7 @@ struct SettingsScreen: View {
     }
 
     private var folderNote: String {
-        if model.folders.isEmpty { return "Their books stay where they are, such as iCloud Drive." }
+        if model.folders.isEmpty { return "Books stay in their folder. Gleeman copies one here when you start it." }
         if model.folders.count == 1, let only = model.folders.first { return only.inCloud == true ? "\(only.name), in iCloud Drive" : only.name }
         return model.folders.map(\.name).joined(separator: ", ")
     }
@@ -294,12 +296,12 @@ struct SettingsScreen: View {
         Toggle(name, isOn: value).labelsHidden().tint(Color.primary.opacity(0.85))
     }
 
-    private func choice<Value: Hashable>(_ title: String, _ value: Binding<Value>, _ options: [Value], _ name: @escaping (Value) -> String) -> some View {
+    private func choice<Value: Hashable>(_ title: String, _ value: Binding<Value>, _ options: [Value], short: ((Value) -> String)? = nil, _ name: @escaping (Value) -> String) -> some View {
         Menu {
             Picker(title, selection: value) { ForEach(options, id: \.self) { Text(name($0)).tag($0) } }
         } label: {
             HStack(spacing: 4) {
-                Text(name(value.wrappedValue)).monospacedDigit()
+                Text((short ?? name)(value.wrappedValue)).monospacedDigit()
                 Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
             }
             .foregroundStyle(.secondary).font(.system(size: 17))
