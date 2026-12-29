@@ -696,7 +696,7 @@ struct CastScreen: View {
                 right()
             }
             .padding(.top, 4).padding(.bottom, 8)
-            Text(title).font(.system(size: 25, weight: .bold)).tracking(-0.4).lineLimit(2)
+            Text(title).font(.system(size: 25, weight: .bold)).tracking(-0.4).lineLimit(2).accessibilityAddTraits(.isHeader)
             Text(sub).font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit().lineLimit(lines).padding(.top, 2).padding(.bottom, 6)
         }
         .padding(.horizontal, 22).padding(.top, 22)
@@ -730,7 +730,7 @@ func castPlaceWords(_ place: Double, in book: Book) -> String {
 func scenes(_ n: Int) -> String { n == 1 ? "1 scene" : "\(n) scenes" }
 
 func castHeading(_ text: String) -> some View {
-    Text(text).font(.system(size: 12.5, weight: .semibold)).tracking(1).textCase(.uppercase).foregroundStyle(.secondary).padding(.bottom, 4)
+    Text(text).font(.system(size: 12.5, weight: .semibold)).tracking(1).textCase(.uppercase).foregroundStyle(.secondary).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
 }
 
 func capsule(_ title: String, icon: String? = nil, _ action: @escaping () -> Void) -> some View {

@@ -41,7 +41,7 @@ struct ReadAlongTip: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Read along").font(.system(size: 24, weight: .bold)).tracking(-0.4).padding(.top, 26)
+            Text("Read along").font(.system(size: 24, weight: .bold)).tracking(-0.4).padding(.top, 26).accessibilityAddTraits(.isHeader)
             Text("The words follow the voice, the one being spoken lit up.")
                 .font(.system(size: 15)).foregroundStyle(.secondary).padding(.top, 6).padding(.bottom, 16)
             TipLine(symbol: "iphone", text: Text("The text comes from the audio, on this iPhone. \(Text("Nothing leaves it.").fontWeight(.semibold))"))
@@ -67,7 +67,7 @@ struct SendTip: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Your marks go anywhere").font(.system(size: 24, weight: .bold)).tracking(-0.4).padding(.top, 26)
+            Text("Your marks go anywhere").font(.system(size: 24, weight: .bold)).tracking(-0.4).padding(.top, 26).accessibilityAddTraits(.isHeader)
             Text("Each mark\u{2019}s words, your note, the book, the chapter and the time, in the form you pick.")
                 .font(.system(size: 15)).foregroundStyle(.secondary).padding(.top, 6).padding(.bottom, 16)
             TipLine(symbol: "text.document", text: Text("\(Text("Markdown").fontWeight(.semibold)) for Obsidian, Notes, Bear or Day One."))

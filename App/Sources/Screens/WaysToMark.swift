@@ -27,7 +27,7 @@ struct WaysToMark: View {
         .sheet(isPresented: $all) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Ways to mark").font(.system(size: 22, weight: .bold)).tracking(-0.4)
+                    Text("Ways to mark").font(.system(size: 22, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
                     WaysToMark(model: model)
                 }
                 .padding(22)

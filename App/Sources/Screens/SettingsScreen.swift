@@ -180,7 +180,7 @@ struct SettingsScreen: View {
         // The title and Done stay put while the page scrolls, so the way out is always in reach.
         .safeAreaInset(edge: .top, spacing: 0) {
             HStack {
-                Text("Settings").font(.system(size: 34, weight: .bold)).tracking(-0.8)
+                Text("Settings").font(.system(size: 34, weight: .bold)).tracking(-0.8).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Done") { dismiss() }.font(.system(size: 16, weight: .semibold)).padding(.horizontal, 16).frame(height: 44)
                     .background(Theme.field, in: .capsule).foregroundStyle(Color.primary)
@@ -208,7 +208,7 @@ struct SettingsScreen: View {
     private func shows(_ words: String?...) -> Bool { settingFound(query, in: words) }
 
     private func label(_ text: String) -> some View {
-        Text(text.uppercased()).font(.system(size: 13, weight: .semibold)).kerning(1).foregroundStyle(.secondary).padding(.leading, 14).padding(.bottom, 8)
+        Text(text.uppercased()).font(.system(size: 13, weight: .semibold)).kerning(1).foregroundStyle(.secondary).padding(.leading, 14).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder private func group(_ name: String, _ rows: [(String, AnyView, String?)], pro: Set<String> = [], finds: [String?] = []) -> some View {

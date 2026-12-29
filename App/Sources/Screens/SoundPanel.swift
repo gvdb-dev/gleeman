@@ -16,7 +16,7 @@ struct SoundPanel: View {
             if custom, let sliders {
                 sliders(model) { custom = false }
             } else {
-                Text("Sound").font(.system(size: 22, weight: .bold)).padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 10)
+                Text("Sound").font(.system(size: 22, weight: .bold)).padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 10).accessibilityAddTraits(.isHeader)
                 let suggested = player.book?.suggested?.preset
                 ForEach(SoundPreset.allCases.filter { $0 != .custom || sliders != nil || player.sound.preset == .custom || suggested == .custom }, id: \.self) { preset in
                     row(preset, on: player.sound.preset == preset, opens: preset == .custom && sliders != nil, suggested: suggested == preset)
@@ -33,7 +33,6 @@ struct SoundPanel: View {
         .frame(maxWidth: .infinity)
         .background(.ultraThinMaterial.opacity(0.98), in: .rect(cornerRadius: 28))
         .environment(\.colorScheme, .dark)
-        .accessibilityAddTraits(.isModal)
         .onAppear {
             custom = false
             scope = model.player.soundScope == .all ? .book : model.player.soundScope

@@ -153,7 +153,7 @@ struct ListeningScreen: View {
                 }
                 Spacer(minLength: 0)
             }
-            StatsBars(bars: p.bars, current: current, goal: goal > 0 ? goal / length : nil, labels: labels(p, month: month), height: 130, gap: month ? 3 : 10)
+            StatsBars(bars: p.bars, current: current, goal: goal > 0 ? goal / length : nil, labels: labels(p, month: month), height: 130, gap: month ? 3 : 10, spoken: spoken(p, month: month))
             Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
             QuillSays(mood: .hello, line: month ? stats.weekFact(p.total, at: p.start, period: "this month") : stats.weekFact(p.total))
         }
@@ -170,7 +170,7 @@ struct ListeningScreen: View {
             FigureTile(figure: Words.span(p.average), label: "a day, on average")
         }
         if !p.books.isEmpty {
-            Text(month ? "Books this month" : "Books this week").font(.system(size: 20, weight: .bold)).padding(.top, 26).padding(.bottom, 6)
+            Text(month ? "Books this month" : "Books this week").font(.system(size: 20, weight: .bold)).padding(.top, 26).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
             ForEach(p.books, id: \.book) { entry in bookRow(entry.book, entry.seconds, in: interval) }
         }
     }
@@ -226,7 +226,7 @@ struct ListeningScreen: View {
                     .frame(height: 8).padding(.top, 14)
                 }
             }
-            StatsBars(bars: p.bars, current: Stats.calendar.component(.month, from: now) - 1, labels: Stats.calendar.veryShortStandaloneMonthSymbols, height: 120, gap: 9)
+            StatsBars(bars: p.bars, current: Stats.calendar.component(.month, from: now) - 1, labels: Stats.calendar.veryShortStandaloneMonthSymbols, height: 120, gap: 9, spoken: spokenMonths(p, now: now))
             Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
             QuillSays(mood: .book, line: OddFacts.year(seconds: p.total, name: Stats.name))
         }
@@ -249,7 +249,7 @@ struct ListeningScreen: View {
         }
         if !finished.isEmpty {
             HStack(alignment: .firstTextBaseline) {
-                Text("Finished in \(String(yearNumber))").font(.system(size: 20, weight: .bold))
+                Text("Finished in \(String(yearNumber))").font(.system(size: 20, weight: .bold)).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Text("Newest first").font(.system(size: 15)).foregroundStyle(.secondary)
             }
@@ -287,6 +287,24 @@ struct ListeningScreen: View {
             if month { return [0, 7, 14, 21, 28].contains(i) && (today.map { abs($0 - i) > 2 } ?? true) ? "\(i + 1)" : "" }
             let date = calendar.date(byAdding: .day, value: i, to: p.start) ?? p.start
             return calendar.veryShortStandaloneWeekdaySymbols[calendar.component(.weekday, from: date) - 1]
+        }
+    }
+
+    /// "Monday, 1 hour 20 minutes", or "3 December, nothing" in a month.
+    private func spoken(_ p: ListeningPeriod, month: Bool) -> [String] {
+        let today = index(of: p)
+        return p.bars.indices.map { i in
+            let date = Stats.calendar.date(byAdding: .day, value: i, to: p.start) ?? p.start
+            let name = i == today ? "Today" : month ? date.formatted(.dateTime.day().month(.wide)) : date.formatted(.dateTime.weekday(.wide))
+            return spokenBar(name, p.bars[i], underWay: i == today, toCome: today.map { i > $0 } ?? false)
+        }
+    }
+
+    /// "January, 12 hours 5 minutes".
+    private func spokenMonths(_ p: ListeningPeriod, now: Date) -> [String] {
+        let names = Stats.calendar.standaloneMonthSymbols, current = Stats.calendar.component(.month, from: now) - 1
+        return p.bars.indices.map { i in
+            spokenBar(names.indices.contains(i) ? names[i] : "", p.bars[i], underWay: i == current, toCome: i > current)
         }
     }
 

@@ -122,6 +122,26 @@ import XCTest
         XCTAssertFalse(app.buttons["Close"].exists, "Close goes with the menu")
     }
 
+    /// What someone who cannot see the bars is told: each day by its name and time, and each goal as one thing with a value.
+    func testTheBarsAndGoalsAreSaid() {
+        launchWithSample()
+        let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Listening this week'")).firstMatch
+        for _ in 0..<6 where !card.isHittable { app.swipeUp() }
+        card.tap()
+        let bars = app.descendants(matching: .any)
+        see(bars.matching(NSPredicate(format: "label BEGINSWITH 'Today, ' AND label ENDSWITH ' so far'")).firstMatch, "today's bar")
+        app.buttons["Month"].firstMatch.tap()
+        see(bars.matching(NSPredicate(format: "label BEGINSWITH 'Today, ' AND label ENDSWITH ' so far'")).firstMatch, "today's bar in the month")
+        picture("Listening, month")
+        app.buttons["Year"].firstMatch.tap()
+        see(bars.matching(NSPredicate(format: "label ENDSWITH ' so far'")).firstMatch, "this month's bar")
+        app.buttons["Goals"].firstMatch.tap()
+        let goal = bars["Listening time each week"].firstMatch
+        see(goal, "the week's goal")
+        XCTAssertEqual(goal.value as? String, "7 hours")
+        picture("Goals")
+    }
+
     func testSettingsAreFoundByWhatIsSaidUnderThem() {
         launchWithSample()
         button("Settings").tap()

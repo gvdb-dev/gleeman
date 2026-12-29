@@ -47,7 +47,7 @@ struct LibraryScreen: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Text("Library").font(.system(size: 34, weight: .bold)).tracking(-0.8)
+            Text("Library").font(.system(size: 34, weight: .bold)).tracking(-0.8).accessibilityAddTraits(.isHeader)
             Spacer()
             if !model.books.isEmpty {
                 round("gearshape", "Settings") { settings = true }
@@ -100,7 +100,7 @@ struct LibraryScreen: View {
                     ContinueShelf(model: model, removing: $removing)
                     MarksCard(model: model)
                     HStack(spacing: 8) {
-                        Text("All books").font(.system(size: 20, weight: .bold))
+                        Text("All books").font(.system(size: 20, weight: .bold)).accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 0)
                         if !model.away.isEmpty { hereSwitch }
                     }
@@ -203,7 +203,7 @@ struct LibraryScreen: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(series.name), series, \(series.books.count) books")
+        .accessibilityLabel(["\(series.name), series, \(series.books.count) books", spokenLength(of: series.books.map { model.duration(of: $0) })].compactMap { $0 }.joined(separator: ", "))
     }
 
     /// Beside the sample while it is the only book: the way to one's own.
@@ -247,6 +247,7 @@ struct LibraryScreen: View {
         .buttonStyle(.plain)
         .contextMenu { BookMenu(model: model, book: book, removing: $removing) }
         .accessibilityLabel("\(book.title), \(book.author)\(model.whereLine(book).map { ", \($0)" } ?? "")")
+        .modifier(SpokenPlace(model: model, book: book))
         // Over the cover's corner and outside the book's own button, so a tap on the cloud fetches and does not open.
         .overlay(alignment: .topTrailing) { CloudMark(model: model, book: book).padding(1) }
     }
@@ -313,7 +314,7 @@ private struct ContinueShelf: View {
     var body: some View {
         let begun = inProgress(model.books)
         if let first = begun.first {
-            Text("Continue").font(.system(size: 20, weight: .bold)).padding(.bottom, 12)
+            Text("Continue").font(.system(size: 20, weight: .bold)).padding(.bottom, 12).accessibilityAddTraits(.isHeader)
             let seconds = model.seconds(into: first), index = chapterIndex(at: seconds, in: first.chapters)
             let end = index + 1 < first.chapters.count ? first.chapters[index + 1].start : first.duration
             let playing = model.player.book?.id == first.id && model.player.isPlaying
@@ -368,6 +369,19 @@ private struct ContinueShelf: View {
             }
             Color.clear.frame(height: 26)
         }
+    }
+}
+
+/// After a book's name, VoiceOver says how long it is, or once it is begun how much is left, as the ring on its cover shows.
+/// Its own place in the tree, as the ring is: only this follows the place while the book plays.
+private struct SpokenPlace: ViewModifier {
+    let model: Model
+    let book: Book
+
+    func body(content: Content) -> some View {
+        let fraction = model.fraction(of: book), length = model.duration(of: book)
+        let left = listenersTime(length - model.seconds(into: book), speed: model.speed(of: book))
+        content.accessibilityValue(fraction >= 1 ? "Finished" : fraction > 0.005 ? spokenLength(left).map { "\($0) left" } ?? "" : spokenLength(length) ?? "")
     }
 }
 
@@ -517,7 +531,7 @@ struct SeriesList: View {
                     Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).background(Theme.field, in: .circle).foregroundStyle(Color.primary)
                 }
                 .accessibilityLabel("Library").frame(height: 52).padding(.bottom, 4)
-                Text(series.name).font(.system(size: 30, weight: .bold)).tracking(-0.7).fixedSize(horizontal: false, vertical: true)
+                Text(series.name).font(.system(size: 30, weight: .bold)).tracking(-0.7).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 Text([series.books[0].author, "\(series.books.count) books", Words.length(series.duration)].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.system(size: 15)).foregroundStyle(.secondary).padding(.top, 3).padding(.bottom, 18)
                 ForEach(series.books) { book in

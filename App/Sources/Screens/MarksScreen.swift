@@ -198,7 +198,7 @@ struct MarksScreen: View {
                 HStack(spacing: 12) {
                     CoverView(book: book, model: model).frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 7))
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Marks").font(.system(size: 28, weight: .bold)).tracking(-0.5)
+                        Text("Marks").font(.system(size: 28, weight: .bold)).tracking(-0.5).accessibilityAddTraits(.isHeader)
                         let counts = "\(marks.isEmpty ? "No marks yet" : "\(marks.count) \(marks.count == 1 ? "mark" : "marks")")\(page.new > 0 && !marks.isEmpty ? " · \(page.new) new" : "")"
                         // On one line when both fit. If not, the counts go beneath, so the title is not cut to nothing.
                         ViewThatFits(in: .horizontal) {

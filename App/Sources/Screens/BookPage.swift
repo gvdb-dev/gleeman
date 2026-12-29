@@ -499,7 +499,7 @@ private struct BookChapters: View {
     var body: some View {
         let place = model.seconds(into: book), now = chapterIndex(at: place, in: book.chapters), begun = place > 0.005 * book.duration
         VStack(alignment: .leading, spacing: 0) {
-            Text("Chapters").font(.system(size: 22, weight: .bold)).padding(.horizontal, 24).padding(.top, 26)
+            Text("Chapters").font(.system(size: 22, weight: .bold)).padding(.horizontal, 24).padding(.top, 26).accessibilityAddTraits(.isHeader)
             Text("\(book.chapters.count) chapters, \(Words.length(listenersTime(book.duration - (begun ? place : 0), speed: model.speed(of: book))))\(begun ? " left" : "")")
                 .font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 12)
             ScrollViewReader { proxy in

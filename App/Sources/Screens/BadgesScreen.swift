@@ -20,12 +20,14 @@ struct GoalsScreen: View {
                         stepper(weekHours == weekHours.rounded() ? "\(Int(weekHours)) h" : String(format: "%.1f h", weekHours),
                                 down: { weekHours = max(1, weekHours - 1) }, up: { weekHours = min(80, weekHours + 1) })
                     }
+                    .adjusts("Listening time each week", Words.hours(weekHours * 3600), down: { weekHours = max(1, weekHours - 1) }, up: { weekHours = min(80, weekHours + 1) })
                 }
                 label("This year")
                 card {
                     row("Books to finish", "Counts from 1 January") {
                         stepper("\(yearBooks)", down: { yearBooks = max(1, yearBooks - 1) }, up: { yearBooks = min(500, yearBooks + 1) })
                     }
+                    .adjusts("Books to finish this year", yearBooks == 1 ? "1 book" : "\(yearBooks) books", down: { yearBooks = max(1, yearBooks - 1) }, up: { yearBooks = min(500, yearBooks + 1) })
                 }
                 Text("Goals are yours to change at any time. Missing one is shown plainly, with no warnings or reminders.")
                     .font(.system(size: 14)).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.top, 12)
@@ -55,7 +57,7 @@ struct GoalsScreen: View {
     }
 
     private func label(_ text: String) -> some View {
-        Text(text.uppercased()).font(.system(size: 13)).kerning(0.6).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.top, 22).padding(.bottom, 8)
+        Text(text.uppercased()).font(.system(size: 13)).kerning(0.6).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.top, 22).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
     }
 
     private func card(@ViewBuilder _ content: () -> some View) -> some View {
@@ -172,7 +174,7 @@ struct BadgeEarned: View {
                     .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
                     .scaleEffect(shown ? 1 : 0.6).opacity(shown ? 1 : 0)
                 if Stats.quill { LiveQuill(mood: .cheer).frame(width: 96, height: 96).padding(.top, 6) }
-                Text(badge.name).font(.system(size: 34, weight: .bold)).foregroundStyle(.white).padding(.top, Stats.quill ? 8 : 30)
+                Text(badge.name).font(.system(size: 34, weight: .bold)).foregroundStyle(.white).padding(.top, Stats.quill ? 8 : 30).accessibilityAddTraits(.isHeader)
                 Text(stats.story(badge)).font(.system(size: 17)).foregroundStyle(.white.opacity(0.85)).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 40).padding(.top, 8)
                 if let when = stats.earned[badge] {

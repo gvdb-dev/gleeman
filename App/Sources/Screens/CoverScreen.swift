@@ -152,6 +152,7 @@ struct CoverScreen: View {
                     // On its way out it takes no touches: a quick tap on the next button is that button's.
                     .allowsHitTesting(menu != nil)
                     // VoiceOver stays in the menu until it is closed: by a choice, by Close, or by its two-finger scrub.
+                    // Held here and nowhere further in: held by the panel itself, Close would be out of a swipe's reach.
                     .accessibilityElement(children: .contain).accessibilityAddTraits(menu == nil ? [] : .isModal)
                     .accessibilityAction(.escape) { menu = nil }
                 }
@@ -236,7 +237,7 @@ struct CoverScreen: View {
     private func finished(_ book: Book, next: Book?) -> some View {
         let skipping = GleemanKit.series(of: book, in: model.books).map { !$0.missing(after: book).isEmpty } ?? false
         return VStack(alignment: .leading, spacing: 0) {
-            Text("Finished").font(.system(size: 26, weight: .bold)).tracking(-0.4)
+            Text("Finished").font(.system(size: 26, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
             Text([book.title, model.seriesLine(book, numberFirst: false)?.replacingOccurrences(of: " · Book", with: ", Book")].compactMap { $0 }.joined(separator: " · "))
                 .font(.system(size: 15.5)).opacity(0.7).lineLimit(2).padding(.top, 4)
             FinishedFigures(model: model, book: book).padding(.top, 20)
@@ -608,7 +609,7 @@ struct ChapterList: View {
         } else if let book = player.book {
             let now = player.chapter
             VStack(alignment: .leading, spacing: 0) {
-                Text("Chapters").font(.system(size: 22, weight: .bold)).padding(.horizontal, 24).padding(.top, 26)
+                Text("Chapters").font(.system(size: 22, weight: .bold)).padding(.horizontal, 24).padding(.top, 26).accessibilityAddTraits(.isHeader)
                 Text("\(book.chapters.count) \(book.chapters.count == 1 ? "chapter" : "chapters"), \(Words.length((book.duration - player.place) / player.speed)) left")
                     .font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 12)
                 if model.comeback.book == book.id, model.comeback.hasWords {
