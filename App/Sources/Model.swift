@@ -125,6 +125,8 @@ import UIKit
     var sendNotice: (title: String, message: String)? { didSet { if sendNotice != nil { rating.notThisVisit() } } }
     /// The book that has just played to its end, while the cover screen says so.
     var justFinished: UUID?
+    /// The iPhone's own Closed Captions setting. With it on, a book's words show by themselves until the listener closes them.
+    private(set) var captions = UIAccessibility.isClosedCaptioningEnabled
     /// The book whose text is being added or looked at.
     var textSheet: UUID?
     /// Whether the cover screen is up.
@@ -290,6 +292,13 @@ import UIKit
             Task { await self?.activity.show(why: "play") }
         }
         player.onSpeed = { [weak self] in self?.stats.speed(now: $0) }
+        NotificationCenter.default.addObserver(forName: UIAccessibility.closedCaptioningStatusDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.captions = UIAccessibility.isClosedCaptioningEnabled
+                if self.captions { WordsFromAudio.shared.wordsOpened(self) }
+            }
+        }
         player.onPause = { [weak self] in self?.stats.stopped(); Task { await self?.activity.paused() } }
         player.onNextTrack = { [weak self] pressed in
             guard let self else { return }

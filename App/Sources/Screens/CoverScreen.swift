@@ -42,8 +42,8 @@ struct CoverScreen: View {
         let player = model.player
         if let book = player.book {
             let look = model.look(for: book)
-            // The words take the cover's place when the listener has them open.
-            let reading = book.readsAlong == true && book.text != nil && model.readAlong.text != nil && model.justFinished != book.id
+            // The words take the cover's place when the listener has them open, or has the iPhone's captions on and has not closed them.
+            let reading = book.wordsOpen(captions: model.captions) && model.readAlong.text != nil && model.justFinished != book.id
             // After a break, the card on the cover takes Read along's place until it goes.
             let comeback = !reading && model.comeback.showsCard(model, book)
             let ended = model.justFinished == book.id

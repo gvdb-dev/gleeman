@@ -151,6 +151,8 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     /// Whether the volume is evened out for this book: its own choice, else the switch for all books.
     public func evens(app: Bool) -> Bool { evenVolume ?? app }
     public func markButton(app: MarkButton) -> MarkButton { markButton ?? app }
+    /// Whether the book's words show on the playing screen: the listener's own choice for this book, else the iPhone's captions setting.
+    public func wordsOpen(captions: Bool) -> Bool { text != nil && (readsAlong ?? captions) }
 }
 
 /// How big the Mark button is on the playing screen. Marking from the Action Button, headphones, the lock screen and the car is never affected.
