@@ -96,8 +96,14 @@ enum FolderAccess {
 @MainActor final class BackgroundTime {
     private var task = UIBackgroundTaskIdentifier.invalid
 
-    init(_ name: String) {
-        task = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in MainActor.assumeIsolated { self?.end() } }
+    /// `isUp`: told when the system takes the time back, just before the app is put to sleep.
+    init(_ name: String, isUp: @escaping @MainActor () -> Void = {}) {
+        task = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated {
+                isUp()
+                self?.end()
+            }
+        }
     }
 
     func end() {

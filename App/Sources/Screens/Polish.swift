@@ -163,12 +163,16 @@ struct FinishedFigures: View {
                 figure(Double(marks), marks == 1 ? "mark" : "marks") { "\(Int($0.rounded()))" }
                 figure(Double(others.count + 1), "this year", from: Double(others.count)) { "\(Int($0.rounded()))" }
             }
-            HStack(spacing: 8) {
-                ForEach(row) { spine($0) }
-                spine(book)
-                    .offset(x: shelved || still ? 0 : 60, y: shelved || still ? 0 : -46)
-                    .rotationEffect(.degrees(shelved || still ? 0 : 9))
-                    .opacity(shelved ? 1 : 0)
+            // With the next book on the screen there may be no room for the row: then it is left out, not squeezed to a dot.
+            ViewThatFits(in: .vertical) {
+                HStack(spacing: 8) {
+                    ForEach(row) { spine($0) }
+                    spine(book)
+                        .offset(x: shelved || still ? 0 : 60, y: shelved || still ? 0 : -46)
+                        .rotationEffect(.degrees(shelved || still ? 0 : 9))
+                        .opacity(shelved ? 1 : 0)
+                }
+                Color.clear.frame(height: 0)
             }
             .accessibilityHidden(true)
         }
@@ -192,7 +196,7 @@ struct FinishedFigures: View {
     }
 
     private func spine(_ book: Book) -> some View {
-        CoverView(book: book, model: model).frame(maxWidth: 52, maxHeight: 52).clipShape(.rect(cornerRadius: 6))
+        CoverView(book: book, model: model).frame(maxWidth: 52).frame(height: 52).clipShape(.rect(cornerRadius: 6))
             .shadow(color: .black.opacity(0.3), radius: 4, y: 3)
     }
 }

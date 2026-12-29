@@ -63,6 +63,8 @@ enum SleepLength: Equatable {
     /// and the book is not started.
     /// Told whether it was Play, or the one button that is both.
     @ObservationIgnored var onRemotePlay: (CountToNext.Press) -> Bool = { _ in false }
+    /// Going on now the headphones are back: true when it is the next book that goes on, not this one, which has ended.
+    @ObservationIgnored var onGoOn: () -> Bool = { false }
     /// When Previously last stopped or finished after being heard. A play within 10 minutes of it goes on from the place
     /// itself, without going back a little; it is used once.
     @ObservationIgnored var replayStopped: Date?
@@ -87,7 +89,8 @@ enum SleepLength: Equatable {
     /// The next book, while it is counted down: the lock screen names it, and shows a pause button.
     @ObservationIgnored var announces: Book? { didSet { if announces?.id != oldValue?.id { showNowPlaying() } } }
     /// The book gone on to by itself, which keeps the sleep timer that is running.
-    @ObservationIgnored var goesOnTo: UUID?
+    /// By itself: the timer still stops it. By a press of Play: one that ran out meanwhile has nothing left to stop.
+    @ObservationIgnored var goesOnTo: (id: UUID, byItself: Bool)?
 
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let places: PlaceStore
@@ -210,6 +213,8 @@ enum SleepLength: Equatable {
             return false
         }
         if self.book != nil { halt() }
+        // Stopping the one before is no pause: the Play that asked for this one still counts for the headphones.
+        if let goesOnTo, goesOnTo.id == book.id, !goesOnTo.byItself { pressedForNext() }
         // From here a Play is for the new book: it waits, and never starts the one before again.
         loaded = nil
         wish.begins(book.id, now: .now)
@@ -259,7 +264,7 @@ enum SleepLength: Equatable {
         stretch = ListeningStretch()
         speed = book.speed ?? Settings.defaultSpeed
         toldNearEnd = false
-        let goesOn = goesOnTo == book.id
+        let goesOn = goesOnTo?.id == book.id, byItself = goesOn && goesOnTo?.byItself == true
         if !goesOn { sleep(nil) }
         artwork = cover.map { Self.artwork(UIImage(cgImage: $0)) }
         guard let item = await item(for: book) else { wish.clear(); onOpen(book); return true }
@@ -277,7 +282,7 @@ enum SleepLength: Equatable {
         showNowPlaying()
         await log.write("book opened", ["place": String(Int(place))])
         onOpen(book)
-        if wish.taken(book.id) { play(byItself: goesOn) }
+        if wish.taken(book.id) { play(byItself: byItself) }
         return true
     }
 
@@ -429,6 +434,9 @@ enum SleepLength: Equatable {
         player.pause()
     }
 
+    /// Play was pressed for the next book, which is still to open. The press counts for the headphones all the same.
+    func pressedForNext() { headphones.pressed(now: .now) }
+
     /// The headphones went, by the system's word. That may be old news: see `HeadphonesBack`.
     private func headphonesGone() -> HeadphonesBack.Answer {
         var kept = headphones
@@ -445,7 +453,8 @@ enum SleepLength: Equatable {
             for wait in [0.3, 0.7, 1.0] {
                 try? await Task.sleep(for: .seconds(wait))
                 guard !Task.isCancelled, let self, Self.heardAlone else { return }
-                if !isPlaying { play(byItself: true) }
+                // The Play that brought them back may have been for the next book.
+                if !isPlaying, !onGoOn() { play(byItself: true) }
             }
         }
     }
@@ -724,7 +733,7 @@ enum SleepLength: Equatable {
         ]
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         if let announces {
-            info = [MPMediaItemPropertyTitle: announces.title, MPMediaItemPropertyArtist: "Next, in a few seconds", MPMediaItemPropertyAlbumTitle: announces.author,
+            info = [MPMediaItemPropertyTitle: announces.title, MPMediaItemPropertyArtist: "Next", MPMediaItemPropertyAlbumTitle: announces.author,
                     MPMediaItemPropertyPlaybackDuration: PlayingOn.wait, MPNowPlayingInfoPropertyElapsedPlaybackTime: 0.0, MPNowPlayingInfoPropertyPlaybackRate: 1.0]
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info

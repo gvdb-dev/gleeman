@@ -188,23 +188,25 @@ struct MiniBar: View {
 
     var body: some View {
         if let book = model.player.book {
+            // The book has ended: the next one is about to start by itself, or was held and is what Play goes on with.
+            let next = model.playingOn.next(after: book), starting = next != nil && model.playingOn.until != nil
             HStack(spacing: 12) {
                 HStack(spacing: 12) {
                     CoverView(book: book, model: model).frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 8)).growsIntoPlayer(space).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(book.title).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
-                        Text(model.player.chapterTitle == book.title ? book.author : model.player.chapterTitle).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(next.map { "Next: \($0.title)" } ?? (model.player.chapterTitle == book.title ? book.author : model.player.chapterTitle)).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }
                 .contentShape(.rect)
                 .onTapGesture { open?() }
                 .readsAsButton("Opens the player") { open?() }
-                Button { model.player.toggle() } label: {
-                    Image(systemName: model.player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 22)).frame(width: 44, height: 44)
+                Button { if starting { model.player.pause() } else if !model.playingOn.pressed(.play) { model.player.toggle() } } label: {
+                    Image(systemName: model.player.isPlaying || starting ? "pause.fill" : "play.fill").font(.system(size: 22)).frame(width: 44, height: 44)
                 }
                 .foregroundStyle(.primary)
-                .accessibilityLabel(model.player.isPlaying ? "Pause" : "Play")
+                .accessibilityLabel(starting ? "Stay here" : model.player.isPlaying ? "Pause" : next.map { "Play \($0.title)" } ?? "Play")
                 if model.player.markButton.showsOnSmallBar { MarkCircle(model: model) }
             }
             .padding(.leading, 12).padding(.trailing, 10)

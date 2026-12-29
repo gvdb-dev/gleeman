@@ -75,7 +75,7 @@ private func book(_ title: String, _ series: String? = nil, _ number: Double? = 
         var count = CountToNext()
         count.begin()
         #expect(count.pressed(.play) == .start)
-        #expect(count.phase == .idle)
+        #expect(count.phase == .opening)
     }
 
     /// The one button on wired headphones, and any pause, stop the count. The next press goes on.
@@ -99,6 +99,30 @@ private func book(_ title: String, _ series: String? = nil, _ number: Double? = 
         count.begin()
         _ = count.stay()
         #expect(count.ranOut() == false)
+    }
+
+    /// The next book may still be on its way here when the count is over. It can be stopped until it plays.
+    @Test func theOneOnItsWayCanBeStopped() {
+        var count = CountToNext()
+        count.begin()
+        _ = count.ranOut()
+        #expect(count.phase == .opening)
+        #expect(count.pressed(.play) == .wait)
+        #expect(count.phase == .opening)
+        #expect(count.stay() == true)
+        #expect(count.phase == .stayed)
+        #expect(count.pressed(.play) == .start)
+        #expect(count.pressed(.toggle) == .stay)
+        #expect(count.phase == .stayed)
+    }
+
+    /// One that did not come is still offered: Play tries it again, and does not start the finished book from its beginning.
+    @Test func oneThatDidNotComeIsStillOffered() {
+        var count = CountToNext()
+        count.begin()
+        _ = count.ranOut()
+        count.offer()
+        #expect(count.pressed(.play) == .start)
     }
 
     @Test func anotherBookEndsIt() {

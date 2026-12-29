@@ -257,7 +257,7 @@ struct CoverScreen: View {
                                 // Every second for the eye; VoiceOver hears one thing, once.
                                 TimelineView(.periodic(from: until.addingTimeInterval(-PlayingOn.wait), by: 1)) { now in
                                     let left = Int(until.timeIntervalSince(now.date).rounded(.up))
-                                    Text(left > 0 ? "STARTS IN \(left)" : "STARTING").monospacedDigit().accessibilityLabel("Starts by itself in a few seconds")
+                                    Text(left > 0 ? "STARTS IN \(left)" : "STARTING").monospacedDigit().accessibilityLabel(left > 0 ? "Starts by itself in a few seconds" : "Starting")
                                 }
                             } else { Text(skipping ? "NEXT ON THIS IPHONE" : "NEXT") }
                         }
@@ -281,7 +281,7 @@ struct CoverScreen: View {
             .padding(.top, 22)
             }
             if until != nil {
-                Button { model.playingOn.stay(why: "stay here") } label: { Text("Stay here").font(.system(size: 16.5, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 52).contentShape(.capsule) }
+                Button { model.player.pause() } label: { Text("Stay here").font(.system(size: 16.5, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 52).contentShape(.capsule) }
                     .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .capsule).padding(.top, 20)
             }
             if next == nil, !model.openMarks.isEmpty {

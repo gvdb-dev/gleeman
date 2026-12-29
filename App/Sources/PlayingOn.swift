@@ -13,14 +13,16 @@ import Observation
     private(set) var count = CountToNext()
     /// The book that ended, and the one that comes after it.
     private(set) var ended: UUID?
+    @ObservationIgnored private var endedAt = 0.0
     private(set) var next: Book?
-    /// When the next book starts, while it is counted down.
+    /// When the next book starts, from the count until it plays. Past while it is still on its way here.
     private(set) var until: Date?
     /// The next book, copied ahead: not freed again while the one before it plays.
     @ObservationIgnored private(set) var copied: UUID?
 
     @ObservationIgnored private unowned let model: Model
-    @ObservationIgnored private var counting: Task<Void, Never>?
+    /// The count, and the opening after it.
+    @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var time: BackgroundTime?
     @ObservationIgnored private let voice = AVSpeechSynthesizer()
     @ObservationIgnored private var observer: NSObjectProtocol?
@@ -64,46 +66,48 @@ import Observation
     /// A book has played to its end.
     func finished(_ book: Book) {
         // Said once, should the player tell of the end twice.
-        guard ended != book.id || count.phase != .counting else { return }
+        guard ended != book.id || count.phase == .idle || count.phase == .stayed else { return }
         forget()
         guard Settings.whenBookEnds != .stop, !asleep, let next = choose(after: book) else { return }
         ended = book.id
+        endedAt = model.player.place
         self.next = next
-        until = .now.addingTimeInterval(Self.wait)
         count.begin()
-        // Without it the app is put to sleep in the silence, and nothing would start.
-        time = BackgroundTime("next book")
-        model.player.announces = next
-        if next.link != nil, !model.library.hasAudio(next) { model.enqueue([next.id]) }
+        lineUp(next, until: .now.addingTimeInterval(Self.wait))
+        if next.link != nil, !model.library.hasAudio(next), model.hasRoom(for: [next]) { model.enqueue([next.id]) }
         say("Next, \(next.title)\(next.author.isEmpty ? "" : ", by \(next.author)")")
         Task { await model.log.write("next book in a moment") }
-        counting = Task { [weak self] in
+        work = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.wait))
             // A long name is said to its end, within reason.
             for _ in 0..<40 {
                 guard !Task.isCancelled, self?.voice.isSpeaking == true else { break }
                 try? await Task.sleep(for: .milliseconds(250))
             }
-            guard !Task.isCancelled, let self else { return }
-            // The sleep timer ran out meanwhile: it stops this too.
-            if let left = model.player.sleepLeft, left <= 0 {
-                stay(why: "sleep timer")
-                model.player.sleep(nil)
-            } else if count.ranOut() { begin(next, byItself: true) }
+            guard !Task.isCancelled, let self, !stoppedBySleep(), count.ranOut() else { return }
+            await open(next, byItself: true)
         }
+    }
+
+    /// The sleep timer ran out meanwhile: it stops this too.
+    private func stoppedBySleep() -> Bool {
+        guard let left = model.player.sleepLeft, left <= 0 else { return false }
+        stay(why: "sleep timer")
+        model.player.sleep(nil)
+        return true
     }
 
     /// "Stay here", a pause, or the headphones taken off. The next book is still offered.
     func stay(why: String) {
         guard count.stay() else { return }
-        stopCounting()
+        letGo()
         held(why)
     }
 
     /// The listener chose something else.
     func forget() {
         count.forget()
-        stopCounting()
+        letGo()
         ended = nil
         next = nil
     }
@@ -117,35 +121,87 @@ import Observation
     /// Play in the few seconds, on the screen: now.
     func startNow() {
         guard let next, count.pressed(.play) == .start else { return }
-        begin(next, byItself: false)
+        begin(next)
     }
 
     /// A press on the lock screen, the headphones or in the car. True when it was for the next book.
     func pressed(_ press: CountToNext.Press) -> Bool {
-        guard let next, ended != nil else { return false }
+        guard let next, let ended, count.phase != .idle else { return false }
+        // The listener went back in the book that ended, to hear its end again: Play is for that one.
+        guard model.player.book?.id == ended, model.player.place > endedAt - 1 else {
+            forget()
+            return false
+        }
         switch count.pressed(press) {
         case .pass: return false
+        case .wait: break
         case .stay:
-            stopCounting()
+            letGo()
             held("button")
-        case .start: begin(next, byItself: false)
+        case .start: begin(next)
         }
         return true
     }
 
-    private func begin(_ next: Book, byItself: Bool) {
-        // Held until it plays, as this gives back the time the count had.
-        let held = BackgroundTime("open next book"), before = model.player.book?.id
-        stopCounting()
-        model.player.goesOnTo = next.id
-        Task {
-            await model.log.write("next book", ["by itself": byItself ? "yes" : "no"])
-            await model.play(next)
-            model.player.goesOnTo = nil
-            // It did not come: whoever is away from the phone hears why it is quiet.
-            if model.player.book?.id == before, model.importProblem != nil { say("\(next.title) could not be opened.") }
-            held.end()
+    /// Play was pressed for the next book.
+    private func begin(_ next: Book) {
+        letGo()
+        model.player.pressedForNext()
+        lineUp(next, until: .now)
+        work = Task { [weak self] in await self?.open(next, byItself: false) }
+    }
+
+    /// Copies the next book here if it is not, and plays it. Until it plays, all that stops the count stops this.
+    private func open(_ next: Book, byItself: Bool) async {
+        await model.log.write("next book", ["by itself": byItself ? "yes" : "no"])
+        // Nobody pressed for it, so it keeps to what is allowed: no mobile data where only Wi-Fi may be used, and not the last of the room.
+        if byItself, next.link != nil, !model.library.hasAudio(next) {
+            if let why = model.extensions.holdFetch.lazy.compactMap({ $0(self.model, next) }).first { return missed(next, why: why) }
+            // One already on its way was found to fit when it began.
+            if !model.fetching.contains(next.id), !model.hasRoom(for: [next]) { return missed(next, why: "Not enough room on this iPhone") }
         }
+        // Work of its own: stopping this only stops the playing, and the copy still comes.
+        let here: Book? = await Task { () -> Book? in await model.ready(next) }.value
+        // Stopped, or another book chosen, while it came.
+        guard !Task.isCancelled, count.phase == .opening, self.next?.id == next.id else {
+            // Nobody waits for it any more, so nobody is told that it did not come.
+            if here == nil, model.importProblem?.1.contains(next.title) == true { model.importProblem = nil }
+            return
+        }
+        guard let here else { return missed(next, why: nil) }
+        if byItself, stoppedBySleep() { return }
+        // Held until it plays: opening it gives back the time the count had.
+        let held = BackgroundTime("open next book"), before = model.player.book?.id
+        model.player.goesOnTo = (next.id, byItself)
+        // From here it is the player's, which stops the book before it as it opens this one.
+        count.forget()
+        model.player.announces = nil
+        // Of its own as well: once the book is open, what belongs to the count is let go of, this work with it.
+        await Task { await model.play(here) }.value
+        model.player.goesOnTo = nil
+        if model.player.book?.id == before, model.asked == next.id, self.next?.id == next.id { missed(next, why: nil) }
+        held.end()
+    }
+
+    /// It did not come: whoever is away from the phone hears why it is quiet. It is still offered.
+    private func missed(_ next: Book, why: String?) {
+        count.offer()
+        letGo()
+        say(why.map { "\(next.title) is not on this iPhone. \($0)." } ?? "\(next.title) could not be opened.")
+        held(why == nil ? "did not open" : "may not be fetched")
+        // Long enough to be said to the end with the phone locked.
+        let time = BackgroundTime("say why")
+        Task {
+            try? await Task.sleep(for: .seconds(10))
+            time.end()
+        }
+    }
+
+    /// The next book is on its way: the lock screen names it, and the app is kept awake, as it would sleep in the silence.
+    private func lineUp(_ next: Book, until: Date) {
+        self.until = until
+        time = BackgroundTime("next book") { [weak self] in self?.stay(why: "out of time") }
+        model.player.announces = next
     }
 
     private func held(_ why: String) {
@@ -156,9 +212,9 @@ import Observation
         }
     }
 
-    private func stopCounting() {
-        counting?.cancel()
-        counting = nil
+    private func letGo() {
+        work?.cancel()
+        work = nil
         until = nil
         voice.stopSpeaking(at: .immediate)
         model.player.announces = nil

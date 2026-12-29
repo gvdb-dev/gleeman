@@ -177,7 +177,7 @@ import UIKit
     /// True while books are joined or split. One at a time: a second would work on books the first has replaced.
     @ObservationIgnored var remaking = false
     /// The book the listener last asked for, so a slow fetch does not open over a later choice.
-    @ObservationIgnored private var asked: UUID?
+    @ObservationIgnored private(set) var asked: UUID?
     /// Files that could not be added for want of room, and all that could not be added for now, room or not.
     @ObservationIgnored private(set) var noRoom: Set<URL> = []
     @ObservationIgnored private var later: Set<URL> = []
@@ -278,6 +278,7 @@ import UIKit
         // A press while a mark or Previously is heard stops that, and does not start the book.
         player.onRemotePlay = { [weak self] press in MarkPlayer.quiet() || stopReplay() || self?.playingOn.pressed(press) == true }
         player.onWillSkip = { MarkPlayer.quiet() || stopReplay() }
+        player.onGoOn = { [weak self] in self?.playingOn.pressed(.play) == true }
         player.onNearEnd = { [weak self] in self?.playingOn.nearEnd($0) }
         player.onWillJump = { [weak self] in
             self?.playingOn.stay(why: "moved")

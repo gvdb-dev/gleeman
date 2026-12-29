@@ -44,10 +44,12 @@ public func nextToPlay(after book: Book, in books: [Book], _ choice: WhenBookEnd
 
 /// The few seconds between one book and the next, and what a press does in them.
 public struct CountToNext: Equatable, Sendable {
-    public enum Phase: Sendable { case idle, counting, stayed }
+    /// `opening`: the count is over, and the next book is on its way. It may have to be copied to this phone first.
+    public enum Phase: Sendable { case idle, counting, opening, stayed }
     /// Play, or the one button that is both play and pause.
     public enum Press: Sendable { case play, toggle }
-    public enum Answer: Sendable { case start, stay, pass }
+    /// `wait`: it is on its way already, so there is nothing more to do. `pass`: the press is not for the next book.
+    public enum Answer: Sendable { case start, stay, wait, pass }
 
     public private(set) var phase = Phase.idle
     public init() {}
@@ -55,9 +57,12 @@ public struct CountToNext: Equatable, Sendable {
     public mutating func begin() { phase = .counting }
     public mutating func forget() { phase = .idle }
 
-    /// Stops the count, and says whether there was one. The next book is still offered.
+    /// The next book is only offered: it could not be opened, or may not be fetched just now.
+    public mutating func offer() { phase = .stayed }
+
+    /// Stops the count, or the opening after it, and says whether there was one. The next book is still offered.
     public mutating func stay() -> Bool {
-        guard phase == .counting else { return false }
+        guard phase == .counting || phase == .opening else { return false }
         phase = .stayed
         return true
     }
@@ -65,16 +70,17 @@ public struct CountToNext: Equatable, Sendable {
     /// The count is over: true if the next book is to start.
     public mutating func ranOut() -> Bool {
         guard phase == .counting else { return false }
-        phase = .idle
+        phase = .opening
         return true
     }
 
-    /// While counting, Play starts the next book at once and the one button stops the count. After staying, either goes on.
+    /// While counting, Play starts the next book at once and the one button stops it. After staying, either goes on.
     public mutating func pressed(_ press: Press) -> Answer {
         switch (phase, press) {
         case (.idle, _): return .pass
-        case (.counting, .toggle): phase = .stayed; return .stay
-        case (.counting, .play), (.stayed, _): phase = .idle; return .start
+        case (.counting, .toggle), (.opening, .toggle): phase = .stayed; return .stay
+        case (.opening, .play): return .wait
+        case (.counting, .play), (.stayed, _): phase = .opening; return .start
         }
     }
 }
