@@ -194,7 +194,7 @@ struct CoverScreen: View {
                 case .chapters: ChapterList(model: model).preferredColorScheme(outer)
                 case .marks: MarksScreen(model: model).preferredColorScheme(outer)
                 case .whereWasI: WhereWasIWithCast(model: model, book: book, back: { sheet = nil }, done: { sheet = nil }).presentationDragIndicator(.visible).preferredColorScheme(outer)
-                case .readAlong: ReadAlongTip().preferredColorScheme(.light)
+                case .readAlong: ReadAlongTip().preferredColorScheme(outer)
                 case .who:
                     KeepSheet(model: model, book: book, place: whoAt, playing: player.isPlaying) { kept in
                         let at = whoAt
