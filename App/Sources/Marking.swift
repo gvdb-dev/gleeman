@@ -41,6 +41,8 @@ struct Shortcuts: AppShortcutsProvider {
             await model.log.write("mark saved", ["source": source.rawValue, "ms": String(Int(Date.now.timeIntervalSince(pressed) * 1000))])
             Confirmation.give(playing: player.isPlaying || replay)
             model.justMarked = .now
+            // A press from anywhere else has only its sound, so that nothing is said over the book there.
+            if source == .button { VoiceOver.say("Marked") }
             if first && made.isNew { model.firstMark = made.mark.id }
             await model.refreshMarks()
             await model.activity.show(why: "mark", marked: true)
@@ -53,6 +55,7 @@ struct Shortcuts: AppShortcutsProvider {
             findWords(for: made.mark, in: book)
         } catch {
             UINotificationFeedbackGenerator().notificationOccurred(.error)
+            if source == .button { VoiceOver.say("The mark could not be kept") }
             model.rating.notThisVisit()
             await model.log.write("mark failed", ["source": source.rawValue, "why": "\(error)"])
         }

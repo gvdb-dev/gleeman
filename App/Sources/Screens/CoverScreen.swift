@@ -29,6 +29,8 @@ struct CoverScreen: View {
     @State private var markAt = CGRect.zero
     @State private var lineAt = CGRect.zero
     @State private var flight: Flight?
+    /// VoiceOver's place on the buttons that open a menu, so closing one goes back to its button.
+    @AccessibilityFocusState private var menuButton: Popup?
 
     enum Popup { case speed, sleep, sound }
     enum Sheet: String, Identifiable {
@@ -131,9 +133,13 @@ struct CoverScreen: View {
                         }
                         .padding(.horizontal, 20).padding(.top, 6)
                     }
-                    if let menu {
+                    // Always here, so that what comes and goes inside it keeps its own way in and out.
+                    ZStack {
+                        if let menu {
                         // The Sound panel leaves play, skip and Mark working beneath it; the other menus close on any touch outside.
                         Color.black.opacity(0.32).ignoresSafeArea().allowsHitTesting(menu != .sound).onTapGesture { self.menu = nil }
+                            .accessibilityElement().accessibilityLabel("Close").accessibilityAddTraits(.isButton).accessibilityAction { self.menu = nil }
+                            .accessibilitySortPriority(-1)
                         // Without the wide Mark button the controls sit 86 points lower, and so do the menus.
                         let drop: CGFloat = player.markButton == .large ? 0 : 86
                         if menu == .sound { Color.clear.contentShape(.rect).padding(.bottom, 196 - drop).onTapGesture { self.menu = nil } }
@@ -141,12 +147,25 @@ struct CoverScreen: View {
                             .padding(.horizontal, 20).padding(.bottom, (menu == .sound ? 196 : 208) - drop)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: menu == .speed ? .bottomLeading : menu == .sleep ? .bottomTrailing : .bottom)
                             .transition(.scale(scale: 0.9, anchor: menu == .speed ? .bottomLeading : menu == .sleep ? .bottomTrailing : .bottom).combined(with: .opacity))
+                        }
                     }
+                    // On its way out it takes no touches: a quick tap on the next button is that button's.
+                    .allowsHitTesting(menu != nil)
+                    // VoiceOver stays in the menu until it is closed: by a choice, by Close, or by its two-finger scrub.
+                    .accessibilityElement(children: .contain).accessibilityAddTraits(menu == nil ? [] : .isModal)
+                    .accessibilityAction(.escape) { menu = nil }
                 }
             }
             .overlay { if let flight { Spark(flight: flight) { if self.flight == flight { self.flight = nil } }.id(flight.id) } }
             .coordinateSpace(.player)
             .onChange(of: model.openMarks.map(\.id)) { before, now in fly(before, now) }
+            .onChange(of: menu) { before, now in if now == nil { menuButton = before } else { AccessibilityNotification.ScreenChanged().post() } }
+            .task(id: player.wayBack) {
+                guard let way = player.wayBack else { return }
+                // After what was pressed has been read out, or the list it was in has closed.
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                VoiceOver.say("New button: " + wayBackWords(way, chapters: book.chapters, bookTitle: book.title).replacingOccurrences(of: " \u{00B7} ", with: ", "))
+            }
             .foregroundStyle(.white)
             .animation(.easeOut(duration: 0.5), value: ended)
             .animation(.snappy(duration: 0.22), value: menu)
@@ -176,6 +195,7 @@ struct CoverScreen: View {
                         Task {
                             guard await CastLoad.change(model, book, { kept.make(in: &$0, at: at, mark: nil) }) else { notKept = true; return }
                             nameKept = true
+                            VoiceOver.say("Kept")
                             try? await Task.sleep(for: .seconds(1.5))
                             nameKept = false
                         }
@@ -223,7 +243,7 @@ struct CoverScreen: View {
             if let next {
             HStack(spacing: 14) {
                 HStack(spacing: 14) {
-                    CoverView(book: next, model: model).frame(width: 84, height: 84).clipShape(.rect(cornerRadius: 8))
+                    CoverView(book: next, model: model).frame(width: 84, height: 84).clipShape(.rect(cornerRadius: 8)).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(skipping ? "NEXT ON THIS IPHONE" : "NEXT").font(.system(size: 12.5, weight: .semibold)).kerning(1).opacity(0.65).lineLimit(1).minimumScaleFactor(0.7)
                         Text(next.title).font(.system(size: 17.5, weight: .bold)).lineLimit(2)
@@ -233,6 +253,7 @@ struct CoverScreen: View {
                 }
                 .contentShape(.rect)
                 .onTapGesture { Task { await model.open(next) } }
+                .readsAsButton("Opens the player") { Task { await model.open(next) } }
                 Button { Task { await model.play(next) } } label: {
                     Image(systemName: "play.fill").font(.system(size: 21)).frame(width: 56, height: 56).background(.white, in: .circle).foregroundStyle(.black)
                 }
@@ -286,7 +307,7 @@ struct CoverScreen: View {
                         .foregroundStyle(player.sound.isAsRecorded ? Color.white : Color.black)
                         .background(player.sound.isAsRecorded ? Color.clear : Color.white, in: .circle)
                 }
-                .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel("Sound, \(player.sound.preset.name)")
+                .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel("Sound, \(player.sound.preset.name)").accessibilityFocused($menuButton, equals: .sound)
                 Button { sheet = .chapters } label: { Image(systemName: "list.bullet").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44) }
                     .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel("Chapters")
                 if player.markButton == .small {
@@ -344,6 +365,10 @@ struct CoverScreen: View {
             }
             .frame(height: 30)
             .accessibilityElement().accessibilityLabel("Place in chapter").accessibilityValue(Words.clock(shown - player.chapterStart))
+            .accessibilityAdjustableAction { direction in
+                guard let to = chapterStep(from: player.place, start: player.chapterStart, end: player.chapterEnd, forward: direction == .increment) else { return }
+                player.seek(to: to, why: "timeline")
+            }
             HStack {
                 Text(Words.clock(shown - player.chapterStart))
                 Spacer()
@@ -370,7 +395,7 @@ struct CoverScreen: View {
                 Button { menu = .speed } label: {
                     Text(Words.speed(player.speed)).font(.system(size: 15, weight: .semibold)).monospacedDigit().minimumScaleFactor(0.7).frame(width: 56 * fit, height: 56 * fit)
                 }
-                .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel("Speed, \(Words.speed(player.speed))")
+                .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .circle).accessibilityLabel("Speed, \(Words.speed(player.speed))").accessibilityFocused($menuButton, equals: .speed)
                 Spacer(minLength: 0)
                 skip(-Settings.skipBack, "gobackward", "Back", hold: "Start of chapter") { player.previousChapter() }
                 Spacer(minLength: 0)
@@ -479,18 +504,18 @@ struct CoverScreen: View {
             .background(left == nil ? Color.clear : Color.white.opacity(0.9), in: .circle)
         }
         .glassEffect(left == nil ? .regular.tint(.white.opacity(0.13)).interactive() : .identity, in: .circle)
-        .accessibilityLabel(left == nil ? "Sleep timer" : "Sleep timer, \(Words.length(left ?? 0)) left")
+        .accessibilityLabel(left == nil ? "Sleep timer" : "Sleep timer, \(Words.length(left ?? 0)) left").accessibilityFocused($menuButton, equals: .sleep)
     }
 
     private var speedMenu: some View {
         let player = model.player
         return VStack(spacing: 12) {
             HStack {
-                step("minus") { player.setSpeed(player.speed - 0.05, forAllBooks: forAll) }
+                step("minus", "Slower") { player.setSpeed(player.speed - 0.05, forAllBooks: forAll) }
                 Spacer()
                 Text(String(format: "%.2f×", player.speed)).font(.system(size: 30, weight: .semibold)).monospacedDigit()
                 Spacer()
-                step("plus") { player.setSpeed(player.speed + 0.05, forAllBooks: forAll) }
+                step("plus", "Faster") { player.setSpeed(player.speed + 0.05, forAllBooks: forAll) }
             }
             HStack(spacing: 8) {
                 ForEach([1.0, 1.2, 1.5, 2.0], id: \.self) { quick in
@@ -501,6 +526,7 @@ struct CoverScreen: View {
                             .background(on ? Color.white : Color.white.opacity(0.13), in: .rect(cornerRadius: 14))
                             .foregroundStyle(on ? Color.black : Color.white)
                     }
+                    .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
             Divider().overlay(.white.opacity(0.2))
@@ -513,11 +539,11 @@ struct CoverScreen: View {
         .onAppear { forAll = false }
     }
 
-    private func step(_ symbol: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func step(_ symbol: String, _ name: String, _ action: @escaping () -> Void) -> some View {
+        Button { action(); VoiceOver.say(Words.speed(model.player.speed)) } label: {
             Image(systemName: symbol).font(.system(size: 18, weight: .semibold)).frame(width: 46, height: 46).background(.white.opacity(0.13), in: .circle)
         }
-        .buttonRepeatBehavior(.enabled)
+        .buttonRepeatBehavior(.enabled).accessibilityLabel(name)
     }
 
     private var sleepMenu: some View {
@@ -549,6 +575,7 @@ struct CoverScreen: View {
             .background(on ? Color.white.opacity(0.13) : .clear, in: .rect(cornerRadius: 20))
             .contentShape(.rect)
         }
+        .accessibilityLabel(title).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

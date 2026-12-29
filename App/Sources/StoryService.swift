@@ -212,8 +212,8 @@ import GleemanKit
             }
             return
         }
-        let words = heard.words, lined = epub
-        let made: Result<(story: Story, spellings: Bool, changed: [String: String]), Error> = await Task.detached {
+        let words = heard.words, lined = epub, edited = model.library.map(for: book.id)
+        let (story, spellings, changed) = await Task.detached { () -> (Story, Bool, [String: String]) in
             var hits = StoryNames.hits(in: StoryNames.lines(words)), spellings = false, changed: [String: String] = [:]
             if let lined, let text = try? BookText(epub: lined.url) {
                 let heardAs = hits
@@ -223,15 +223,28 @@ import GleemanKit
             }
             var story = Story.build(words: words, hits: hits, chapters: chapters, music: music.music, musicMeasured: music.measured)
             story.madeOver = heard.made(chapters: chapters, duration: duration)
-            do {
-                try story.write(to: storyURL)
-                return .success((story, spellings, changed))
-            } catch {
-                return .failure(error)
-            }
+            return (story, spellings, changed)
         }.value
+        // Fixes made on a map of the old kind go to who they were made on, before that map goes. Those made on a map from elsewhere
+        // are by its names, which stay as they are.
+        if older, let was = old?.people, await Task.detached(operation: { !MapDoor(book, folder: folder, map: edited).isMade }).value {
+            let moves = await Task.detached {
+                switch SavedFile.read(CastEdits.self, from: edited) {
+                case .kept(let edits): edits.carried(from: was, to: story.people) != edits
+                case .missing: false
+                case .unreadable: true
+                }
+            }.value
+            if moves {
+                let kept = await CastLoad.change(model, book, ownOnly: true) { $0 = $0.carried(from: was, to: story.people) }
+                await model.log.write("map fixes carried", ["kept": String(kept)])
+                // The old map stays, and with it who they were made on, until this can be done.
+                guard kept else { return }
+            }
+        }
+        let made = await Task.detached { Result { try story.write(to: storyURL) } }.value
         switch made {
-        case .success(let (story, spellings, changed)):
+        case .success:
             doneSeen[book.id] = heard.done
             lastMade[book.id] = .now
             let wasBehind = Settings.mapsBehind.contains(book.id)
@@ -251,8 +264,8 @@ import GleemanKit
                                                  "links": String(story.links.count), "kind": story.kind.rawValue, "music": String(story.music),
                                                  "epub spellings": String(spellings), "took": String(format: "%.1f", Date.now.timeIntervalSince(began))])
             // What shows the book was made before its people were found.
+            if wasBehind || older { model.mapsUsed += 1 }
             if wasBehind {
-                model.mapsUsed += 1
                 if let open = model.player.book, open.id == book.id { await model.comeback.prepare(model, open, again: true) }
             }
         case .failure(let error):

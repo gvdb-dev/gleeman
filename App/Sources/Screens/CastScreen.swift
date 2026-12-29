@@ -231,6 +231,8 @@ struct CastScreen: View {
             await reload()
             if let start, let load, member(start, in: load) != nil { trail = [.person(start)] }
         }
+        // Made again in a new way while it was open: a fix is never made on the old one.
+        .onChange(of: model.mapsUsed) { Task { await reload() } }
         .sheet(item: $sheet, onDismiss: { next?(); next = nil }) { which in
             if let load { sheetView(which, load).presentationDragIndicator(.visible) }
         }
@@ -902,7 +904,7 @@ private struct SplitSheet: View {
                     HStack(spacing: 12) {
                         Button {
                             if on { ticked.remove(s.spelling) } else { ticked.insert(s.spelling) }
-                            if !typed { name = ticked.max { $0.count != $1.count ? $0.count < $1.count : $0 > $1 } ?? "" }
+                            if !typed { name = ticked.max { $0.count != $1.count ? $0.count < $1.count : $0 > $1 }.map(writtenName) ?? "" }
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(on ? Theme.ground : .clear)
@@ -911,7 +913,7 @@ private struct SplitSheet: View {
                                     .overlay(Circle().stroke(on ? Theme.ink : Color.secondary.opacity(0.5), lineWidth: 2))
                                     .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(s.spelling).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
+                                    Text(writtenName(s.spelling)).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
                                     Text(span(s.first, s.last)).font(.system(size: 12.5)).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 6)

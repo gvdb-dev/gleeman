@@ -488,11 +488,12 @@ enum SleepLength: Equatable {
     var inCar: Bool { AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .carAudio } }
 
     private func offerChanged() {
+        jumps.lasts = UIAccessibility.isVoiceOverRunning ? Jumps.spoken : Jumps.usual
         wayBack = jumps.offer(at: .now)
         fading?.cancel()
         guard wayBack != nil else { return }
-        fading = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Jumps.lasts))
+        fading = Task { [weak self, lasts = jumps.lasts] in
+            try? await Task.sleep(for: .seconds(lasts))
             guard !Task.isCancelled, let self else { return }
             self.wayBack = self.jumps.offer(at: .now)
         }

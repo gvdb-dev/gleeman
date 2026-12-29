@@ -45,7 +45,7 @@ extension Story {
                 guard let left else { continue }
                 var other = part
                 other.id = next
-                other.name = displayName(other.spellings)
+                other.name = CastEdits.bookName(other)
                 next += 1
                 rest = left
                 made.append(other)

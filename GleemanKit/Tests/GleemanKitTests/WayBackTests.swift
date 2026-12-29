@@ -37,6 +37,14 @@ private let noon = Date(timeIntervalSinceReferenceDate: 800_000_000)
         #expect(jumps.offer(at: noon + 10) == nil)
     }
 
+    @Test func withVoiceOverTheOfferLastsAMinute() {
+        var jumps = Jumps()
+        jumps.lasts = Jumps.spoken
+        jumps.moved(from: 760, to: 1800, at: noon)
+        #expect(jumps.offer(at: noon + 59) != nil)
+        #expect(jumps.offer(at: noon + 60) == nil)
+    }
+
     @Test func aSecondBigJumpWhileTheOfferShowsKeepsThePlaceYouStartedFrom() {
         var jumps = Jumps()
         jumps.moved(from: 760, to: 1800, at: noon)

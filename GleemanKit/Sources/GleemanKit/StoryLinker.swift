@@ -9,6 +9,7 @@ enum Linker {
         var fem: Set<String> = []
         /// Names that are plain words too: after a name they are the word ("Cameron rose").
         var alsoWords: Set<String> = []
+        var families = Families()
 
         // linker.py:125 and 142
         static let capsRx = Rx(#"(?<![.!?] )(?<!^)\b([A-Z][a-z]{2,}) ([A-Z][a-z]{3,})\b"#)
@@ -76,7 +77,7 @@ enum Linker {
                 groups[home].append(n)
                 continue
             }
-            if let g = groups.firstIndex(where: { Spelling.sameSpelling(c, Spelling.core($0[0]).token) && !Spelling.familyClash(n, $0) }) {
+            if let g = groups.firstIndex(where: { Spelling.sameSpelling(c, Spelling.core($0[0]).token) && !Spelling.familyClash(n, $0) && !history.families.clash([n], $0) }) {
                 groups[g].append(n)
             } else {
                 groups.append([n])
@@ -132,7 +133,7 @@ enum Linker {
         }
         var firsts: [Int: Set<Int>] = [:]
         for (f, s) in caps {
-            if let gf = find(f), let gs = find(s), gf != gs, personishGroups.contains(gf), personishGroups.contains(gs) {
+            if let gf = find(f), let gs = find(s), gf != gs, personishGroups.contains(gf), personishGroups.contains(gs), !history.families.clash(groups[gf], groups[gs]) {
                 firsts[gf, default: []].insert(gs)
             }
         }

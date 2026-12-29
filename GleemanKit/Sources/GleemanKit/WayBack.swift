@@ -16,8 +16,11 @@ public struct WayBack: Hashable, Sendable {
 public struct Jumps: Sendable {
     /// A move of more than this many seconds is a jump worth a way back.
     public static let big = 60.0
-    /// How long the way back is offered.
-    public static let lasts = 10.0
+    /// How long the way back is offered, and how long with VoiceOver, where it has to be heard and then found.
+    public static let usual = 10.0, spoken = 60.0
+
+    /// How long the next one is offered.
+    public var lasts = Jumps.usual
 
     private var kept: (way: WayBack, at: Date)?
 
@@ -34,7 +37,7 @@ public struct Jumps: Sendable {
 
     /// The way back on offer, if there still is one.
     public func offer(at now: Date) -> WayBack? {
-        guard let kept, now.timeIntervalSince(kept.at) < Self.lasts else { return nil }
+        guard let kept, now.timeIntervalSince(kept.at) < lasts else { return nil }
         return kept.way
     }
 

@@ -106,13 +106,12 @@ struct StoryPeopleTests {
         #expect(displayName(["Mikhail Semyonovich Filitov": 3]) == "Mikhail Filitov")
     }
 
-    /// Two first names on one surname are two people. "Mr. Bledsoe" and "Mrs. Bledsoe" both clean to "Bledsoe" in the
-    /// research rule (titles are stripped before anything else), so they are one person there.
+    /// Two first names on one surname are two people. So are "Mr. Bledsoe" and "Mrs. Bledsoe" (see StoryFamiliesTests).
     @Test func familyStaysApart() {
         let people = book(rep(3, Said("Jim Bledsoe said no.", "Jim Bledsoe")) + rep(3, Said("Mary Bledsoe said yes.", "Mary Bledsoe"))).people
         #expect(people.map(\.name) == ["Jim Bledsoe", "Mary Bledsoe"])
         let titled = book(rep(3, Said("Mr. Bledsoe said no.", "Mr. Bledsoe")) + rep(3, Said("Mrs. Bledsoe said yes.", "Mrs. Bledsoe"))).people
-        #expect(titled.map(\.name) == ["Bledsoe"])
+        #expect(titled.map(\.name) == ["Mr. Bledsoe", "Mrs. Bledsoe"])
     }
 
     @Test func nationalitiesAreNotPeople() {

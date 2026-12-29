@@ -14,6 +14,9 @@ public struct Person: Codable, Equatable, Sendable, Identifiable {
     public var narrated: [Double]
     /// The spelling said at each mention, beside `mentions`. Empty in a story file from before it was kept; "" where unknown.
     public var mentionSpellings: [String]
+    /// How many uses of a surname of theirs have a title before it, by both: "Mr Bennet". The uses are kept as the surname alone,
+    /// as before families were told apart, so what the listener fixed by it is still theirs.
+    var titled: [String: Int] = [:]
     /// True when `name` is one the listener typed (`CastEdits`). Not kept in the file.
     public var typedName = false
     /// The spellings the name is made from, when not all of them: a merged person is named from the one picked. Not kept.
@@ -38,7 +41,7 @@ public struct Person: Codable, Equatable, Sendable, Identifiable {
         self.mentionSpellings = mentionSpellings
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, spellings, mentions, narrator, narrated, mentionSpellings }
+    private enum CodingKeys: String, CodingKey { case id, name, spellings, mentions, narrator, narrated, mentionSpellings, titled }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -49,6 +52,7 @@ public struct Person: Codable, Equatable, Sendable, Identifiable {
         narrator = try c.decode(Bool.self, forKey: .narrator)
         narrated = try c.decode([Double].self, forKey: .narrated)
         mentionSpellings = try c.decodeIfPresent([String].self, forKey: .mentionSpellings) ?? []
+        titled = try c.decodeIfPresent([String: Int].self, forKey: .titled) ?? [:]
     }
 }
 
@@ -60,20 +64,24 @@ public enum StoryPeople {
     public static func people(hits: [NameHit], lines: [StoryNames.Line], chapters: [Chapter]) -> [Person] {
         var book = Book(hits: hits, lines: lines, chapters: chapters)
         book.propagate()
+        let apart = book.takeApart()
         var clusters = book.cast()
-        joinFirstNames(&clusters)
-        joinSurnames(&clusters)
+        joinFirstNames(&clusters, families: book.families)
+        joinSurnames(&clusters, families: book.families)
         joinCutOffs(&clusters)
+        addApart(&clusters, apart, families: book.families, lines: lines)
         let acting = book.acting(clusters)
-        dropNonPeople(&clusters, kinds: book.kinds, acting: acting)
+        dropNonPeople(&clusters, kinds: book.kinds, acting: acting, living: book.living(clusters), surnames: Set(book.families.families.keys))
         book.dropThings(&clusters)
         book.narrators(&clusters)
         clusters.sort { $0.rank > $1.rank }
         return clusters.enumerated().map { i, c in
             // Sorted by time, then spelling, so each mention keeps its spelling beside it.
             let said = zip(c.times, c.said).sorted { ($0.0, $0.1) < ($1.0, $1.1) }
-            return Person(id: i + 1, name: display(c.sp, narrator: c.narrator), spellings: c.sp.counts, mentions: said.map(\.0),
-                          narrator: c.narrator, narrated: c.narrated.sorted(), mentionSpellings: said.map(\.1))
+            var p = Person(id: i + 1, name: display(called(c.sp, c.titled, of: c.sp.counts), narrator: c.narrator), spellings: c.sp.counts, mentions: said.map(\.0),
+                           narrator: c.narrator, narrated: c.narrated.sorted(), mentionSpellings: said.map(\.1))
+            p.titled = c.titled
+            return p
         }
     }
 
@@ -122,6 +130,8 @@ public enum StoryPeople {
         var times: [Double]
         /// The spelling said at each of `times`.
         var said: [String]
+        /// As `Person.titled`.
+        var titled: [String: Int] = [:]
         var narrator = false
         var narrated: [Double] = []
 
@@ -141,6 +151,7 @@ public enum StoryPeople {
             b.chapters.formUnion(chapters)
             b.times += times
             b.said += said
+            b.titled.merge(titled, uniquingKeysWith: +)
         }
     }
 
@@ -158,6 +169,25 @@ public enum StoryPeople {
         var tagged: [[NameHit]] = []
         /// The known names that are plain words too ("Rose", "Will"), by the book's own use of them.
         var alsoWords: Set<String> = []
+        /// The people with one surname whom the book tells apart by a title.
+        var families = Families()
+
+        /// Finds the families, and takes those with a title of their own out of the lines' names, to be added after the joins.
+        mutating func takeApart() -> [(who: Families.Apart, chapters: Set<Int>)] {
+            let lines = parts.flatMap(\.lines)
+            var names = parts.flatMap(\.names)
+            families = Families(lines: lines, names: names)
+            let apart = families.takeApart(lines: lines, names: &names)
+            if apart.isEmpty { return [] }
+            var from = 0, chapter: [Int] = []
+            for p in parts.indices {
+                let n = parts[p].names.count
+                parts[p].names = Array(names[from..<(from + n)])
+                from += n
+                chapter += Array(repeating: p, count: n)
+            }
+            return apart.map { a in (a, Set(a.said.map { chapter[$0.line] })) }
+        }
 
         init(hits: [NameHit], lines: [StoryNames.Line], chapters: [Chapter]) {
             let heads = chapters.sorted { $0.start < $1.start }
@@ -293,7 +323,7 @@ public enum StoryPeople {
         /// Steps 1 and 2: each chapter's people join the book's cast. book_graph.py:74 to 100.
         func cast() -> [Cluster] {
             var clusters: [Cluster] = []
-            var history = Linker.History(alsoWords: alsoWords)
+            var history = Linker.History(alsoWords: alsoWords, families: families)
             /// The names each chapter's rules left out, with when they were said.
             var left: [(part: Int, name: String, times: [Double])] = []
             for (p, part) in parts.enumerated() where !part.lines.isEmpty {
@@ -311,7 +341,7 @@ public enum StoryPeople {
                     let gnorm = Set(g.map(Spelling.norm))
                     let shared = clusters.filter { c in c.sp.keys.contains { gnorm.contains(Spelling.norm($0)) } }
                     let sound = clusters.filter { Spelling.sameSpelling(Spelling.core(lead).token, Spelling.core($0.sp.lead).token) }
-                    let cands = (shared.isEmpty ? sound : shared).filter { !Spelling.familyClash(lead, $0.sp.mostCommon().map(\.0)) }
+                    let cands = (shared.isEmpty ? sound : shared).filter { !Spelling.familyClash(lead, $0.sp.mostCommon().map(\.0)) && !families.clash(g, $0.sp.keys) }
                     let gtimes = g.flatMap { times[$0] ?? [] }
                     let gsaid = g.flatMap { n in (times[n] ?? []).map { _ in n } }
                     if let first = cands.first {
@@ -365,6 +395,38 @@ public enum StoryPeople {
                 }
             }
             return Set(does.filter { $0.value >= 2 && 20 * $0.value >= said[$0.key, default: 0] }.keys)
+        }
+
+        /// Those who do what people do in one use in ten, speak or think twice, and whom nobody is in, at or from. A ship does the first alone. In sixteen novels people called places
+        /// by the tagger are under 6% there, and places at 11% and up.
+        func living(_ clusters: [Cluster]) -> Set<ObjectIdentifier> {
+            var owner: [String: ObjectIdentifier] = [:]
+            // Not by a slip: "London" said once in her line.
+            for c in clusters { for n in c.sp.keys where Spelling.words(n).count == 1 && owner[n] == nil && 10 * c.sp[n] >= c.mentions { owner[n] = ObjectIdentifier(c) } }
+            if owner.isEmpty { return [] }
+            let rx = Rx(#"(?:\b([Ii]n|[Aa]t|[Nn]ear|[Ii]nto|[Ff]rom|[Tt]hrough|leave|left|quit|reached|said|asked|cried|replied|answered|exclaimed) )?\b("#
+                + owner.keys.sorted { $0.count != $1.count ? $0.count > $1.count : $0 < $1 }.map(Rx.escape).joined(separator: "|")
+                + #")\b(?: (had|was|is|has|would|could|did|will|cried|"# + Book.doing + #")\b)?"#)
+            var said: [ObjectIdentifier: Int] = [:], does: [ObjectIdentifier: Int] = [:], there: [ObjectIdentifier: Int] = [:], speaks: [ObjectIdentifier: Int] = [:]
+            for part in parts {
+                for line in part.lines {
+                    for m in rx.groups(line.text) {
+                        guard let c = owner[m[1]] else { continue }
+                        said[c, default: 0] += 1
+                        let after = ["said", "asked", "cried", "replied", "answered", "exclaimed"].contains(m[0])
+                        if after || !m[2].isEmpty, !["", "had", "was", "is", "has", "would", "could", "did", "will"].contains(m[2]) || after { speaks[c, default: 0] += 1 }
+                        if after || !m[2].isEmpty { does[c, default: 0] += 1 }
+                        else if !m[0].isEmpty { there[c, default: 0] += 1 }
+                    }
+                }
+            }
+            let living = Set(said.filter { $0.value >= 10 && (speaks[$0.key] ?? 0) >= 2 && 10 * (does[$0.key] ?? 0) >= $0.value && ((there[$0.key] ?? 0) <= 1 || 100 * (there[$0.key] ?? 0) <= 6 * $0.value) }.keys)
+            return living.union(titled(clusters))
+        }
+
+        /// Those said with "Mrs." or another title straight before one of their names, three times or more.
+        func titled(_ clusters: [Cluster]) -> Set<ObjectIdentifier> {
+            Set(clusters.filter { c in c.sp.keys.contains { n in Spelling.words(n).last.map { families.titledUses[$0] ?? 0 >= 3 && 10 * c.sp[n] >= c.mentions } ?? false } }.map { ObjectIdentifier($0) })
         }
 
         /// Takes out what the book says with "the" or "a" in front one time in five or more ("the Kazakh", "a Luger"): in the test
@@ -457,7 +519,7 @@ public enum StoryPeople {
 
     /// A first name alone joins the surname it is clearly most often said with ("Misha Filitov"), unless that reads as
     /// a relative. book_graph.py:116 to 149.
-    static func joinFirstNames(_ clusters: inout [Cluster]) {
+    static func joinFirstNames(_ clusters: inout [Cluster], families: Families = Families()) {
         var fulls = Tally()
         for c in clusters { for (n, k) in c.sp.items { fulls.add(Spelling.norm(n), k) } }
         let fullWords = fulls.items.map { (Spelling.words($0.0), $0.1) }.filter { $0.0.count >= 2 }
@@ -471,7 +533,7 @@ public enum StoryPeople {
             var votes: [(Cluster, Int)] = []
             for (w, k) in fullWords where w[0] == first && w.last!.count >= 4 {
                 // exact: "Lamaran" is not "Cameron"
-                guard let b = clusters.first(where: { c in c.sp.keys.contains { Spelling.norm($0) == w.last! } }), b !== a else { continue }
+                guard let b = clusters.first(where: { c in c.sp.keys.contains { Spelling.norm($0) == w.last! } }), b !== a, !families.clash([lead], b.sp.keys) else { continue }
                 if let i = votes.firstIndex(where: { $0.0 === b }) { votes[i].1 += k } else { votes.append((b, k)) }
             }
             let ranked = votes.enumerated().sorted { $0.element.1 != $1.element.1 ? $0.element.1 > $1.element.1 : $0.offset < $1.offset }.map(\.element)
@@ -492,7 +554,7 @@ public enum StoryPeople {
 
     /// A surname kept apart in the early chapters joins the person a later chapter gave it to: most of its uses are spellings
     /// that person is also known by, only one person has them, and no first name says otherwise.
-    static func joinSurnames(_ clusters: inout [Cluster]) {
+    static func joinSurnames(_ clusters: inout [Cluster], families: Families = Families()) {
         func givens(_ c: Cluster) -> [String] {
             c.sp.keys.compactMap(Spelling.given).filter { !Spelling.titles.contains($0.lowercased()) }
         }
@@ -503,7 +565,7 @@ public enum StoryPeople {
                 let shared = a.sp.keys.filter { b.sp[$0] > 0 }
                 return shared.reduce(0) { $0 + b.sp[$1] } >= 3 && 2 * shared.reduce(0) { $0 + a.sp[$1] } >= a.sp.total
             }
-            guard hosts.count == 1, let b = hosts.first else { continue }
+            guard hosts.count == 1, let b = hosts.first, !families.clash(a.sp.keys, b.sp.keys) else { continue }
             let theirs = givens(b) + Spelling.words(b.sp.lead).prefix(1)
             if givens(a).contains(where: { g in !theirs.contains { Spelling.sameFirst(g, $0) || sameNick(g, $0) } }) { continue }
             a.merge(into: b)
@@ -540,13 +602,19 @@ public enum StoryPeople {
 
     /// Not people: family and address words on their own, acronyms, names the tagger mostly calls a place or an
     /// organisation, and nationalities. book_graph.py:165 to 196.
-    static func dropNonPeople(_ clusters: inout [Cluster], kinds: [String: [NameHit.Kind: Int]], acting: Set<ObjectIdentifier> = []) {
+    static func dropNonPeople(_ clusters: inout [Cluster], kinds: [String: [NameHit.Kind: Int]], acting: Set<ObjectIdentifier> = [], living: Set<ObjectIdentifier> = [], surnames: Set<String> = []) {
         clusters.removeAll { c in c.sp.keys.allSatisfy { kin.contains($0.lowercased()) } }
         clusters.removeAll { c in
             if c.narrator { return false }
             if c.sp.keys.allSatisfy({ capitals.search($0) }) { return true }
             let tot = c.sp.keys.reduce(0) { $0 + (kinds[$1]?.values.reduce(0, +) ?? 0) }
             let non = c.sp.keys.reduce(0) { $0 + (kinds[$1]?[.place] ?? 0) + (kinds[$1]?[.organisation] ?? 0) }
+            let places = c.sp.keys.reduce(0) { $0 + (kinds[$1]?[.place] ?? 0) }
+            // "Lydia", whom the tagger knows as a country.
+            if living.contains(ObjectIdentifier(c)), 2 * places > non || !c.titled.isEmpty || c.sp.keys.contains(where: { Families.calls[Spelling.words($0).first ?? ""] != nil && Spelling.words($0).count == 2 }) { return false }
+            // "Nanny Bennet" is one of the family, whatever the tagger says.
+            let whole = c.sp.items.filter { n, _ in let w = Spelling.words(n); return w.count >= 2 && surnames.contains(w[w.count - 1]) }.reduce(0) { $0 + $1.1 }
+            if whole >= Families.fewest, 5 * whole >= c.mentions { return false }
             return tot > 0 && Double(non) > 0.5 * Double(tot) && !acting.contains(ObjectIdentifier(c))
         }
         clusters.removeAll { nation.search($0.sp.lead) }
@@ -555,11 +623,18 @@ public enum StoryPeople {
 
 /// The name to show for a person's spellings: the commonest first name and surname said together ("Jack Ryan",
 /// "Misha Filitov"), else the commonest spelling. Ties go to the more common spelling, then the first in alphabetical order.
-public func displayName(_ spellings: [String: Int], narrator: Bool = false) -> String {
+public func displayName(_ spellings: [String: Int], narrator: Bool = false) -> String { displayName(spellings, narrator: narrator, titled: [:], of: [:]) }
+
+/// Of someone some of whose uses of a surname have a title: `titled` of `all` their uses.
+func displayName(_ spellings: [String: Int], narrator: Bool, titled: [String: Int], of all: [String: Int]) -> String {
     // The rare ones never decide it, and each surname is weighed against every other name.
     let ordered = spellings.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(60)
-    return StoryPeople.display(Tally(ordered.map { ($0.key, $0.value) }), narrator: narrator)
+    let sp = Tally(ordered.map { ($0.key, $0.value) })
+    return StoryPeople.display(titled.isEmpty ? sp : StoryPeople.called(sp, titled, of: all), narrator: narrator)
 }
+
+/// A spelling as it is written: "Mrs. Bennet" for the "Mrs Bennet" it is kept by.
+public func writtenName(_ spelling: String) -> String { StoryPeople.dotted(spelling) }
 
 extension StoryPeople {
     // book_graph.py:238 to 240
@@ -571,6 +646,21 @@ extension StoryPeople {
     /// every time it is said, at least 3, in its commonest spelling; the first name must be said alone twice or more,
     /// or be in 3 or more full names. book_graph.py:241 to 262.
     static func display(_ sp: Tally, narrator: Bool) -> String {
+        let name = bareName(sp, narrator: narrator), words = Spelling.words(name)
+        // Of a family, he is "Mr. Bennet" where the book calls him so one time in four.
+        if words.count == 1, sp["Mr \(name)"] > 0, 3 * sp["Mr \(name)"] >= sp[name] { return dotted("Mr \(name)") }
+        // Nor is he Eliza, who was taken for him once or twice.
+        if words.count == 2, sp["Mr \(words[1])"] > 3 * (sp[words[0]] + sp[name]) { return dotted("Mr \(words[1])") }
+        return dotted(name)
+    }
+
+    /// "Mrs. Bennet" as it is written, from "Mrs Bennet" as it is kept.
+    static func dotted(_ name: String) -> String {
+        for t in ["Mr ", "Mrs "] where name.hasPrefix(t) { return t.dropLast() + ". " + name.dropFirst(t.count) }
+        return name
+    }
+
+    private static func bareName(_ sp: Tally, narrator: Bool) -> String {
         if sp.isEmpty { return narrator ? "The narrator" : "" }
         if narrator && sp["Narrator"] > 0 { return "The narrator" }
         let multi: [([String], Int)] = sp.items.compactMap { s, k in

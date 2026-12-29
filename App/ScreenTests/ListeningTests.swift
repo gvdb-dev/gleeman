@@ -109,6 +109,31 @@ import XCTest
         picture("Book page")
     }
 
+    /// The way out of a menu for someone who cannot see that a touch beside it closes it.
+    func testAMenuHasAClose() {
+        launchWithSample()
+        openThePlayer()
+        button(startingWith: "Speed, ").tap()
+        see(app.buttons["Slower"], "the speed menu")
+        XCTAssertTrue(app.buttons["Faster"].exists, "Plus says what it does")
+        XCTAssertTrue(app.buttons["Close"].exists, "The menu can be closed by name")
+        closeTheMenu()
+        until("the menu closes") { !app.buttons["Slower"].exists }
+        XCTAssertFalse(app.buttons["Close"].exists, "Close goes with the menu")
+    }
+
+    func testSettingsAreFoundByWhatIsSaidUnderThem() {
+        launchWithSample()
+        button("Settings").tap()
+        let field = app.textFields["Search settings"]
+        see(field, "the settings")
+        field.tap()
+        field.typeText("few seconds earlier")
+        until("the others go") { !app.staticTexts["Skip back"].exists }
+        see(app.staticTexts["Smart rewind"], "the one that says it")
+        picture("Settings found")
+    }
+
     func testSearchFindsABookAndSaysWhenThereIsNone() {
         launchWithSample()
         let field = app.textFields.firstMatch

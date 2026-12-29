@@ -52,7 +52,7 @@ struct KeepSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text(mark == nil ? "What was that?" : "Add to Book map").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
+                Text(mark == nil ? "What was that?" : "Add to the book map").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
                 HStack(spacing: 8) {
                     Image(systemName: "bookmark.fill").font(.system(size: 12))
                     Text(banner).monospacedDigit().lineLimit(2)
@@ -133,7 +133,8 @@ struct KeepSheet: View {
 
     /// The sentence from a word before the name, so the name shows on one line.
     private func snippet(_ item: JustHeard) -> String {
-        guard let found = item.text.range(of: item.spelling, options: item.kind == .person ? [] : .caseInsensitive) else { return item.text }
+        // "Mrs Quill" is "Mrs. Quill" in the text.
+        guard let found = [item.spelling, writtenName(item.spelling)].lazy.compactMap({ item.text.range(of: $0, options: item.kind == .person ? [] : .caseInsensitive) }).first else { return item.text }
         let before = item.text[..<found.lowerBound].split(separator: " ")
         guard before.count > 2 else { return item.text }
         return "\u{2026}" + before.suffix(item.kind == .person ? 1 : 3).joined(separator: " ") + " " + item.text[found.lowerBound...]
@@ -150,7 +151,7 @@ struct KeepSheet: View {
                 .padding(.horizontal, 14).frame(height: 46)
                 .background(Theme.card, in: .rect(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(.primary))
             if !found.isEmpty {
-                castHeading("In Book map").padding(.top, 14)
+                castHeading("In the book map").padding(.top, 14)
                 ForEach(found.prefix(3), id: \.person.id) { member in
                     Button { pick(member) } label: {
                         HStack(spacing: 12) {

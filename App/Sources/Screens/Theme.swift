@@ -190,7 +190,7 @@ struct MiniBar: View {
         if let book = model.player.book {
             HStack(spacing: 12) {
                 HStack(spacing: 12) {
-                    CoverView(book: book, model: model).frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 8)).growsIntoPlayer(space)
+                    CoverView(book: book, model: model).frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 8)).growsIntoPlayer(space).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(book.title).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
                         Text(model.player.chapterTitle == book.title ? book.author : model.player.chapterTitle).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
@@ -199,6 +199,7 @@ struct MiniBar: View {
                 }
                 .contentShape(.rect)
                 .onTapGesture { open?() }
+                .readsAsButton("Opens the player") { open?() }
                 Button { model.player.toggle() } label: {
                     Image(systemName: model.player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 22)).frame(width: 44, height: 44)
                 }
