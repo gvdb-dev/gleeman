@@ -9,6 +9,9 @@ struct SettingsScreen: View {
     @AppStorage("skipForward") private var skipForward = 30.0
     @AppStorage("defaultSpeed") private var defaultSpeed = 1.0
     @AppStorage("sleepDefault") private var sleepDefault = 30
+    @AppStorage("headsetSkips") private var headsetSkips = false
+    @AppStorage("wholeBookLine") private var wholeBookLine = false
+    @AppStorage("readAlongButton") private var readAlongButton = true
     @AppStorage("restartEarlier") private var restartEarlier = true
     @AppStorage("evenVolume") private var evenVolume = false
     @AppStorage("louder") private var louder = false
@@ -50,6 +53,9 @@ struct SettingsScreen: View {
                 group("Listening", [
                     ("Skip back", AnyView(choice("Skip back", $skipBack, lengths) { "\(Int($0)) s" }), nil),
                     ("Skip forward", AnyView(choice("Skip forward", $skipForward, lengths) { "\(Int($0)) s" }), "Hold either skip button to change chapter."),
+                    ("Back and next on headphones", AnyView(choice("Back and next on headphones", $headsetSkips, [false, true]) { $0 ? "Skip" : "Change chapter" }), headsetNote),
+                    ("Timeline shows", AnyView(choice("Timeline shows", $wholeBookLine, [false, true]) { $0 ? "Whole book" : "Chapter" }), nil),
+                    ("Read along button", AnyView(toggle("Read along button", $readAlongButton)), "Off, the words are still made for your marks."),
                     ("Speed for new books", AnyView(choice("Speed for new books", $defaultSpeed, [0.8, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2]) { Words.speed($0) }), nil),
                     ("Sleep timer starts at", AnyView(choice("Sleep timer starts at", $sleepDefault, [5, 15, 30, 45, 60]) { "\($0) min" }), nil),
                     ("When a book ends", AnyView(choice("When a book ends", $whenBookEnds, WhenBookEnds.allCases.map(\.rawValue), short: { WhenBookEnds(saved: $0).short }) { WhenBookEnds(saved: $0).name }.onChange(of: whenBookEnds) {
@@ -261,6 +267,10 @@ struct SettingsScreen: View {
             .foregroundStyle(.secondary).font(.system(size: 17))
         }
         .tint(.secondary).accessibilityLabel("Linked folders").accessibilityValue(model.folders.isEmpty ? "None" : "\(model.folders.count)")
+    }
+
+    private var headsetNote: String {
+        nextTrackMarks ? "Next makes a mark, as chosen under Marks." : headsetSkips ? "With CarPlay they still change chapter." : "By the seconds above, if you choose Skip."
     }
 
     private var folderNote: String {

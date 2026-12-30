@@ -4,6 +4,8 @@ import SwiftUI
 /// The listening screen: the cover, and the control area everything else sits on.
 struct CoverScreen: View {
     @Bindable var model: Model
+    @AppStorage("wholeBookLine") private var wholeBookLine = false
+    @AppStorage("readAlongButton") private var readAlongButton = true
     /// The app's own light or dark, for the sheets this dark screen opens.
     let outer: ColorScheme
     @Environment(\.dismiss) private var dismiss
@@ -91,7 +93,7 @@ struct CoverScreen: View {
                             // Only the button opens the words: a touch on the cover as the phone locks could open them unseen.
                             Color.clear
                                 .overlay(alignment: .bottomTrailing) {
-                                    if book.text != nil, model.readAlong.text != nil, model.justFinished != book.id, !comeback {
+                                    if readAlongButton, book.text != nil, model.readAlong.text != nil, model.justFinished != book.id, !comeback {
                                         Button {
                                             player.setText(book.text, readsAlong: true, why: "read along button")
                                             WordsFromAudio.shared.wordsOpened(model)
@@ -214,6 +216,12 @@ struct CoverScreen: View {
         }
     }
 
+    /// What the timeline covers: the chapter, or the whole book for those who chose that.
+    private var line: PlayerLine {
+        let player = model.player
+        return PlayerLine(whole: wholeBookLine, chapter: player.chapterStart...max(player.chapterStart, player.chapterEnd), length: player.book?.duration ?? 0)
+    }
+
     /// The mark that was just made, and not one that only came with a book opened since.
     private func isNew(_ mark: Mark, _ marked: Date) -> Bool { abs(marked.timeIntervalSince(mark.made)) < 3 }
 
@@ -222,8 +230,8 @@ struct CoverScreen: View {
         let player = model.player, new = Set(now).subtracting(before)
         // Not for the marks of a book opened just after, nor for one that came from the Mac, nor from a button that is hidden.
         guard let marked = model.justMarked, !still, player.markButton != .hidden, new.count == 1, markAt != .zero, lineAt != .zero,
-              let mark = model.openMarks.first(where: { new.contains($0.id) && isNew($0, marked) }), mark.pressed >= player.chapterStart, mark.pressed < player.chapterEnd else { return }
-        let fraction = (mark.pressed - player.chapterStart) / max(1, player.chapterEnd - player.chapterStart)
+              let mark = model.openMarks.first(where: { new.contains($0.id) && isNew($0, marked) }), line.holds(mark.pressed) else { return }
+        let fraction = line.fraction(of: mark.pressed)
         flight = Flight(id: mark.id, from: CGPoint(x: markAt.midX, y: markAt.midY), to: CGPoint(x: lineAt.minX + lineAt.width * fraction, y: lineAt.midY))
     }
 
@@ -262,7 +270,7 @@ struct CoverScreen: View {
                             } else { Text(skipping ? "NEXT ON THIS IPHONE" : "NEXT") }
                         }
                         .font(.system(size: 12.5, weight: .semibold)).kerning(1).opacity(0.65).lineLimit(1).minimumScaleFactor(0.7)
-                        Text(next.title).font(.system(size: 17.5, weight: .bold)).lineLimit(2)
+                        Text(next.title).font(.system(size: 17.5, weight: .bold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         Text([next.seriesNumber.map { "Book \(numberWords($0))" }, Words.length(next.duration)].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 14)).opacity(0.7).monospacedDigit()
                     }
                     Spacer(minLength: 0)
@@ -295,13 +303,12 @@ struct CoverScreen: View {
 
     private func low(_ book: Book, card: Bool, tone: Color, reading: Bool) -> some View {
         let player = model.player
-        let length = max(1, player.chapterEnd - player.chapterStart)
-        let fraction = scrub ?? min(1, max(0, (player.place - player.chapterStart) / length))
-        let ticks = model.openMarks.filter { $0.pressed >= player.chapterStart && $0.pressed < player.chapterEnd }.map { (id: $0.id, at: ($0.pressed - player.chapterStart) / length) }
+        let line = line, fraction = scrub ?? line.fraction(of: player.place)
+        let ticks = model.openMarks.filter { line.holds($0.pressed) }.map { (id: $0.id, at: line.fraction(of: $0.pressed)) }
         // The one just made, whose tick waits for the spark.
         let newest = still ? nil : model.justMarked.flatMap { marked in model.openMarks.max { $0.made < $1.made }.flatMap { isNew($0, marked) ? $0.id : nil } }
         let held = scrub != nil
-        let shown = player.chapterStart + fraction * length
+        let shown = line.place(at: fraction)
         return VStack(alignment: .leading, spacing: 0) {
             if let card = model.extensions.playerCard?(model, book) { card.padding(.bottom, 16) }
             VStack(alignment: .leading, spacing: 0) {
@@ -380,20 +387,22 @@ struct CoverScreen: View {
                     .updating($scrubbing) { _, scrubbing, _ in scrubbing = true }
                     .onChanged { scrub = min(1, max(0, $0.location.x / w)) }
                     .onEnded {
-                        player.seek(to: player.chapterStart + min(1, max(0, $0.location.x / w)) * length, why: "timeline")
+                        player.seek(to: line.place(at: $0.location.x / w), why: "timeline")
                         scrub = nil
                     })
             }
             .frame(height: 30)
-            .accessibilityElement().accessibilityLabel("Place in chapter").accessibilityValue(Words.clock(shown - player.chapterStart))
+            .accessibilityElement().accessibilityLabel(line.whole ? "Place in book" : "Place in chapter")
+            .accessibilityValue(line.whole ? "\(bookPercentWords(fraction)), \(book.chapter(at: shown).title)" : Words.clock(shown - line.start))
             .accessibilityAdjustableAction { direction in
-                guard let to = chapterStep(from: player.place, start: player.chapterStart, end: player.chapterEnd, forward: direction == .increment) else { return }
+                guard let to = line.step(from: player.place, forward: direction == .increment) else { return }
                 player.seek(to: to, why: "timeline")
             }
             HStack {
-                Text(Words.clock(shown - player.chapterStart))
-                Spacer()
-                Text("\(Words.length((player.chapterEnd - shown) / player.speed)) left")
+                // While a finger moves over the whole book, where it is: a chapter is easier to find than a percentage.
+                Text(!line.whole ? Words.clock(shown - line.start) : held ? book.chapter(at: shown).title : bookPercentWords(fraction)).lineLimit(1)
+                Spacer(minLength: 12)
+                Text("\(Words.length((line.end - shown) / player.speed)) left").fixedSize()
             }
             .font(.system(size: 14)).monospacedDigit().opacity(0.72)
             controls.highPriorityGesture(slide(book, reading: reading)).padding(.top, 26)

@@ -770,7 +770,11 @@ enum SleepLength: Equatable {
         on(remote.pauseCommand, "pause") { player, _ in player.pause() }
         on(remote.togglePlayPauseCommand, "toggle") { player, _ in if !player.onRemotePlay(.toggle) { player.toggle() } }
         on(remote.nextTrackCommand, "next") { $0.onNextTrack($1) }
-        on(remote.previousTrackCommand, "previous") { player, _ in player.previousChapter() }
+        on(remote.previousTrackCommand, "previous") { player, _ in
+            if headsetPress(forward: false, marks: false, skips: Settings.headsetSkips, carPlay: player.inCar) == .skip {
+                player.skip(-Settings.skipBack, why: "headset previous")
+            } else { player.previousChapter() }
+        }
         on(remote.skipForwardCommand, "forward") { player, _ in player.skip(Settings.skipForward, why: "remote forward") }
         on(remote.skipBackwardCommand, "back") { player, _ in player.skip(-Settings.skipBack, why: "remote back") }
         settingsChanged()

@@ -327,6 +327,8 @@ private struct ContinueShelf: View {
                         Text(first.chapter(at: seconds).title == first.title ? first.author : first.chapter(at: seconds).title).font(.system(size: 14.5)).foregroundStyle(.secondary).lineLimit(1)
                         Text("\(Words.length(listenersTime(end - seconds, speed: model.speed(of: first)))) left\(first.sample == true ? "\u{00A0}\u{00B7} Sample" : " in chapter")").font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         ProgressView(value: model.fraction(of: first)).tint(.primary).padding(.top, 6)
+                            // The time above is the chapter’s, so this says what it is of.
+                            .accessibilityElement(children: .ignore).accessibilityLabel(bookPercentWords(model.fraction(of: first)))
                     }
                     Spacer(minLength: 0)
                 }
