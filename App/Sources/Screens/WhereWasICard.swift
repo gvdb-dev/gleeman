@@ -28,6 +28,16 @@ import UIKit
     @ObservationIgnored private var waiting: Task<Void, Never>?
     private var dismissals = Settings.cardDismissals
 
+    /// The morning after the sleep timer stopped the book, and the line being read at the last touch. Nil when there is nothing to offer.
+    private(set) var morning: Morning?
+    private(set) var morningLine: String?
+
+    /// Whether the morning card shows on this book's cover now. Never with the other card: that one is for a day away or more.
+    func showsMorning(_ model: Model, _ book: Book) -> Bool {
+        guard self.book == book.id, let morning, !dismissals.dismissed(book.id, pausedAt: morning.stopped) else { return false }
+        return !model.player.isPlaying && model.justFinished != book.id && abs(model.player.place - morning.to) < 2
+    }
+
     /// Whether the card shows on this book's cover now.
     func showsCard(_ model: Model, _ book: Book) -> Bool {
         cardDue(book.id) && !model.player.isPlaying && model.justFinished != book.id
@@ -64,10 +74,15 @@ import UIKit
         guard let book = player.book, book.id == id else { return }
         let paused = player.pausedAt, place = player.place
         let away = comebackAway(pausedAt: paused, now: Self.now, playing: player.isPlaying)
+        let morning = player.isPlaying ? nil : Morning(log: player.playLog, place: place, now: Self.now)
         // Back within the day there is no card: nothing is made until Where Was I? asks for it.
         if !asking, (away ?? 0) < CatchUpRule.cardAway {
             let words = await WordsFromAudio.shared.load(model, book.id)
+            let line = morning?.touched == true ? await Self.line(morning, words?.words ?? []) : nil
             guard waiting == nil, player.book?.id == book.id else { return }
+            if let morning, self.morning != morning { Task { await model.log.write("morning card", ["seconds": String(Int(morning.to - morning.from)), "line": line == nil ? "no" : "yes"]) } }
+            self.morning = morning
+            morningLine = line
             self.book = book.id
             pausedAt = paused
             self.place = place
@@ -84,6 +99,8 @@ import UIKit
         // A newer one was asked for meanwhile (a second move, or coming back to the app): it is the one to keep.
         guard waiting == nil, player.book?.id == book.id else { return }
         self.book = book.id
+        // Where Was I? opened on such a morning leaves its card as it is.
+        if self.morning != morning { (self.morning, morningLine) = (morning, nil) }
         pausedAt = paused
         self.place = place
         self.away = away
@@ -100,6 +117,8 @@ import UIKit
         await model.log.write("catch-up made", ["away": away.map { String(Int($0)) } ?? "not known", "card": String(made.due), "cues": String(made.catchUp.cues.count),
                                                 "changed": String(made.catchUp.changed.count), "cast": String(made.castOn)])
     }
+
+    @concurrent private nonisolated static func line(_ morning: Morning?, _ words: [TimedWord]) async -> String? { morning?.spots(words: words).first?.line }
 
     /// Now, for measuring the break. A development build can move it on, to try a long break in the simulator without waiting
     /// (the `comebackClockAhead` setting, in seconds).
@@ -155,7 +174,7 @@ import UIKit
 
     /// The card is put away until the next break.
     func dismiss(_ id: UUID) {
-        guard cardDue(id) else { return }
+        guard cardDue(id) || (book == id && morning != nil) else { return }
         dismissals.dismiss(id, now: .now)
         Settings.cardDismissals = dismissals
     }

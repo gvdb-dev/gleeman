@@ -7,7 +7,7 @@ import UIKit
     private static let saved = UserDefaults.standard
 
     static func register() {
-        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "headsetSkips": false, "wholeBookLine": false, "readAlongButton": true, "lockScreenMark": true, "sleepDefault": 30, "evenVolume": false, "louder": false, "markButton": "large", "keepStarted": true, "freeFinished": true,
+        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "headsetSkips": false, "wholeBookLine": false, "readAlongButton": true, "sleepAtNight": false, "nightHours": NightHours.usual.saved, "shakeForSleep": true, "lockScreenMark": true, "sleepDefault": 30, "evenVolume": false, "louder": false, "markButton": "large", "keepStarted": true, "freeFinished": true,
                                     "weekGoalHours": 7.0, "yearGoalBooks": 30, "showGoals": true, "showBadges": true, "goalNote": false,
                                     "listeningCard": true, "quill": true, "quillName": "Quill"])
     }
@@ -46,6 +46,20 @@ import UIKit
     static let detailedLog = false
     #endif
     static var sleepDefault: Int { saved.integer(forKey: "sleepDefault") }
+    /// Pressing play at night starts the last timer again.
+    static var sleepAtNight: Bool { saved.bool(forKey: "sleepAtNight") }
+    static var nightHours: NightHours { NightHours(saved: saved.string(forKey: "nightHours") ?? "") }
+    static var shakeForSleep: Bool { saved.bool(forKey: "shakeForSleep") }
+    /// The last timer started: minutes, or 0 for the end of the chapter.
+    static var lastSleep: SleepLength? {
+        get { (saved.object(forKey: "lastSleep") as? Int).map { $0 > 0 ? .minutes($0) : .chapterEnd } }
+        set { if case .minutes(let minutes) = newValue { saved.set(minutes, forKey: "lastSleep") } else { saved.set(newValue == nil ? nil : 0, forKey: "lastSleep") } }
+    }
+    /// When the listener last turned a timer off, until one is started again.
+    static var sleepTurnedOff: Date? {
+        get { saved.object(forKey: "sleepTurnedOff") as? Date }
+        set { saved.set(newValue, forKey: "sleepTurnedOff") }
+    }
     /// What happens when a book has played to its end.
     static var whenBookEnds: WhenBookEnds { WhenBookEnds(saved: saved.string(forKey: "whenBookEnds")) }
     static var evenVolume: Bool { saved.bool(forKey: "evenVolume") }

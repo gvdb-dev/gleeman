@@ -123,7 +123,11 @@ enum SleepLength: Equatable {
     @ObservationIgnored private var moving: Date?
     @ObservationIgnored private var stopped = Date.distantPast
     @ObservationIgnored private(set) var sleepStopped = Date.distantPast
-    @ObservationIgnored private var lastSleep: SleepLength?
+    @ObservationIgnored private var lastSleep: SleepLength? = Settings.lastSleep { didSet { Settings.lastSleep = lastSleep } }
+    /// Whether the play under way was pressed, for the log of where the book was played.
+    @ObservationIgnored private var byHand = true
+    /// Shake for more sleep.
+    @ObservationIgnored let shake: ShakeForSleep
     @ObservationIgnored private var artwork: MPMediaItemArtwork?
     @ObservationIgnored private static weak var current: BookPlayer?
 
@@ -170,7 +174,9 @@ enum SleepLength: Equatable {
         self.places = places
         self.playLogs = playLogs
         self.log = log
+        shake = ShakeForSleep(log: log)
         Self.current = self
+        shake.onShake = { [weak self] in self?.sleepOn() }
         ticking = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 2), queue: .main) { time in
             let seconds = time.seconds
             MainActor.assumeIsolated { Self.current?.reached(seconds) }
@@ -409,9 +415,14 @@ enum SleepLength: Equatable {
             let steppedBack = Settings.restartEarlier && !skipRestart ? Date.now.timeIntervalSince(pausedAt) : nil
             let start = book.playPlace(from: place, pausedFor: steppedBack)
             if start < place { move(to: start, why: book.isAtEnd(place) ? "from the start" : "restart earlier") }
-            // Pressing play soon after the sleep timer stopped the book starts the same timer again.
-            if let lastSleep, Date.now.timeIntervalSince(sleepStopped) < 120 { sleep(lastSleep) }
+            // Soon after the sleep timer stopped the book the same timer starts again, and at night whenever play is pressed, if that was chosen.
+            if sleepLength == nil, sleepsAgain(now: .now, stopped: sleepStopped, atNight: Settings.sleepAtNight, hours: Settings.nightHours,
+                                               turnedOff: Settings.sleepTurnedOff, byItself: byItself, car: inCar) {
+                sleep(lastSleep ?? .minutes(Settings.sleepDefault))
+            }
+            byHand = !byItself
         }
+        shake.stop()
         wantsToPlay = true
         player.volume = 1
         player.playImmediately(atRate: Float(speed))
@@ -434,6 +445,7 @@ enum SleepLength: Equatable {
         goingOn?.cancel()
         wantsToPlay = false
         cutOff = false
+        shake.stop()
         player.pause()
     }
 
@@ -538,6 +550,19 @@ enum SleepLength: Equatable {
         Task { await save() }
     }
 
+    /// Plays from a place chosen on the morning card, exactly there: the time away takes nothing off. The way forward is offered.
+    func play(from seconds: Double) {
+        guard let book else { return }
+        onWillJump()
+        let target = book.opening(at: max(0, seconds))
+        playLog.jumped(from: place, to: target, now: .now, playing: isPlaying, car: inCar)
+        jumps.went(from: place, to: target, at: .now)
+        offerChanged()
+        move(to: target, why: "morning")
+        replayStopped = .now
+        play()
+    }
+
     /// The listener did something while the book played, so it was not left playing on its own.
     func touched() { playLog.touched(at: place, now: .now) }
 
@@ -592,7 +617,29 @@ enum SleepLength: Equatable {
         case .minutes(let minutes): sleepEnds = .now.addingTimeInterval(Double(minutes) * 60)
         case .chapterEnd, nil: sleepEnds = nil
         }
-        if length != nil { lastSleep = length }
+        if length != nil {
+            lastSleep = length
+            Settings.sleepTurnedOff = nil
+        }
+        shake.stop()
+    }
+
+    /// The listener turned the timer off: it does not start by itself again this night.
+    func turnSleepOff() {
+        sleep(nil)
+        Settings.sleepTurnedOff = .now
+    }
+
+    /// A shake: the same timer again, and the book with it if the timer had stopped it.
+    private func sleepOn() {
+        guard isPlaying else { return play() }
+        // Within a chapter's last moments its end is no longer time to fall asleep in.
+        sleep(lastSleep.flatMap { $0 == .chapterEnd ? nil : $0 } ?? .minutes(Settings.sleepDefault))
+    }
+
+    /// "15 minutes", as the timer last was.
+    var lastSleepWords: String {
+        if case .minutes(let minutes) = lastSleep ?? .minutes(Settings.sleepDefault) { "\(minutes) minutes" } else { "chapter" }
     }
 
     /// Seconds until the sleep timer stops the book, if it is on.
@@ -673,6 +720,7 @@ enum SleepLength: Equatable {
         }
         if let left = sleepLeft, sleepLength != nil {
             player.volume = Float(sleepVolume(secondsLeft: left))
+            if left < sleepFade { shake.fading() }
             if left <= 0 { stopForSleep() }
         }
         if !toldNearEnd, (book.duration - seconds) / speed < PlayingOn.ahead {
@@ -683,11 +731,13 @@ enum SleepLength: Equatable {
     }
 
     private func stopForSleep() {
+        playLog.timerStops()
         pause()
         player.volume = 1
         sleepStopped = .now
         sleepLength = nil
         sleepEnds = nil
+        shake.stoppedTheBook()
         Task { await log.write("sleep timer stopped the book") }
     }
 
@@ -708,7 +758,7 @@ enum SleepLength: Equatable {
         isPlaying = now
         if now {
             wantsToPlay = true
-            playLog.started(at: place, now: .now, car: inCar)
+            playLog.started(at: place, now: .now, car: inCar, byHand: byHand)
             stretch.begin(at: place)
         } else {
             stopped = .now

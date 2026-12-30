@@ -4,6 +4,8 @@ import SwiftUI
 /// The listening screen: the cover, and the control area everything else sits on.
 struct CoverScreen: View {
     @Bindable var model: Model
+    @AppStorage("sleepAtNight") private var sleepAtNight = false
+    @AppStorage("nightHours") private var nightHours = NightHours.usual.saved
     @AppStorage("wholeBookLine") private var wholeBookLine = false
     @AppStorage("readAlongButton") private var readAlongButton = true
     /// The app's own light or dark, for the sheets this dark screen opens.
@@ -36,7 +38,7 @@ struct CoverScreen: View {
 
     enum Popup { case speed, sleep, sound }
     enum Sheet: String, Identifiable {
-        case chapters, marks, readAlong, whereWasI, who
+        case chapters, marks, readAlong, whereWasI, who, spot
         var id: String { rawValue }
     }
 
@@ -47,7 +49,8 @@ struct CoverScreen: View {
             // The words take the cover's place when the listener has them open, or has the iPhone's captions on and has not closed them.
             let reading = book.wordsOpen(captions: model.captions) && model.readAlong.text != nil && model.justFinished != book.id
             // After a break, the card on the cover takes Read along's place until it goes.
-            let comeback = !reading && model.comeback.showsCard(model, book)
+            // The morning after the sleep timer, or just after it stopped the book, there is another card in the same place.
+            let comeback = !reading && (model.comeback.showsCard(model, book) || model.comeback.showsMorning(model, book) || player.shake.offered)
             let ended = model.justFinished == book.id
             GeometryReader { geo in
                 ZStack(alignment: .top) {
@@ -196,6 +199,7 @@ struct CoverScreen: View {
                 case .chapters: ChapterList(model: model).preferredColorScheme(outer)
                 case .marks: MarksScreen(model: model).preferredColorScheme(outer)
                 case .whereWasI: WhereWasIWithCast(model: model, book: book, back: { sheet = nil }, done: { sheet = nil }).presentationDragIndicator(.visible).preferredColorScheme(outer)
+                case .spot: SpotFinder(model: model, book: book, done: { sheet = nil }).presentationDragIndicator(.visible).preferredColorScheme(outer)
                 case .readAlong: ReadAlongTip().preferredColorScheme(outer)
                 case .who:
                     KeepSheet(model: model, book: book, place: whoAt, playing: player.isPlaying) { kept in
@@ -313,7 +317,11 @@ struct CoverScreen: View {
             if let card = model.extensions.playerCard?(model, book) { card.padding(.bottom, 16) }
             VStack(alignment: .leading, spacing: 0) {
             if card {
-                WhereWasICard(model: model, book: book, tone: tone, more: { sheet = .whereWasI })
+                Group {
+                    if player.shake.offered { ShakeCard(length: player.lastSleepWords, tone: tone) }
+                    else if model.comeback.showsMorning(model, book) { MorningCard(model: model, book: book, tone: tone, find: { sheet = .spot }) }
+                    else { WhereWasICard(model: model, book: book, tone: tone, more: { sheet = .whereWasI }) }
+                }
                     .padding(.horizontal, -14).padding(.bottom, 18)
                     .transition(.opacity.combined(with: .offset(y: 8)))
             }
@@ -584,9 +592,17 @@ struct CoverScreen: View {
             }
             Divider().overlay(.white.opacity(0.2)).padding(.vertical, 6).padding(.horizontal, 12)
             sleepRow("End of chapter", on: player.sleepLength == .chapterEnd) { player.sleep(.chapterEnd) }
-            if player.sleepLength != nil { sleepRow("Turn off", on: false) { player.sleep(nil) } }
+            if player.sleepLength != nil { sleepRow("Turn off", on: false) { player.turnSleepOff() } }
+            Divider().overlay(.white.opacity(0.2)).padding(.vertical, 6).padding(.horizontal, 12)
+            Toggle(isOn: $sleepAtNight) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("On again at night").font(.system(size: 17))
+                    Text("Pressing play after \(nightWords(NightHours(saved: nightHours)).from) starts the last timer again.").font(.system(size: 13)).opacity(0.62).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(PanelSwitch(words: true)).padding(.horizontal, 16).padding(.vertical, 6)
         }
-        .padding(8).frame(width: 262)
+        .padding(8).frame(width: 282)
         .background(.ultraThinMaterial.opacity(0.98), in: .rect(cornerRadius: 28))
         .environment(\.colorScheme, .dark)
     }

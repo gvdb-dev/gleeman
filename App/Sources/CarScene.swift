@@ -212,7 +212,7 @@ import UIKit
         }
         let asleep = player.sleepLength != nil
         let sleep = CPNowPlayingImageButton(image: UIImage(systemName: asleep ? "moon.zzz.fill" : "moon")!) { _ in
-            player.sleep(player.sleepLength == nil ? .minutes(Settings.sleepDefault) : nil)
+            if player.sleepLength == nil { player.sleep(.minutes(Settings.sleepDefault)) } else { player.turnSleepOff() }
         }
         CPNowPlayingTemplate.shared.updateNowPlayingButtons([mark, speed, sleep])
     }

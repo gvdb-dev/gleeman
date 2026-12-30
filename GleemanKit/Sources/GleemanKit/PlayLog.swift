@@ -16,6 +16,10 @@ public struct Visit: Codable, Equatable, Sendable, Identifiable {
     public var quietFrom: Double?
     /// Played through the car.
     public var car: Bool
+    /// The sleep timer ended this stretch. Then `touch` and `touchedAt` are the listener's last touch, if there was one, for the morning after.
+    public var byTimer: Bool?
+    public var touch: Double?
+    public var touchedAt: Date?
 
     public init(id: UUID = UUID(), kind: Kind, from: Double, to: Double, began: Date, ended: Date, quietFrom: Double? = nil, car: Bool = false) {
         self.id = id
@@ -42,6 +46,10 @@ public struct PlayLog: Codable, Equatable, Sendable {
     public private(set) var open: Visit?
     private var touchPlace: Double?
     private var touchTime: Date?
+    /// The last thing done by hand, kept over a call that stopped the book for a while; and the timer's word that it is stopping the book.
+    private var hand: Double?
+    private var handTime: Date?
+    private var timer: Bool?
 
     public static let keepFor = 30 * 86_400.0
     /// A stretch that ran this long with nothing touched is marked as played on.
@@ -51,12 +59,23 @@ public struct PlayLog: Codable, Equatable, Sendable {
 
     public init() {}
 
-    public mutating func started(at place: Double, now: Date, car: Bool) {
+    /// `byHand` is false when nobody pressed play: after a call, or the next book.
+    public mutating func started(at place: Double, now: Date, car: Bool, byHand: Bool = true) {
         if let open { stopped(at: open.to, now: open.ended) }
         open = Visit(kind: .played, from: place, to: place, began: now, ended: now, car: car)
         touchPlace = place
         touchTime = now
+        timer = nil
+        if byHand {
+            (hand, handTime) = (place, now)
+        } else if visits.last.map({ now.timeIntervalSince($0.ended) > 7_200 }) ?? true {
+            // Going on after a call. A touch from another day is not this night's.
+            (hand, handTime) = (nil, nil)
+        }
     }
+
+    /// The sleep timer is about to stop the book: the stretch that ends next is ended by it.
+    public mutating func timerStops() { if open != nil { timer = true } }
 
     public mutating func reached(_ place: Double, now: Date) {
         guard var stretch = open else { return }
@@ -72,6 +91,7 @@ public struct PlayLog: Codable, Equatable, Sendable {
         guard open != nil else { return }
         touchPlace = place
         touchTime = now
+        (hand, handTime) = (place, now)
     }
 
     public mutating func stopped(at place: Double, now: Date) {
@@ -80,10 +100,11 @@ public struct PlayLog: Codable, Equatable, Sendable {
         stretch.to = place
         // A clock moved back keeps the last moment the stretch was seen playing.
         stretch.ended = max(now, stretch.ended)
-        defer { touchPlace = nil; touchTime = nil }
+        defer { touchPlace = nil; touchTime = nil; timer = nil }
         // Measured in time listened, so a skip back that ends behind the start does not lose the stretch.
         guard stretch.ended.timeIntervalSince(stretch.began) >= Self.shortest else { return }
         if stretch.ended.timeIntervalSince(touchTime ?? stretch.began) >= Self.quietAfter { stretch.quietFrom = touchPlace ?? stretch.from }
+        if timer == true { (stretch.byTimer, stretch.touch, stretch.touchedAt) = (true, hand, handTime) }
         visits.append(stretch)
     }
 
@@ -112,6 +133,7 @@ public struct PlayLog: Codable, Equatable, Sendable {
                 moved.from += offset
                 moved.to += offset
                 moved.quietFrom = visit.quietFrom.map { $0 + offset }
+                moved.touch = visit.touch.map { $0 + offset }
                 return moved
             }
         }
@@ -165,7 +187,7 @@ public actor PlayLogStore {
 }
 
 /// "Solitude 4:12": the chapter and the time within it. A book of one chapter gets the time alone.
-func placeWords(_ seconds: Double, chapters: [Chapter], bookTitle: String) -> String {
+public func placeWords(_ seconds: Double, chapters: [Chapter], bookTitle: String) -> String {
     guard !chapters.isEmpty else { return clockWords(seconds) }
     let chapter = chapters[chapterIndex(at: seconds, in: chapters)]
     let time = clockWords(seconds - chapter.start)
