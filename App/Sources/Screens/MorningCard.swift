@@ -2,7 +2,9 @@ import GleemanKit
 import SwiftUI
 
 /// "11:48 pm" or "23:48", as this iPhone writes the time.
-private func clockTime(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
+private func clockTime(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened).lowercased() }
+/// The same without its "pm", where that has just been said.
+private func shortTime(_ date: Date) -> String { date.formatted(.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()) }
 
 /// The hours of a night: "10 pm" and "6 am", or "22:00" and "6:00".
 func nightWords(_ night: NightHours) -> (from: String, to: String) {
@@ -72,11 +74,12 @@ struct MorningCard: View {
         Button { model.player.play(from: morning.from) } label: {
             HStack(spacing: 8) {
                 Image(systemName: "play.fill").font(.system(size: 13))
-                Text("Play from \(time)").font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                Text("Play from \(shortTime(morning.began))").font(.system(size: 15, weight: .semibold)).lineLimit(1)
             }
             .padding(.horizontal, 16).frame(height: 40).background(.white, in: .capsule)
             .foregroundStyle(Color(red: 0.063, green: 0.082, blue: 0.078))
         }
+        .accessibilityLabel("Play from \(time)")
     }
 
     private var spot: some View {
@@ -125,8 +128,11 @@ struct SpotFinder: View {
                         Text(words ? "What\u{2019}s the last line you remember?" : "What\u{2019}s the last bit you remember?")
                             .font(.system(size: 25, weight: .bold)).tracking(-0.4).padding(.top, 8).accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 0)
-                        Button("Done", action: done).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 16).frame(height: 44)
-                            .background(Theme.field, in: .capsule).foregroundStyle(Color.primary)
+                        Button(action: done) {
+                            Text("Done").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 16).frame(height: 44)
+                                .background(Theme.field, in: .capsule).foregroundStyle(Color.primary)
+                        }
+                        .buttonStyle(.plain)
                     }
                     Text(words ? "Tap it, and the book plays from there." : "No words yet, so listen to a few seconds.")
                         .font(.system(size: 15.5)).foregroundStyle(.secondary).padding(.top, 8).padding(.bottom, 16)
@@ -154,7 +160,7 @@ struct SpotFinder: View {
                                 .background(Color.primary, in: .capsule).foregroundStyle(Theme.ground)
                         }
                         .buttonStyle(.plain).padding(.top, 16)
-                        Text(more ? "Shows the next \(min(Self.shown, spots.count - (page + 1) * Self.shown)). Nothing further on is shown until you ask, so the story isn\u{2019}t given away."
+                        Text(more ? "Shows the next \(["one", "two", "three", "four"][min(Self.shown, spots.count - (page + 1) * Self.shown) - 1]). Nothing further on is shown until you ask, so the story isn\u{2019}t given away."
                              : "These are the last. The book then stays where the timer stopped it.")
                             .font(.system(size: 14)).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 12).padding(.horizontal, 14)
                     } else {
@@ -186,7 +192,7 @@ struct SpotFinder: View {
     private func said(_ spot: Morning.Spot, _ line: String) -> some View {
         Button { go(spot) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
-                Text(clockTime(spot.time)).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.secondary).monospacedDigit()
+                Text(shortTime(spot.time)).accessibilityLabel(clockTime(spot.time)).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.secondary).monospacedDigit()
                 Text("\u{201C}\(line)\u{201D}").font(.system(size: 17, design: .serif)).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 16).padding(.vertical, 14).contentShape(.rect)

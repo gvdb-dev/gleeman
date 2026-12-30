@@ -476,7 +476,7 @@ import SwiftUI
             let listened = Listened.read(model.library.folder(for: id).appending(path: Listened.fileName)) ?? Listened()
             // With the open book's words showing, the piece at the place is made first, ahead of what was heard.
             let found = await Self.next(kept, of: book, failed: failed[id] ?? [], marks: marks, listened: listened, place: place,
-                                        charging: Self.charging && !kept.paused, reading: stop == nil && (model.player.book.map { $0.readsAlong ?? model.captions } ?? false))
+                                        charging: Self.charging && !kept.paused, reading: stop == nil && (model.player.book.map { ($0.readsAlong ?? model.captions) || Settings.showsCaptions } ?? false))
             guard !Task.isCancelled else { return (count, .stopped) }
             guard let next = found.next else { return (count, found.restWaits ? .restWaits : .done) }
             if let why = reading.waiting(for: book) {

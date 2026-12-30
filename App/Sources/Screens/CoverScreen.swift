@@ -6,6 +6,7 @@ struct CoverScreen: View {
     @Bindable var model: Model
     @AppStorage("sleepAtNight") private var sleepAtNight = false
     @AppStorage("nightHours") private var nightHours = NightHours.usual.saved
+    @AppStorage("captionsOn") private var captionsOn = false
     @AppStorage("wholeBookLine") private var wholeBookLine = false
     @AppStorage("readAlongButton") private var readAlongButton = true
     /// The app's own light or dark, for the sheets this dark screen opens.
@@ -97,15 +98,30 @@ struct CoverScreen: View {
                             Color.clear
                                 .overlay(alignment: .bottomTrailing) {
                                     if readAlongButton, book.text != nil, model.readAlong.text != nil, model.justFinished != book.id, !comeback {
-                                        Button {
-                                            player.setText(book.text, readsAlong: true, why: "read along button")
-                                            WordsFromAudio.shared.wordsOpened(model)
-                                            // The first time for a book of one's own, say where the words come from. The sample's card already has.
-                                            if book.sample != true, !Model.readAlongShown, model.firstMark == nil { sheet = .readAlong }
-                                        } label: {
-                                            Label("Read along", systemImage: "text.alignleft").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).frame(height: 40)
+                                        VStack(alignment: .trailing, spacing: 24) {
+                                            if captionsOn { CaptionsView(model: model).padding(.leading, 28).padding(.trailing, 8).transition(.opacity) }
+                                            HStack(spacing: 10) {
+                                                Button {
+                                                    captionsOn.toggle()
+                                                    if captionsOn { WordsFromAudio.shared.wordsOpened(model) }
+                                                } label: {
+                                                    Image(systemName: "captions.bubble").font(.system(size: 16, weight: .semibold)).frame(width: 40, height: 40)
+                                                        .foregroundStyle(captionsOn ? Color.black : Color.white).background(captionsOn ? Color.white : Color.clear, in: .circle)
+                                                }
+                                                .glassEffect(.regular.tint(.black.opacity(0.4)).interactive(), in: .circle)
+                                                .accessibilityLabel("Captions").accessibilityValue(captionsOn ? "On" : "Off")
+                                                Button {
+                                                    player.setText(book.text, readsAlong: true, why: "read along button")
+                                                    WordsFromAudio.shared.wordsOpened(model)
+                                                    // The first time for a book of one's own, say where the words come from. The sample's card already has.
+                                                    if book.sample != true, !Model.readAlongShown, model.firstMark == nil { sheet = .readAlong }
+                                                } label: {
+                                                    Label("Read along", systemImage: "text.alignleft").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).frame(height: 40)
+                                                }
+                                                .glassEffect(.regular.tint(.black.opacity(0.4)).interactive(), in: .capsule)
+                                            }
                                         }
-                                        .glassEffect(.regular.tint(.black.opacity(0.4)).interactive(), in: .capsule)
+                                        .animation(.easeOut(duration: 0.2), value: captionsOn)
                                         .padding(.trailing, 20).padding(.bottom, 84)
                                     }
                                 }
@@ -597,7 +613,7 @@ struct CoverScreen: View {
             Toggle(isOn: $sleepAtNight) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("On again at night").font(.system(size: 17))
-                    Text("Pressing play after \(nightWords(NightHours(saved: nightHours)).from) starts the last timer again.").font(.system(size: 13)).opacity(0.62).fixedSize(horizontal: false, vertical: true)
+                    Text("Pressing play after \(nightWords(NightHours(saved: nightHours)).from) starts this timer again.").font(.system(size: 13)).opacity(0.62).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .toggleStyle(PanelSwitch(words: true)).padding(.horizontal, 16).padding(.vertical, 6)
