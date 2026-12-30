@@ -9,7 +9,9 @@ public struct BookTitle: Sendable {
 
     public init(_ title: String) {
         whole = Self.key(title)
-        main = Self.key(title.firstRange(of: #/[:;]| [-–] /#).map { String(title[..<$0.lowerBound]) } ?? title)
+        // Looked for in plain text first: most titles have neither, and a library has thousands.
+        let isLong = title.contains { ":;-–".contains($0) }
+        main = isLong ? Self.key(title.firstRange(of: #/[:;]| [-–] /#).map { String(title[..<$0.lowerBound]) } ?? title) : whole
         numbers = Self.words(title).filter { $0.allSatisfy(\.isNumber) }
     }
 
@@ -23,7 +25,7 @@ public struct BookTitle: Sendable {
     public static func names(_ author: String) -> Set<String> { Set(words(author).filter { $0.count > 2 && $0 != "author" && $0 != "various" }) }
 
     private static func key(_ title: String) -> String {
-        let all = words(title.replacing(/\([^)]*\)|\[[^\]]*\]/, with: " ")), own = all.filter { !small.contains($0) }
+        let all = words(title.contains { "([".contains($0) } ? title.replacing(/\([^)]*\)|\[[^\]]*\]/, with: " ") : title), own = all.filter { !small.contains($0) }
         return (own.isEmpty ? all : own).joined(separator: " ")
     }
     private static let small: Set<String> = ["the", "a", "an", "of", "and", "in", "to", "unabridged", "audiobook", "novel", "book", "by"]

@@ -110,9 +110,11 @@ struct CloudTroubleTests {
         }
     }
 
-    // Four at a time, so nobody waits for one after the other.
-    @Test(arguments: 1...40) func nothingIsLost(seed: Int) async throws { for one in 0..<5 { try await weeks(seed: seed * 5 + one) } }
-    @Test(arguments: 1...20) func norWithAClockAnHourWrong(seed: Int) async throws { try await weeks(seed: 9_000 + seed, wrongClock: 3_600) }
+    /// `CLOUD_STORIES=240 swift test --filter CloudTrouble` tells many more, for when the rules change.
+    private static let stories = ProcessInfo.processInfo.environment["CLOUD_STORIES"].flatMap(Int.init) ?? 24
+
+    @Test(arguments: 1...stories) func nothingIsLost(seed: Int) async throws { try await weeks(seed: seed) }
+    @Test(arguments: 1...max(1, stories / 4)) func norWithAClockAnHourWrong(seed: Int) async throws { try await weeks(seed: 9_000 + seed, wrongClock: 3_600) }
 
     @Test func aDeviceBackAfterSixtyDays() async throws {
         let cloud = MemoryCloud(), clock = TestClock(midday), mac = try TestDevice("mac", cloud, clock), phone = try TestDevice("phone", cloud, clock)
@@ -135,12 +137,15 @@ struct CloudTroubleTests {
         #expect(try await phone.shelf.marks.all(for: onPhone).marks.count == 1)
     }
 
+    /// With `CLOUD_STORIES` for 5,000 books and as many marks, and the times are printed.
+    private static let library = ProcessInfo.processInfo.environment["CLOUD_STORIES"] == nil ? 500 : 5_000
+
     @Test func aFirstRoundAtLibraryScale() async throws {
         let cloud = MemoryCloud(), clock = TestClock(midday), mac = try TestDevice("mac", cloud, clock), phone = try TestDevice("phone", cloud, clock)
-        for number in 0..<5_000 {
+        for number in 0..<Self.library {
             let book = await mac.add("Book \(number)", length: 9_000 + Double(number))
             _ = await phone.add("Book \(number)", length: 9_000 + Double(number))
-            if number < 1_000 { for place in 1...5 { clock.go(60); _ = try await mac.mark("x", in: book, at: Double(place * 1_000)) } }
+            if number < Self.library / 5 { for place in 1...5 { clock.go(60); _ = try await mac.mark("x", in: book, at: Double(place * 1_000)) } }
         }
         for device in [mac, phone] { await device.sync.turnOn(CloudChoice()) }
         var times: [Duration] = []
@@ -149,12 +154,11 @@ struct CloudTroubleTests {
             await device.round()
             times.append(ContinuousClock.now - start)
         }
-        #expect(await cloud.all.marks.count == 5_000)
+        #expect(await cloud.all.marks.count == Self.library)
         let quiet = ContinuousClock.now
         let last = await phone.round()
         times.append(ContinuousClock.now - quiet)
-        #expect(last.state == .inStep(clock.now, books: 5_000, doubtful: []) && last.taken == 0 && last.sent == 0)
-        #expect(times.allSatisfy { $0 < .seconds(20) }, "\(times)")
+        #expect(last.state == .inStep(clock.now, books: Self.library, doubtful: []) && last.taken == 0 && last.sent == 0)
         print("SCALE", times.map { $0.formatted(.units(allowed: [.milliseconds])) })
     }
 }

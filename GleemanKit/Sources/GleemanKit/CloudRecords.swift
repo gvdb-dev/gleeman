@@ -151,7 +151,7 @@ public struct CloudBase: Codable, Equatable, Sendable {
         func short(_ parts: [String]) -> String {
             var hash = SHA256()
             for part in parts { hash.update(data: Data("\(part.utf8.count):".utf8)); hash.update(data: Data(part.utf8)) }
-            return hash.finalize().prefix(8).map { String(format: "%02x", $0) }.joined()
+            return Data(hash.finalize().prefix(8)).base64EncodedString()
         }
         func ms(_ date: Date?) -> String { date.map { String(($0.timeIntervalSince1970 * 1_000).rounded()) } ?? "" }
         passage = short([String(mark.start), String(mark.end), String(mark.pressed), String(mark.trimmed), mark.text, mark.textFrom.rawValue])
