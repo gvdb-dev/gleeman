@@ -128,11 +128,13 @@ enum SleepLength: Equatable {
     @ObservationIgnored private var byHand = true
     /// How the player's seconds and the open book's go together, while its long pauses are shortened. Nil when they are the same.
     private(set) var pauses: PauseMap?
+    /// The seconds of the open book left out, or about to be. Nil while its long pauses are as they were.
+    var pausesSaved: Double? { (ready.map(\.map) ?? pauses)?.saved }
     /// The long pauses of the open book are being looked for.
     private(set) var findingPauses = false
     @ObservationIgnored private var finding: Task<Void, Never>?
     /// The open book laid out the other way. While it plays the change waits for the start of a long pause, where nobody hears it.
-    @ObservationIgnored private var ready: (item: AVPlayerItem, map: PauseMap?)?
+    private var ready: (item: AVPlayerItem, map: PauseMap?)?
     @ObservationIgnored private var waiting: Any?
     /// Counts what was asked for: only the latest layout is used.
     @ObservationIgnored private var layTurn = 0

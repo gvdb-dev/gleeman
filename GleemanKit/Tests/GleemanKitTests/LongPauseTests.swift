@@ -29,6 +29,13 @@ import Testing
         #expect(close(LongPauses.find(in: sound([(4, -20), (1.5, -52), (4, -20), (1.2, -53), (3, -20)]), rate: rate, offset: 0), [4...5.5, 9.5...10.7]))
     }
 
+    /// A volunteer's room, 27 dB under the voice, as in the sample that comes with the app.
+    @Test func aNoisyRoomHasItsPausesToo() {
+        #expect(close(LongPauses.find(in: sound([(4, -27), (1.5, -54), (4, -27), (1.2, -54), (3, -27)]), rate: rate, offset: 0), [4...5.5, 9.5...10.7]))
+        // Something soft over that noise is heard.
+        #expect(close(LongPauses.find(in: sound([(4, -27), (1.5, -54), (2, -45), (4, -27)]), rate: rate, offset: 0), [4...5.5]))
+    }
+
     /// A soft voice, a whisper or music is something to hear, and is never hurried.
     @Test func whatIsSoftIsNotSilence() {
         #expect(LongPauses.find(in: sound([(10, -20), (3, -42), (10, -20)]), rate: rate, offset: 0).isEmpty)

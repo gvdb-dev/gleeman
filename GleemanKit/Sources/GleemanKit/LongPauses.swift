@@ -35,8 +35,9 @@ public enum LongPauses {
         let loud = sorted[max(0, sorted.count - 1 - sorted.count / 50)], voices = sorted.drop { $0 < loud - 30 }
         let voice = voices[voices.startIndex + voices.count / 2]
         // Something is always playing under the voice, or there is no voice.
-        guard voice > -60, floor < voice - 28 else { return [] }
-        let limit = min(voice - 27, max(floor + 6, voice - 35))
+        guard voice > -60, floor < voice - 24 else { return [] }
+        // In a room with some noise, what is about as quiet as the room. No word is heard in that. In a silent one, what is far below the voice.
+        let limit = max(floor + 6, voice - 35)
         let length = Double(size) / rate
         var out: [ClosedRange<Double>] = [], start: Int?
         func close(_ end: Int) {

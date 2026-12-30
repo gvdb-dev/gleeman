@@ -20,6 +20,13 @@ struct CaptionsView: View {
             .lineLimit(4).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .shadow(color: .black.opacity(0.75), radius: 1.5).shadow(color: .black.opacity(0.7), radius: 9)
+            // On a small iPhone the words are over the bright part of the cover.
+            .background {
+                if word != nil {
+                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.7), location: 0.25), .init(color: .black.opacity(0.7), location: 0.75), .init(color: .clear, location: 1)],
+                                   startPoint: .top, endPoint: .bottom).padding(.vertical, -44).padding(.horizontal, -60)
+                }
+            }
         }
         .foregroundStyle(.white)
         .allowsHitTesting(false)
