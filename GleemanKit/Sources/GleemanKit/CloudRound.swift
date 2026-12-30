@@ -37,9 +37,10 @@ public actor CloudRound {
     private struct Stopped: Error {}
     private struct Seen { var book: Book, stamp: Date?, record: CloudBook, isPlaceKnown: Bool }
 
-    private let store: any CloudStore, shelf: any CloudShelf, files: CloudFiles
+    private let store: any CloudStore, shelf: any CloudShelf
     private let device: String, app: String, deviceName: String, now: @Sendable () -> Date
 
+    private var files: CloudFiles
     private var on: CloudFiles.On?
     private var memory = CloudMemory(), written: CloudMemory?
     public private(set) var state = State.off
@@ -79,6 +80,10 @@ public actor CloudRound {
     public func removeFromCloud() async throws(CloudTrouble) {
         await take()
         defer { give() }
+        guard load() else { throw .away }
+        // In somebody else's iCloud there may be another person's.
+        let account = try await store.account()
+        if let known = memory.account, known != account { throw .otherAccount }
         try await store.remove()
         end(.removed)
     }
@@ -159,12 +164,14 @@ public actor CloudRound {
     public func played(_ book: UUID, after rest: TimeInterval) {
         guard load() else { return }
         memory.offers.played(book, after: rest)
+        keep()
     }
 
     /// The marks of a book the listener had forgotten. They go from iCloud too.
     public func forget(_ marks: [UUID]) {
         guard load() else { return }
-        for id in marks where memory.marks[id]?.base != nil { memory.forgotten[id] = now() }
+        // Also those that may only just be on their way.
+        for id in marks { memory.forgotten[id] = now() }
         keep()
     }
 
@@ -179,6 +186,9 @@ public actor CloudRound {
                   memory.books[record.id] != record else { return }
             guard try await store.account() == memory.account else { return }
             try still(turn)
+            // First whether the place is still the one this device knows.
+            var out = Outcome(state: state)
+            guard try await read(turn, &out) else { return }
             if try await store.save([record], []).books.contains(record.id) { memory.books[record.id] = record }
         } catch { failed(error, turn) }
     }
@@ -242,7 +252,8 @@ public actor CloudRound {
         if choice.places { await takePlaces(&mine, twins, library, open: open) }
         try still(turn)
         var isFull = try await sayBooks(mine, turn)
-        if choice.marks, !isFull { isFull = try await bringMarks(mine, twins, turn, &out) }
+        // Reading needs no room.
+        if choice.marks { isFull = try await bringMarks(mine, twins, isFull, turn, &out) }
 
         if choice.places {
             for (id, found) in twins.found where seen[id]?.isPlaceKnown == true {
@@ -262,6 +273,7 @@ public actor CloudRound {
 
     /// Everything new goes into the memory, with how far was read, before any of it is used. False when it turned itself off.
     private func read(_ turn: Int, _ out: inout Outcome) async throws -> Bool {
+        if let unread = memory.unread, now() >= unread.addingTimeInterval(86_400) { memory.token = nil }
         var news: CloudNews?, isWhole = memory.token == nil
         for _ in 0..<3 where news == nil {
             let since = memory.token
@@ -289,6 +301,7 @@ public actor CloudRound {
         }
         let time = now()
         out.passed = news.passed
+        if news.passed > 0 { memory.unread = time } else if isWhole { memory.unread = nil }
         for book in news.books {
             if book.soundness(time) == .bad { out.passed += 1 } else { memory.books[book.id] = book }
         }
@@ -384,10 +397,13 @@ public actor CloudRound {
         for id in [memory.marks[mark.id]?.book, twins.homes[mark.home]] {
             guard let id, let own = mine[id] else { continue }
             if mark.emptied != nil || fits(mark.home, mark.homeLength, own, twins) { return (id, .same) }
-            if mark.home == own.id { return (id, .mine) }
+            // Made in a book of this device that was joined or split since.
+            if isMine(mark.home) { return (id, .mine) }
         }
         return nil
     }
+
+    private func isMine(_ home: String) -> Bool { home.hasPrefix("book-\(device)-") }
 
     /// Whether times in the clock of `home`, as long as it was then, are right in this book as it is now.
     private func fits(_ home: String, _ length: Double, _ own: CloudBook, _ twins: CloudTwins) -> Bool {
@@ -399,12 +415,12 @@ public actor CloudRound {
     }
 
     /// True when iCloud is full.
-    private func bringMarks(_ mine: [UUID: CloudBook], _ twins: CloudTwins, _ turn: Int, _ out: inout Outcome) async throws -> Bool {
+    private func bringMarks(_ mine: [UUID: CloudBook], _ twins: CloudTwins, _ wasFull: Bool, _ turn: Int, _ out: inout Outcome) async throws -> Bool {
         let stamps = await shelf.markStamps()
         try still(turn)
         var books = Set(mine.keys.filter { stamps[$0] != memory.stamps[$0] })
-        var isFull = false, again = true, passes = 0
-        while again, !isFull, passes < 4 {
+        var isFull = wasFull, again = true, passes = 0
+        while again, passes < 4 {
             passes += 1
             again = false
             let time = now()
@@ -414,7 +430,7 @@ public actor CloudRound {
             }
             books.formUnion(waiting.keys)
 
-            var sends = forgetting(), from: [UUID: UUID] = [:], done: Set<UUID> = []
+            var sends = forgetting(), from: [UUID: UUID] = [:], done: Set<UUID> = [], moved: Set<UUID> = []
             for id in books {
                 guard let own = mine[id] else { continue }
                 let settled = await settle(id, own, waiting[id] ?? [], twins, &out)
@@ -423,10 +439,16 @@ public actor CloudRound {
                 for send in settled.sends { from[send.mark.id] = id }
                 sends += settled.sends
                 if settled.isDone { done.insert(id) }
+                if settled.isMoved { moved.insert(id) }
             }
+            // The book was forgotten while its marks were being read.
+            sends.removeAll { memory.forgotten[$0.mark.id] != nil && $0.mark.emptied == nil }
 
-            books = []
-            if !sends.isEmpty {
+            books = moved
+            again = !moved.isEmpty
+            if isFull {
+                done.subtract(sends.compactMap { from[$0.mark.id] })
+            } else if !sends.isEmpty {
                 for send in sends {
                     let base = CloudBase(send.mark)
                     var known = memory.marks[send.mark.id] ?? .init(book: from[send.mark.id])
@@ -441,7 +463,8 @@ public actor CloudRound {
                 for held in saved.marks {
                     let id = held.mark.id
                     memory.marks[id] = .init(base: CloudBase(held.mark), tag: held.tag, book: from[id] ?? memory.marks[id]?.book)
-                    memory.forgotten[id] = nil
+                    // Forgotten while it was on its way: it still has to go.
+                    if held.mark.emptied != nil { memory.forgotten[id] = nil } else if memory.forgotten[id] != nil { again = true }
                     open.remove(id)
                     out.sent += 1
                 }
@@ -465,7 +488,9 @@ public actor CloudRound {
                 }
                 let left = Set(open.compactMap { from[$0] })
                 done.subtract(left)
-                books = left
+                books.formUnion(left)
+                if isFull { again = false }
+                if let wait = saved.wait { for id in done { memory.stamps[id] = stamps[id] }; throw CloudTrouble.wait(wait) }
             }
             for id in done { memory.stamps[id] = stamps[id] }
         }
@@ -476,32 +501,47 @@ public actor CloudRound {
     private func forgetting() -> [CloudSend] {
         var sends: [CloudSend] = []
         for (id, at) in memory.forgotten {
-            guard let known = memory.marks[id], var base = known.base, !base.isGone else { memory.forgotten[id] = nil; continue }
+            let known = memory.marks[id]
+            // One that was sent without hearing back may have arrived.
+            guard var base = known?.base ?? known?.tried.last ?? memory.pending[id].map({ CloudBase($0.mark) }) else {
+                // Never sent. Kept a day, so a round in the moment before the app deletes it does not send it after all.
+                if now().timeIntervalSince(at) > 86_400 { memory.forgotten[id] = nil }
+                continue
+            }
+            guard !base.isGone else { memory.forgotten[id] = nil; continue }
             base.binned = at
             let gone = CloudMark(gone: id, was: base, at: at)
             if let held = memory.pending[id] {
-                let settled = CloudSettle.settle(base: known.base, tried: nil, mine: gone, theirs: held.mark)
+                let settled = CloudSettle.settle(base: known?.base, tried: nil, mine: gone, theirs: held.mark)
                 // Changed elsewhere after that: it is still wanted there.
                 guard settled.emptied != nil else { memory.forgotten[id] = nil; continue }
-                memory.marks[id] = .init(base: CloudBase(held.mark), tag: held.tag, book: known.book)
+                memory.marks[id] = .init(base: CloudBase(held.mark), tag: held.tag, book: known?.book)
                 memory.pending[id] = nil
                 if held.mark.emptied != nil { memory.forgotten[id] = nil; continue }
                 sends.append(CloudSend(mark: gone, tag: held.tag))
-            } else { sends.append(CloudSend(mark: gone, tag: known.tag)) }
+            } else { sends.append(CloudSend(mark: gone, tag: known?.tag)) }
         }
         return sends
     }
 
     /// Puts what came for one book into it, and gives what has to go out. Nil when its marks cannot be read or written now.
-    private func settle(_ book: UUID, _ own: CloudBook, _ waiting: [(held: CloudHeld, clock: CloudSettle.Clock)], _ twins: CloudTwins, _ out: inout Outcome) async -> (sends: [CloudSend], isDone: Bool)? {
+    private func settle(_ book: UUID, _ own: CloudBook, _ waiting: [(held: CloudHeld, clock: CloudSettle.Clock)], _ twins: CloudTwins, _ out: inout Outcome) async -> (sends: [CloudSend], isDone: Bool, isMoved: Bool)? {
         guard let there = try? await shelf.marks(of: book) else { return nil }
         var here = Dictionary(there.marks.map { ($0.id, $0) }) { first, _ in first }, deleted = there.deleted
+        // Joined or split since: its marks are in this book now, and what waited for them can come in.
+        var isMoved = false
+        for id in here.keys {
+            guard let known = memory.marks[id], known.book != book else { continue }
+            memory.marks[id]?.book = book
+            if memory.pending[id] != nil { isMoved = true }
+        }
 
         /// A mark here as iCloud would have it. Nil when its times are in the clock of a book that no longer runs as this one.
         func form(_ mark: Mark, theirs: CloudMark?) -> CloudMark? {
+            if let theirs, fits(theirs.home, theirs.homeLength, own, twins) { return CloudMark(mark, home: theirs.home, homeLength: theirs.homeLength) }
             guard let base = memory.marks[mark.id]?.base ?? theirs.map(CloudBase.init) else { return CloudMark(mark, home: own.id, homeLength: own.duration) }
             if fits(base.home, base.homeLength, own, twins) { return CloudMark(mark, home: base.home, homeLength: base.homeLength) }
-            return base.home == own.id ? CloudMark(mark, home: own.id, homeLength: own.duration) : nil
+            return isMine(base.home) ? CloudMark(mark, home: own.id, homeLength: own.duration) : nil
         }
         /// Emptied here. When it went into the bin is not always known: it stays there for thirty days.
         func gone(_ id: UUID, _ base: CloudBase, _ at: Date) -> CloudMark {
@@ -529,7 +569,7 @@ public actor CloudRound {
             if let emptied = result.emptied {
                 if let mark { news.append(MarkNews(id: id, was: mark, now: nil, at: emptied)) }
             } else if mark.map({ CloudMark($0, home: result.home, homeLength: result.homeLength) }) != result {
-                news.append(MarkNews(id: id, was: mark, now: result.mark(in: book), at: now()))
+                news.append(MarkNews(id: id, was: mark, now: result.mark(in: book, over: mark), at: now()))
             }
         }
         if !news.isEmpty {
@@ -541,7 +581,7 @@ public actor CloudRound {
         for (id, one) in settled {
             memory.marks[id] = .init(base: CloudBase(one.held.mark), tag: one.held.tag, book: book)
             memory.pending[id] = nil
-            if let emptied = one.mark.emptied { (here[id], deleted[id]) = (nil, emptied) } else { (here[id], deleted[id]) = (one.mark.mark(in: book), nil) }
+            if let emptied = one.mark.emptied { (here[id], deleted[id]) = (nil, emptied) } else { (here[id], deleted[id]) = (one.mark.mark(in: book, over: here[id]), nil) }
         }
 
         // Out.
@@ -560,6 +600,6 @@ public actor CloudRound {
         }
         // One dated far ahead, by a clock that was wrong, is looked at again until its time comes.
         let isDone = !outgoing.contains { $0.soundness(time) == .early }
-        return (outgoing.filter { $0.soundness(time) == .sound }.map { CloudSend(mark: $0, tag: memory.marks[$0.id]?.tag) }, isDone)
+        return (outgoing.filter { $0.soundness(time) == .sound }.map { CloudSend(mark: $0, tag: memory.marks[$0.id]?.tag) }, isDone, isMoved)
     }
 }

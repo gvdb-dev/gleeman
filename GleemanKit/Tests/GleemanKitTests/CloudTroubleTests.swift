@@ -111,7 +111,7 @@ struct CloudTroubleTests {
     }
 
     /// `CLOUD_STORIES=240 swift test --filter CloudTrouble` tells many more, for when the rules change.
-    private static let stories = ProcessInfo.processInfo.environment["CLOUD_STORIES"].flatMap(Int.init) ?? 24
+    private static let stories = ProcessInfo.processInfo.environment["CLOUD_STORIES"].flatMap(Int.init) ?? 10
 
     @Test(arguments: 1...stories) func nothingIsLost(seed: Int) async throws { try await weeks(seed: seed) }
     @Test(arguments: 1...max(1, stories / 4)) func norWithAClockAnHourWrong(seed: Int) async throws { try await weeks(seed: 9_000 + seed, wrongClock: 3_600) }

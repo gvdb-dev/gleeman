@@ -10,6 +10,10 @@ public enum CloudTrouble: Error, Equatable, Sendable {
     /// The list of changes has to be read from its beginning.
     case oldToken
     case wait(TimeInterval)
+    /// A later version of the app made what is there, and this one would not understand it.
+    case newer
+    /// Signed in with another account than the one this was turned on for.
+    case otherAccount
     case other(Int)
 }
 
@@ -45,6 +49,8 @@ public struct CloudSaved: Sendable {
     /// The names of records iCloud will not take as they are, such as one that is too large.
     public var never: Set<String> = []
     public var full = false
+    /// How long to leave iCloud alone, when it took only a part.
+    public var wait: TimeInterval?
     public init() {}
 }
 
@@ -61,6 +67,10 @@ public protocol CloudStore: Sendable {
     func remove() async throws(CloudTrouble)
 }
 
+/// Which records this version understands. A later one that changes what they mean writes a higher number where the place was made, and
+/// those that know no better leave everything alone until they are brought up to date. It has to be asked from the first version on.
+let cloudVersion = 1
+
 extension CloudMark { var record: String { "mark-\(id.uuidString)" } }
 
 /// Stands in for iCloud in tests. Every device has a `MemoryCloudStore` of its own on it.
@@ -69,6 +79,7 @@ public actor MemoryCloud {
     private var books: [String: (book: CloudBook, at: Int)] = [:], marks: [UUID: (mark: CloudMark, at: Int)] = [:]
     private var making: (name: String, at: Int)?
     private var count = 0
+    private var version = cloudVersion
     /// How many records fit.
     public var limit = Int.max
     /// The marks it will not take.
@@ -80,8 +91,12 @@ public actor MemoryCloud {
     public func set(_ change: @Sendable (isolated MemoryCloud) -> Void) { change(self) }
     public var all: (books: [CloudBook], marks: [CloudMark]) { (books.values.map(\.book), marks.values.map(\.mark)) }
 
+    /// As a later version of the app would leave it.
+    public func needs(_ version: Int) { count += 1; self.version = version; making?.at = count }
+
     var isMade: Bool { making != nil }
-    func make(_ again: String?) -> String {
+    func make(_ again: String?) throws(CloudTrouble) -> String {
+        if version > cloudVersion { throw .newer }
         if let making { return making.name }
         count += 1
         making = (again ?? UUID().uuidString, count)
@@ -93,12 +108,13 @@ public actor MemoryCloud {
     func news(since: Data?) throws(CloudTrouble) -> CloudNews {
         guard let making else { throw .removed }
         let token = since.flatMap { try? JSONDecoder().decode(Token.self, from: $0) }
-        if let token, token.making != making.name || token.count < making.at { throw .oldToken }
+        if let token, token.making != making.name { throw .oldToken }
         let from = token?.count ?? 0
         var news = CloudNews(token: (try? JSONEncoder().encode(Token(making: making.name, count: count))) ?? Data())
         news.books = books.values.filter { $0.at > from }.sorted { $0.at < $1.at }.map(\.book)
         news.marks = marks.values.filter { $0.at > from }.sorted { $0.at < $1.at }.map { CloudHeld(mark: $0.mark, tag: Self.tag($0.at)) }
         news.zone = making.at > from ? making.name : nil
+        if news.zone != nil, version > cloudVersion { throw .newer }
         return news
     }
 
@@ -147,6 +163,8 @@ public actor MemoryCloudStore: CloudStore {
     /// Done once, just before the next marks are saved: what another device does in that moment.
     public var beforeSaving: (@Sendable () async -> Void)?
     public private(set) var asked = 0
+    /// Marks this device cannot read yet.
+    public var cannotRead: Set<UUID> = []
 
     public init(_ cloud: MemoryCloud) { self.cloud = cloud }
     public func set(_ change: @Sendable (isolated MemoryCloudStore) -> Void) { change(self) }
@@ -161,9 +179,16 @@ public actor MemoryCloudStore: CloudStore {
         // Making it again is what ends a reset.
         if trouble == .reset { trouble = nil }
         try ask()
-        return await cloud.make(again)
+        return try await cloud.make(again)
     }
-    public func news(since: Data?) async throws(CloudTrouble) -> CloudNews { try ask(); return try await cloud.news(since: since) }
+    public func news(since: Data?) async throws(CloudTrouble) -> CloudNews {
+        try ask()
+        var news = try await cloud.news(since: since)
+        let all = news.marks.count
+        news.marks.removeAll { cannotRead.contains($0.mark.id) }
+        news.passed = all - news.marks.count
+        return news
+    }
     public func save(_ books: [CloudBook], _ marks: [CloudSend]) async throws(CloudTrouble) -> CloudSaved {
         try ask()
         if !marks.isEmpty, let first = beforeSaving { beforeSaving = nil; await first() }

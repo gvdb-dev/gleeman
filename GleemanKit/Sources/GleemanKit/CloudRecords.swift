@@ -122,9 +122,12 @@ public struct CloudMark: Codable, Equatable, Sendable, Identifiable {
         (self.binned, self.emptied) = (binned.map(CloudLimit.kept), emptied.map(CloudLimit.kept))
     }
 
-    public func mark(in book: UUID) -> Mark {
-        var mark = Mark(id: id, book: book, start: start, end: end, pressed: pressed, text: text, textFrom: textFrom, note: note, made: made, changed: changed, reviewed: reviewed, binned: binned)
-        if trimmed { mark.trimmed = true }
+    /// `here` is the mark as it is now, whose other fields stay.
+    public func mark(in book: UUID, over here: Mark? = nil) -> Mark {
+        var mark = here ?? Mark(id: id, book: book, start: start, end: end, pressed: pressed, text: text, textFrom: textFrom, note: note, made: made, changed: changed, reviewed: reviewed, binned: binned)
+        (mark.start, mark.end, mark.pressed, mark.text, mark.textFrom, mark.note) = (start, end, pressed, text, textFrom, note)
+        (mark.made, mark.changed, mark.reviewed, mark.binned) = (made, changed, reviewed, binned)
+        if trimmed != (mark.trimmed == true) { mark.trimmed = trimmed }
         return mark
     }
 

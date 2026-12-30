@@ -40,11 +40,13 @@ public actor CloudKitStore: CloudStore {
         _ = try await asking { try await data.save(CKRecordZone(zoneID: zone)) }
         let record = CKRecord(recordType: "Making", recordID: id)
         record["name"] = name
+        record["needs"] = cloudVersion
         do {
             _ = try await data.save(record)
             return name
         } catch let error as CKError where error.code == .serverRecordChanged {
             // Another device made it first.
+            if let there = error.serverRecord, Self.isNewer(there) { throw .newer }
             guard let there = error.serverRecord?["name"] as? String else { throw .other(error.code.rawValue) }
             return there
         } catch { throw Self.trouble(error) }
@@ -62,7 +64,11 @@ public actor CloudKitStore: CloudStore {
                     if case .other = Self.trouble(error) { out.passed += 1; continue }
                     throw Self.trouble(error)
                 }
-                if id.recordName == Self.making { out.zone = record["name"] as? String }
+                if id.recordName == Self.making {
+                    // The list of changes is not moved on, so it is said again with every round until the app is brought up to date.
+                    if Self.isNewer(record) { throw .newer }
+                    out.zone = record["name"] as? String
+                }
                 else if let book = Self.book(from: record) { out.books.append(book) }
                 else if let mark = Self.mark(from: record), let tag = Self.tag(record) { out.marks.append(CloudHeld(mark: mark, tag: tag)) }
                 else { out.passed += 1 }
@@ -95,6 +101,8 @@ public actor CloudKitStore: CloudStore {
         return out
     }
 
+    static func isNewer(_ record: CKRecord) -> Bool { (record["needs"] as? Int ?? 1) > cloudVersion }
+
     private func send(_ records: [CKRecord], _ policy: CKModifyRecordsOperation.RecordSavePolicy, _ out: inout CloudSaved) async throws(CloudTrouble) {
         let results: [CKRecord.ID: Result<CKRecord, any Error>]
         do {
@@ -124,6 +132,7 @@ public actor CloudKitStore: CloudStore {
             case .failure(let error):
                 let trouble = Self.trouble(error)
                 if trouble == .full { out.full = true } else { late = trouble }
+                if case .wait(let seconds) = trouble { out.wait = max(out.wait ?? 0, seconds) }
             }
         }
         // Those that did go are counted first. The rest are sent another time, unless the place itself is gone.
@@ -143,13 +152,17 @@ public actor CloudKitStore: CloudStore {
     private static let none = Date(timeIntervalSince1970: 0)
     private static func date(_ record: CKRecord, _ key: String) -> Date? { (record[key] as? Date).flatMap { $0 == none ? nil : $0 } }
 
+    /// Never empty, so an encrypted field that comes back as nothing is one that cannot be read, not a note the listener cleared.
+    private static func hidden(_ text: String) -> String { "=" + text }
+    private static func shown(_ value: (any __CKRecordObjCValue)?) -> String? { (value as? String).flatMap { $0.hasPrefix("=") ? String($0.dropFirst()) : nil } }
+
     static func record(_ book: CloudBook, in zone: CKRecordZone.ID) -> CKRecord {
         let record = CKRecord(recordType: "Book", recordID: .init(recordName: book.id, zoneID: zone)), hidden = record.encryptedValues
-        hidden["title"] = book.title
-        hidden["author"] = book.author
-        hidden["narrator"] = book.narrator
-        hidden["deviceName"] = book.deviceName
-        hidden["prints"] = book.prints.joined(separator: "\n")
+        hidden["title"] = Self.hidden(book.title)
+        hidden["author"] = Self.hidden(book.author)
+        hidden["narrator"] = Self.hidden(book.narrator)
+        hidden["deviceName"] = Self.hidden(book.deviceName)
+        hidden["prints"] = Self.hidden(book.prints.joined(separator: "\n"))
         record["duration"] = book.duration
         record["seconds"] = book.seconds
         record["saved"] = book.saved
@@ -162,8 +175,8 @@ public actor CloudKitStore: CloudStore {
 
     static func book(from record: CKRecord) -> CloudBook? {
         let hidden = record.encryptedValues
-        guard record.recordType == "Book", let title = hidden["title"] as? String, let author = hidden["author"] as? String, let narrator = hidden["narrator"] as? String,
-              let deviceName = hidden["deviceName"] as? String, let prints = hidden["prints"] as? String, let duration = record["duration"] as? Double,
+        guard record.recordType == "Book", let title = shown(hidden["title"]), let author = shown(hidden["author"]), let narrator = shown(hidden["narrator"]),
+              let deviceName = shown(hidden["deviceName"]), let prints = shown(hidden["prints"]), let duration = record["duration"] as? Double,
               let seconds = record["seconds"] as? Double, let saved = record["saved"] as? Date, let finished = record["finished"] as? Int, let app = record["app"] as? String else { return nil }
         return CloudBook(id: record.recordID.recordName, title: title, author: author, narrator: narrator, duration: duration, prints: prints.split(separator: "\n").map(String.init),
                          seconds: seconds, saved: saved, finished: finished != 0, finishedAt: date(record, "finishedAt"), removed: date(record, "removed"), app: app, deviceName: deviceName)
@@ -178,8 +191,8 @@ public actor CloudKitStore: CloudStore {
             guard let there = CKRecord(coder: coder), there.recordID.recordName == mark.record else { return nil }
             record = there
         } else { record = CKRecord(recordType: "Mark", recordID: .init(recordName: mark.record, zoneID: zone)) }
-        record.encryptedValues["text"] = mark.text
-        record.encryptedValues["note"] = mark.note
+        record.encryptedValues["text"] = hidden(mark.text)
+        record.encryptedValues["note"] = hidden(mark.note)
         record["home"] = mark.home
         record["homeLength"] = mark.homeLength
         record["start"] = mark.start
@@ -197,7 +210,7 @@ public actor CloudKitStore: CloudStore {
 
     static func mark(from record: CKRecord) -> CloudMark? {
         guard record.recordType == "Mark", record.recordID.recordName.hasPrefix("mark-"), let id = UUID(uuidString: String(record.recordID.recordName.dropFirst(5))),
-              let text = record.encryptedValues["text"] as? String, let note = record.encryptedValues["note"] as? String,
+              let text = shown(record.encryptedValues["text"]), let note = shown(record.encryptedValues["note"]),
               let home = record["home"] as? String, let homeLength = record["homeLength"] as? Double, let start = record["start"] as? Double, let end = record["end"] as? Double,
               let pressed = record["pressed"] as? Double, let trimmed = record["trimmed"] as? Int, let textFrom = (record["textFrom"] as? String).flatMap(TextSource.init),
               let made = record["made"] as? Date, let changed = record["changed"] as? Date, let reviewed = record["reviewed"] as? Int else { return nil }

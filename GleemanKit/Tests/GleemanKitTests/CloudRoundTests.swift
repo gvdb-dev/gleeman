@@ -345,7 +345,7 @@ struct CloudRoundTests {
         let (mac, phone, onMac, onPhone) = try await pair()
         _ = try await mac.mark("One", in: onMac)
         await rounds(mac, phone)
-        try Data("not json".utf8).write(to: phone.folder.appending(path: "in-step-cloud.json"))
+        try Data("not json".utf8).write(to: phone.folder.appending(path: "in-step-cloud.changes.json"))
         phone.restart()
         clock.go(60)
         _ = try await mac.mark("Two", in: onMac, at: 900)
@@ -356,7 +356,7 @@ struct CloudRoundTests {
     @Test func withBothDamagedItIsOffAndMakesNothing() async throws {
         let (mac, phone, _, onPhone) = try await pair()
         await rounds(mac, phone)
-        for name in ["in-step-cloud.json", "in-step-cloud.last.json"] { try Data("not json".utf8).write(to: phone.folder.appending(path: name)) }
+        for name in ["in-step-cloud.whole.json", "in-step-cloud.whole.last.json"] { try Data("not json".utf8).write(to: phone.folder.appending(path: name)) }
         phone.restart()
         await cloud.remove()
         #expect(await phone.round().state == .damaged)

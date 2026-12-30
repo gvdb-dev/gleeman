@@ -81,6 +81,23 @@ struct CloudStoreTests {
         for key in ["title", "author", "narrator", "deviceName", "prints"] { #expect(book[key] == nil && book.encryptedValues[key] != nil, "\(key)") }
     }
 
+    /// A note that cannot be read is not a note that was cleared.
+    @Test func anEmptyNoteIsNotOneThatCannotBeRead() throws {
+        let record = try #require(CloudKitStore.record(cloudMark(""), tag: nil, in: zone))
+        #expect((record.encryptedValues["note"] as? String)?.isEmpty == false && CloudKitStore.mark(from: record)?.note == "")
+        record.encryptedValues["note"] = nil
+        #expect(CloudKitStore.mark(from: record) == nil)
+    }
+
+    @Test func aLaterVersionIsKnownByItsNumber() {
+        let making = CKRecord(recordType: "Making", recordID: .init(recordName: "zone", zoneID: zone))
+        #expect(!CloudKitStore.isNewer(making))
+        making["needs"] = cloudVersion
+        #expect(!CloudKitStore.isNewer(making))
+        making["needs"] = cloudVersion + 1
+        #expect(CloudKitStore.isNewer(making))
+    }
+
     @Test func aRecordThatIsNotWholeIsNone() throws {
         for key in ["start", "changed", "home", "homeLength", "textFrom"] {
             let record = try #require(CloudKitStore.record(cloudMark(), tag: nil, in: zone))
