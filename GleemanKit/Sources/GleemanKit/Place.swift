@@ -29,13 +29,21 @@ public actor PlaceStore {
         return Place(saved: .distantPast)
     }
 
+    /// When each book's place was last written, without reading any.
+    public func stamps() -> [UUID: Date] { fileStamps(in: folder) }
+
+    /// The place kept, or nil when it is there and cannot be read now. A book never begun has one of the distant past.
+    public func known(for book: UUID) -> Place? {
+        switch SavedFile.read(Place.self, from: file(book)) {
+        case .kept(let place): place
+        case .missing: Place(saved: .distantPast)
+        case .unreadable: nil
+        }
+    }
+
     /// How far into each of these books the listener is. For the whole library at once: a file is read only when it has changed.
     public func seconds(for books: [UUID]) -> [UUID: Double] {
-        var changed: [UUID: Date] = [:]
-        for url in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
-            guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else { continue }
-            changed[id] = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        }
+        let changed = stamps()
         var all: [UUID: Double] = [:]
         for id in books {
             guard let date = changed[id] else { all[id] = 0; continue }
