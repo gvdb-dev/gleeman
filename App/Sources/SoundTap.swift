@@ -47,15 +47,20 @@ enum SoundTap {
     }
 
     @MainActor private static func attach(to item: AVPlayerItem, log: EventLog) async {
-        guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first else { return }
-        guard let tap = makeTap(log: log) else {
-            await log.write("sound failed", ["why": "no tap"])
-            return
+        // An MP3 with its long pauses shortened is on two tracks, which play in turn.
+        guard let tracks = try? await item.asset.loadTracks(withMediaType: .audio), !tracks.isEmpty else { return }
+        var inputs: [AVMutableAudioMixInputParameters] = []
+        for track in item.asset is AVComposition ? tracks : Array(tracks.prefix(1)) {
+            guard let tap = makeTap(log: log) else {
+                await log.write("sound failed", ["why": "no tap"])
+                return
+            }
+            let input = AVMutableAudioMixInputParameters(track: track)
+            input.audioTapProcessor = tap
+            inputs.append(input)
         }
-        let input = AVMutableAudioMixInputParameters(track: track)
-        input.audioTapProcessor = tap
         let mix = AVMutableAudioMix()
-        mix.inputParameters = [input]
+        mix.inputParameters = inputs
         item.audioMix = mix
     }
 

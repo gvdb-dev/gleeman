@@ -1,0 +1,87 @@
+import AVFoundation
+
+/// "Shorten long pauses": which silences are long, and what of each is left out. The rhythm stays: a longer pause is still the longer one.
+public enum LongPauses {
+    /// A pause up to this is left alone, and one that is longer keeps this much and a little of the rest, up to `most`.
+    private static let usual = 0.6, most = 1.3, share = 0.2
+    /// How much of what is kept comes before the part left out. The rest leads in the voice.
+    private static let before = 0.45
+
+    /// The part of a pause left out, or nil for one that is not long.
+    public static func cut(_ pause: ClosedRange<Double>) -> ClosedRange<Double>? {
+        let length = pause.upperBound - pause.lowerBound, kept = min(most, usual + (length - usual) * share)
+        guard length - kept >= 0.1 else { return nil }
+        return (pause.lowerBound + kept * before)...(pause.upperBound - kept * (1 - before))
+    }
+
+    /// The silences of half a second or more in some sound, in book seconds. `offset` is where the sound begins.
+    /// Stricter than `Pauses`, which looks for a place to cut a replay: here a mistake would take away something meant to be heard.
+    public static func find(in samples: [Float], rate: Double, offset: Double) -> [ClosedRange<Double>] {
+        let size = max(1, Int(0.02 * rate))
+        guard samples.count >= size * 50 else { return [] }
+        var levels: [Float] = []
+        levels.reserveCapacity(samples.count / size)
+        samples.withUnsafeBufferPointer { all in
+            var at = 0
+            while at + size <= all.count {
+                var sum: Float = 0
+                for i in at..<at + size { sum += all[i] * all[i] }
+                levels.append(10 * log10(max(sum / Float(size), 1e-12)))
+                at += size
+            }
+        }
+        let sorted = levels.sorted(), floor = sorted[sorted.count / 50]
+        // The voice: the middle of what is within 30 dB of the loudest, so a stretch that is mostly silence still has one.
+        let loud = sorted[max(0, sorted.count - 1 - sorted.count / 50)], voices = sorted.drop { $0 < loud - 30 }
+        let voice = voices[voices.startIndex + voices.count / 2]
+        // Something is always playing under the voice, or there is no voice.
+        guard voice > -60, floor < voice - 28 else { return [] }
+        let limit = min(voice - 27, max(floor + 6, voice - 35))
+        let length = Double(size) / rate
+        var out: [ClosedRange<Double>] = [], start: Int?
+        func close(_ end: Int) {
+            if let from = start, Double(end - from) * length >= 0.5 { out.append((offset + Double(from) * length)...(offset + Double(end) * length)) }
+            start = nil
+        }
+        for (i, level) in levels.enumerated() { if level <= limit { if start == nil { start = i } } else { close(i) } }
+        close(levels.count)
+        return out
+    }
+
+    /// What is left out of a whole file, in book seconds. `offset` is where the file begins. It is read once from its start, a minute at a time.
+    /// Nil when it could not be read to its end, or was stopped.
+    public static func cuts(in url: URL, offset: Double, piece: Double = 60) -> [ClosedRange<Double>]? {
+        guard let file = try? AVAudioFile(forReading: url) else { return nil }
+        let format = file.processingFormat, rate = format.sampleRate, channels = Int(format.channelCount)
+        guard rate > 0, channels > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate)) else { return nil }
+        var samples: [Float] = [], begins = 0, out: [ClosedRange<Double>] = []
+        while !Task.isCancelled {
+            // The last pause of the minute before may go on, so it is still in `samples`.
+            let wanted = samples.count + Int(piece * rate)
+            while samples.count < wanted, file.framePosition < file.length {
+                guard (try? file.read(into: buffer, frameCount: AVAudioFrameCount(min(Int64(rate), file.length - file.framePosition)))) != nil, let data = buffer.floatChannelData else { return nil }
+                let count = Int(buffer.frameLength)
+                if count == 0 { return nil }
+                for i in 0..<count {
+                    var sum: Float = 0
+                    for channel in 0..<channels { sum += data[channel][i] }
+                    samples.append(sum / Float(channels))
+                }
+            }
+            let over = file.framePosition >= file.length, end = Double(begins + samples.count) / rate
+            var pauses = find(in: samples, rate: rate, offset: Double(begins) / rate)
+            var next = begins + samples.count
+            if !over, let last = pauses.last, last.upperBound > end - 0.1, end - last.lowerBound < piece * 2 {
+                pauses.removeLast()
+                // With some of what comes before it, so that there is a voice to measure by.
+                next = max(begins, Int((last.lowerBound - 10) * rate))
+                pauses.removeAll { $0.upperBound > Double(next) / rate }
+            }
+            out += pauses.compactMap(cut).map { ($0.lowerBound + offset)...($0.upperBound + offset) }
+            if over { return out }
+            samples.removeFirst(next - begins)
+            begins = next
+        }
+        return nil
+    }
+}

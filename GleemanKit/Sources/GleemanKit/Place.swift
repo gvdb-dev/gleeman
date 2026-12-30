@@ -82,8 +82,9 @@ public actor PlaceStore {
 }
 
 /// Notes that the book has played to `place`. A jump, forward or back, starts a new stretch.
-public func hear(_ place: Double, in heard: inout [ClosedRange<Double>]) {
-    if let last = heard.last, place >= last.upperBound, place - last.upperBound < 10 {
+/// `leftOut` is how much of the way was a pause that was shortened, which is no jump.
+public func hear(_ place: Double, in heard: inout [ClosedRange<Double>], leftOut: Double = 0) {
+    if let last = heard.last, place >= last.upperBound, place - last.upperBound - leftOut < 10 {
         heard[heard.count - 1] = last.lowerBound...place
     } else {
         heard.append(place...place)

@@ -6,6 +6,7 @@ struct CoverScreen: View {
     @Bindable var model: Model
     @AppStorage("sleepAtNight") private var sleepAtNight = false
     @AppStorage("nightHours") private var nightHours = NightHours.usual.saved
+    @AppStorage("shortenPauses") private var shortenPauses = false
     @AppStorage("captionsOn") private var captionsOn = false
     @AppStorage("wholeBookLine") private var wholeBookLine = false
     @AppStorage("readAlongButton") private var readAlongButton = true
@@ -586,6 +587,15 @@ struct CoverScreen: View {
             Divider().overlay(.white.opacity(0.2))
             Toggle("Use for all books", isOn: $forAll).tint(.white.opacity(0.55)).font(.system(size: 17))
                 .onChange(of: forAll) { if forAll { player.setSpeed(player.speed, forAllBooks: true) } }
+            Divider().overlay(.white.opacity(0.2))
+            Toggle(isOn: $shortenPauses) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Shorten long pauses").font(.system(size: 17))
+                    Text("In every book." + (player.findingPauses ? " Finding them in this one." : player.pauses.map { " \(Words.length($0.saved / player.speed)) saved in this one." } ?? ""))
+                        .font(.system(size: 13)).opacity(0.62).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(PanelSwitch(words: true)).onChange(of: shortenPauses) { player.pausesChanged() }
         }
         .padding(18).frame(width: 300)
         .background(.ultraThinMaterial.opacity(0.98), in: .rect(cornerRadius: 28))

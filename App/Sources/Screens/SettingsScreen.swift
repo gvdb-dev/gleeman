@@ -12,6 +12,7 @@ struct SettingsScreen: View {
     @AppStorage("sleepAtNight") private var sleepAtNight = false
     @AppStorage("nightHours") private var nightHours = NightHours.usual.saved
     @AppStorage("shakeForSleep") private var shakeForSleep = true
+    @AppStorage("shortenPauses") private var shortenPauses = false
     @AppStorage("headsetSkips") private var headsetSkips = false
     @AppStorage("wholeBookLine") private var wholeBookLine = false
     @AppStorage("readAlongButton") private var readAlongButton = true
@@ -59,6 +60,7 @@ struct SettingsScreen: View {
                     ("Back and next on headphones", AnyView(choice("Back and next on headphones", $headsetSkips, [false, true]) { $0 ? "Skip" : "Change chapter" }), headsetNote),
                     ("Timeline shows", AnyView(choice("Timeline shows", $wholeBookLine, [false, true]) { $0 ? "Whole book" : "Chapter" }), nil),
                     ("Read along button", AnyView(toggle("Read along button", $readAlongButton)), "Off, the words are still made for your marks."),
+                    ("Shorten long pauses", AnyView(toggle("Shorten long pauses", $shortenPauses).onChange(of: shortenPauses) { model.player.pausesChanged() }), "The rhythm stays. The file is not changed."),
                     ("Speed for new books", AnyView(choice("Speed for new books", $defaultSpeed, [0.8, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2]) { Words.speed($0) }), nil),
                     ("When a book ends", AnyView(choice("When a book ends", $whenBookEnds, WhenBookEnds.allCases.map(\.rawValue), short: { WhenBookEnds(saved: $0).short }) { WhenBookEnds(saved: $0).name }.onChange(of: whenBookEnds) {
                         // One already lined up is let go of too.

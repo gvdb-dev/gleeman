@@ -7,7 +7,7 @@ import UIKit
     private static let saved = UserDefaults.standard
 
     static func register() {
-        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "headsetSkips": false, "wholeBookLine": false, "readAlongButton": true, "captionsOn": false, "sleepAtNight": false, "nightHours": NightHours.usual.saved, "shakeForSleep": true, "lockScreenMark": true, "sleepDefault": 30, "evenVolume": false, "louder": false, "markButton": "large", "keepStarted": true, "freeFinished": true,
+        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "headsetSkips": false, "wholeBookLine": false, "readAlongButton": true, "captionsOn": false, "shortenPauses": false, "sleepAtNight": false, "nightHours": NightHours.usual.saved, "shakeForSleep": true, "lockScreenMark": true, "sleepDefault": 30, "evenVolume": false, "louder": false, "markButton": "large", "keepStarted": true, "freeFinished": true,
                                     "weekGoalHours": 7.0, "yearGoalBooks": 30, "showGoals": true, "showBadges": true, "goalNote": false,
                                     "listeningCard": true, "quill": true, "quillName": "Quill"])
     }
@@ -49,6 +49,7 @@ import UIKit
     /// Pressing play at night starts the last timer again.
     static var sleepAtNight: Bool { saved.bool(forKey: "sleepAtNight") }
     static var nightHours: NightHours { NightHours(saved: saved.string(forKey: "nightHours") ?? "") }
+    static var shortenPauses: Bool { saved.bool(forKey: "shortenPauses") }
     /// The line being read shows over the cover. It goes with the Read along button, which is beside its own.
     static var showsCaptions: Bool { saved.bool(forKey: "captionsOn") && saved.bool(forKey: "readAlongButton") }
     static var shakeForSleep: Bool { saved.bool(forKey: "shakeForSleep") }
