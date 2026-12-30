@@ -343,10 +343,10 @@ public enum Shelf {
         return (ShelfPass(access: token, renewal: renewal), said["userDefaultLibraryId"] as? String)
     }
 
-    private static func key(_ text: String) -> String {
+    static func key(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).filter { $0.isLetter || $0.isNumber }
     }
-    private static func names(_ author: String) -> Set<String> {
+    static func names(_ author: String) -> Set<String> {
         Set(author.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).split { !$0.isLetter }.map(String.init).filter { $0.count > 1 })
     }
 
