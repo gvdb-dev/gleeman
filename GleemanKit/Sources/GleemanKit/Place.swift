@@ -65,6 +65,13 @@ public actor PlaceStore {
         }
     }
 
+    /// Where another device was, for a book with no place here. False when there is one, or one that cannot be read.
+    @discardableResult public func begin(_ book: UUID, at place: Place) throws -> Bool {
+        guard case .missing = SavedFile.read(Place.self, from: file(book)) else { return false }
+        try save(place, for: book)
+        return true
+    }
+
     public func save(_ place: Place, for book: UUID) throws {
         guard !unreadable.contains(book) else { throw SavedFileUnreadable(file(book)) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

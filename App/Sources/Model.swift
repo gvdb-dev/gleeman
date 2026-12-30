@@ -345,7 +345,7 @@ import UIKit
             settleTips()
             rating.settle()
             stats.celebrateIfDue(playing: player.isPlaying, covered: showingCover)
-            try? await marks.emptyBin(now: .now)
+            await emptyBin()
             for start in extensions.onStart { start(self) }
             await marking.findMissingWords()
         }
@@ -535,6 +535,12 @@ import UIKit
     /// Said when there was no room for the words and people of a removed book.
     static let notAllKept = ("Not all of the book map could be kept", "There was no room for the people Gleeman found. What you added, your marks and your place are kept.")
 
+    /// Marks a month in the bin go for good, unless something still has to hear of them first.
+    func emptyBin() async {
+        for may in extensions.mayEmptyBin { guard await may(self) else { return } }
+        try? await marks.emptyBin(now: .now)
+    }
+
     /// A book no longer here, with only its marks or map kept. It cannot be played.
     func isGone(_ id: UUID) -> Bool { removed.contains { $0.id == id } }
 
@@ -544,6 +550,8 @@ import UIKit
         // Added again while the question was up: it is a book here, and nothing of it goes.
         guard await library.book(gone.id) == nil else { return await refresh() }
         do {
+            let kept = try await marks.all(for: gone.id).marks.map(\.id)
+            for told in extensions.onForget { await told(self, kept) }
             try await marks.forget(gone.id)
             try await library.forget(gone.id)
             await log.write("removed book forgotten")

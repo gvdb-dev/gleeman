@@ -100,6 +100,8 @@ struct CloudFiles {
     /// Each is there twice.
     private func urls(_ name: String) -> [URL] { [folder.appending(path: "in-step-cloud.\(name).json"), folder.appending(path: "in-step-cloud.\(name).last.json")] }
 
+    static func isUsed(in folder: URL) -> Bool { FileManager.default.fileExists(atPath: CloudFiles(folder: folder).on.path) }
+
     func readOn() -> Read<On> { read(on) }
     func write(_ value: On) { try? JSONEncoder().encode(value).write(to: on, options: .atomic) }
 

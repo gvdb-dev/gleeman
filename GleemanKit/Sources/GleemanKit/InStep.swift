@@ -555,7 +555,8 @@ public enum Step {
             // A note that was never sent has nothing on the Mac to lose to.
             if let sent = sentNotes[mark.id], let note = settle(base: sent, mine: mark.note, theirs: other.note).value { next.note = note }
             guard next != mark else { return nil }
-            next.changed = now
+            // The listener wrote the note. The book's own words are nobody's change, or they would win over a real one on another device.
+            if next.note != mark.note { next.changed = now }
             return next
         }
     }

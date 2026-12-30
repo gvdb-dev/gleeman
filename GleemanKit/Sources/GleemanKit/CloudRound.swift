@@ -147,6 +147,20 @@ public actor CloudRound {
 
     // MARK: What the app says
 
+    /// What is kept in step, as last chosen.
+    public var choice: CloudChoice { load() ? on?.choice ?? CloudChoice() : CloudChoice() }
+
+    /// The names of the listener's other devices, the one listened on last first.
+    public var others: [String] {
+        guard load() else { return [] }
+        var names: [String] = []
+        for book in memory.books.values.filter({ $0.device != device && $0.removed == nil }).sorted(by: { $0.saved > $1.saved }) where !names.contains(book.deviceName) { names.append(book.deviceName) }
+        return names
+    }
+
+    /// Whether it was ever turned on here.
+    public static func isUsed(in folder: URL) -> Bool { CloudFiles.isUsed(in: folder) }
+
     /// Whether the bin may be emptied by itself: a mark changed elsewhere should have had its chance.
     public var readToday: Bool {
         guard load() else { return false }

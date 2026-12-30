@@ -52,6 +52,10 @@ struct SettingsSection {
     /// Books that are fetched without being asked for, and so are not freed again.
     var ahead: [@MainActor (Model) -> Set<UUID>] = []
 
+    /// Whether the bin may be emptied by itself now. Every one has to say yes.
+    var mayEmptyBin: [(Model) async -> Bool] = []
+    /// Called before the marks of a removed book are deleted for good, with the id of each, for anything that keeps them elsewhere too.
+    var onForget: [(Model, [UUID]) async -> Void] = []
     /// Told when the listener goes back to the beginning of a book, to hear it again.
     var onRewind: [@MainActor (Model, Book) -> Void] = []
     /// Where a book that is not on this phone is, in words: "On your Mac".
