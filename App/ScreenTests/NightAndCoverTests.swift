@@ -1,7 +1,8 @@
 import XCTest
 
+/// Named to come after FirstRunTests, which needs an app without a book.
 /// The words over the cover, the timeline of the whole book, the sleep timer at night and shorter pauses.
-@MainActor final class CoverTests: ScreenTest {
+@MainActor final class NightAndCoverTests: ScreenTest {
     private func words(_ start: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch }
 
     func testCaptionsAreTurnedOnAndRemembered() {
