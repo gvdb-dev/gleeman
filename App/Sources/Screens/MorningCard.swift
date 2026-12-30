@@ -51,6 +51,7 @@ struct MorningCard: View {
                     Button { model.comeback.dismiss(book.id) } label: {
                         Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).frame(width: 30, height: 30)
                             .background(.white.opacity(0.12), in: .circle).opacity(0.9)
+                            .padding(7).contentShape(.circle).padding(-7)
                     }
                     .accessibilityLabel("Close")
                 }
@@ -106,6 +107,7 @@ struct ShakeCard: View {
         }
         .modifier(CardGround(tone: tone))
         .accessibilityElement(children: .combine)
+        .onAppear { AccessibilityNotification.Announcement("The sleep timer stopped the book. Shake your iPhone for another \(length), or press play.").post() }
     }
 }
 

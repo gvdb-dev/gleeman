@@ -16,6 +16,7 @@ import UIKit
 
     private var log: EventLog?
     private weak var player: AVPlayer?
+    private var inBook: (Double) -> Double = { $0 }
     private var observers: [NSObjectProtocol] = []
     private var watching: NSKeyValueObservation?
     private var beat: Task<Void, Never>?
@@ -25,7 +26,9 @@ import UIKit
     private var last: (book: Double, clock: ContinuousClock.Instant)?
 
     /// Called once the player exists. Starts watching if the log was left on.
-    func attach(player: AVPlayer, log: EventLog) {
+    /// `inBook` gives the place in the book for one of the player's, which differ when long pauses are shortened.
+    func attach(player: AVPlayer, log: EventLog, inBook: @escaping (Double) -> Double) {
+        self.inBook = inBook
         self.player = player
         self.log = log
         refresh()
@@ -143,7 +146,7 @@ import UIKit
         let clock = last.clock.duration(to: now)
         let seconds = Double(clock.components.seconds) + Double(clock.components.attoseconds) / 1e18
         let heard = book - last.book, expected = seconds * Double(player.rate)
-        var fields = ["heard": String(format: "%.1f", heard), "expected": String(format: "%.1f", expected), "at": Self.time(book)]
+        var fields = ["heard": String(format: "%.1f", heard), "expected": String(format: "%.1f", expected), "at": Self.time(inBook(book))]
         if let load = SoundTap.takeLoad() {
             fields["sound load"] = String(format: "%.0f%%", load.average * 100)
             fields["sound worst"] = String(format: "%.0f%%", load.worst * 100)

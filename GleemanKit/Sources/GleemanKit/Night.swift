@@ -28,9 +28,9 @@ public struct NightHours: Equatable, Hashable, Sendable {
 }
 
 /// Whether play starts the last sleep timer again: within two minutes of it stopping the book, and for those who chose it,
-/// at any press of play at night. `turnedOff` is when the listener last turned a timer off: it stays off for that night.
+/// at any press of play at night. `turnedOff` is when the listener last turned a timer off: it stays off for that night, or after that stop.
 public func sleepsAgain(now: Date, stopped: Date?, atNight: Bool, hours: NightHours, turnedOff: Date?, byItself: Bool, car: Bool, calendar: Calendar = .current) -> Bool {
-    if let stopped, (0..<120).contains(now.timeIntervalSince(stopped)) { return true }
+    if let stopped, (0..<120).contains(now.timeIntervalSince(stopped)) { return turnedOff.map { $0 < stopped } ?? true }
     guard atNight, !byItself, !car, let night = hours.start(at: now, calendar: calendar) else { return false }
     return turnedOff.map { $0 < night } ?? true
 }

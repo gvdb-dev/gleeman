@@ -49,26 +49,35 @@ public enum LongPauses {
     }
 
     /// What is left out of a whole file, in book seconds. `offset` is where the file begins. It is read once from its start, a minute at a time.
-    /// Nil when it could not be read to its end, or was stopped.
+    /// Nothing for a damaged one: what comes after the damage is read as if it were earlier, so a word could be cut.
+    /// Nil when it could not be opened, or this was stopped.
     public static func cuts(in url: URL, offset: Double, piece: Double = 60) -> [ClosedRange<Double>]? {
+        cuts(in: url, offset: offset, piece: piece) { try $0.read(into: $1, frameCount: AVAudioFrameCount(min(Int64($1.frameCapacity), $0.length - $0.framePosition))) }
+    }
+
+    static func cuts(in url: URL, offset: Double, piece: Double = 60, read: (AVAudioFile, AVAudioPCMBuffer) throws -> Void) -> [ClosedRange<Double>]? {
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
         let format = file.processingFormat, rate = format.sampleRate, channels = Int(format.channelCount)
         guard rate > 0, channels > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate)) else { return nil }
-        var samples: [Float] = [], begins = 0, out: [ClosedRange<Double>] = []
+        var samples: [Float] = [], begins = 0, out: [ClosedRange<Double>] = [], ended = false
         while !Task.isCancelled {
             // The last pause of the minute before may go on, so it is still in `samples`.
             let wanted = samples.count + Int(piece * rate)
-            while samples.count < wanted, file.framePosition < file.length {
-                guard (try? file.read(into: buffer, frameCount: AVAudioFrameCount(min(Int64(rate), file.length - file.framePosition)))) != nil, let data = buffer.floatChannelData else { return nil }
+            while !ended, samples.count < wanted, file.framePosition < file.length {
+                buffer.frameLength = 0
+                guard (try? read(file, buffer)) != nil, buffer.frameLength > 0, let data = buffer.floatChannelData else {
+                    // A few frames short at the very end is no damage.
+                    if Double(file.length - file.framePosition) < 0.1 * rate { ended = true; break }
+                    return []
+                }
                 let count = Int(buffer.frameLength)
-                if count == 0 { return nil }
                 for i in 0..<count {
                     var sum: Float = 0
                     for channel in 0..<channels { sum += data[channel][i] }
                     samples.append(sum / Float(channels))
                 }
             }
-            let over = file.framePosition >= file.length, end = Double(begins + samples.count) / rate
+            let over = ended || file.framePosition >= file.length, end = Double(begins + samples.count) / rate
             var pauses = find(in: samples, rate: rate, offset: Double(begins) / rate)
             var next = begins + samples.count
             if !over, let last = pauses.last, last.upperBound > end - 0.1, end - last.lowerBound < piece * 2 {

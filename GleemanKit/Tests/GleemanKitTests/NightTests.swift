@@ -42,6 +42,12 @@ private func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
         #expect(!again(now: at(30, 14, 5), stopped: at(30, 14)))
     }
 
+    @Test func turnedOffSoonAfterItStoppedTheBookItStaysOff() {
+        #expect(!again(now: at(30, 23, 1), stopped: at(30, 23), off: at(30, 23, 0).addingTimeInterval(20)))
+        // Turned off before that timer was started, it is an older wish.
+        #expect(again(now: at(30, 23, 1), stopped: at(30, 23), off: at(30, 22, 15)))
+    }
+
     @Test func atNightAnyPlayStartsItHoweverLongAfter() {
         #expect(again(now: at(31, 3), stopped: at(30, 23)))
         #expect(again(now: at(30, 22, 30)))

@@ -78,6 +78,18 @@ import Testing
         #expect(whole[0].lowerBound > 504 && whole[0].upperBound < 505.5)
     }
 
+    /// What is after a damaged spot is read as if it were earlier, so a cut there could take a word. Nothing is left out, and that is an answer.
+    @Test func aDamagedFileIsLeftAsItIs() throws {
+        let url = try file(sound([(4, -20), (2, -70), (18, -20), (2, -70), (5, -20)]))
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(LongPauses.cuts(in: url, offset: 0)?.count == 2)
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: handle.seekToEnd() * 2 / 3)
+        try handle.close()
+        let cuts = LongPauses.cuts(in: url, offset: 0, read: { _, _ in throw CocoaError(.fileReadCorruptFile) })
+        #expect(cuts == [])
+    }
+
     @Test func aFileThatCannotBeReadHasNoAnswer() {
         #expect(LongPauses.cuts(in: URL(filePath: "/nowhere.m4a"), offset: 0) == nil)
     }

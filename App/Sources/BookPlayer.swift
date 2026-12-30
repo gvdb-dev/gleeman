@@ -131,9 +131,12 @@ enum SleepLength: Equatable {
     /// The long pauses of the open book are being looked for.
     private(set) var findingPauses = false
     @ObservationIgnored private var finding: Task<Void, Never>?
-    /// What was found while the book played. It is put to use inside a pause, where nobody hears the change.
-    @ObservationIgnored private var found: PauseCuts?
-    /// The same place of the same book is being laid out anew: for the listener nothing stopped.
+    /// The open book laid out the other way. While it plays the change waits for the start of a long pause, where nobody hears it.
+    @ObservationIgnored private var ready: (item: AVPlayerItem, map: PauseMap?)?
+    @ObservationIgnored private var waiting: Any?
+    /// Counts what was asked for: only the latest layout is used.
+    @ObservationIgnored private var layTurn = 0
+    /// The change is being made, at the same place of the same book: for the listener nothing stopped.
     @ObservationIgnored private var laying = false
     /// Seconds left out that the lock screen's clock has not been told of.
     @ObservationIgnored private var untold = 0.0
@@ -159,11 +162,27 @@ enum SleepLength: Equatable {
     /// One thing to play for the whole book. Several files are laid end to end, so there is one timeline and no gap between them.
     /// `cuts` are the parts of its long pauses to leave out. Then the map says which second of the book is which of the player's.
     private func item(for book: Book, without cuts: PauseCuts?) async -> (item: AVPlayerItem?, map: PauseMap?) {
+        // A book with no long pauses is played as it is.
+        let cuts = cuts?.cuts.isEmpty == true ? nil : cuts
         let folder = library.folder(for: book.id)
         guard let first = book.files.first else { return (nil, nil) }
         if book.files.count == 1, cuts == nil { return (AVPlayerItem(url: folder.appending(path: first.name)), nil) }
+        guard let laid = await Self.lay(book, in: folder, without: cuts) else { return (nil, nil) }
+        await log.write("files joined", ["files": String(book.files.count), "missing": String(laid.missing), "seconds": String(Int(laid.seconds)), "expected": String(Int(book.duration)), "pauses": String(cuts?.cuts.count ?? 0)])
+        return (AVPlayerItem(asset: laid.whole), laid.map)
+    }
+
+    private struct Laid: @unchecked Sendable {
+        /// Made by one task and not changed after.
+        let whole: AVComposition
+        let map: PauseMap?
+        let missing: Int, seconds: Double
+    }
+
+    /// Away from the screen's work: a long book is laid from thousands of pieces.
+    @concurrent private nonisolated static func lay(_ book: Book, in folder: URL, without cuts: PauseCuts?) async -> Laid? {
         let whole = AVMutableComposition()
-        guard let track = whole.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return (nil, nil) }
+        guard let track = whole.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
         // An MP3 loses a fortieth of a second at some joins, and with hundreds of them the words would fall behind the voice.
         // Laid in turn on two tracks, each piece starts by its own time.
         let mp3 = book.files.contains { ($0.name as NSString).pathExtension.lowercased() == "mp3" }
@@ -192,40 +211,43 @@ enum SleepLength: Equatable {
                 map.add(book: piece.lowerBound, length: part.duration.seconds)
             }
         }
-        await log.write("files joined", ["files": String(book.files.count), "missing": String(missing), "seconds": String(Int(at.seconds)), "expected": String(Int(book.duration)), "pauses": String(cuts?.cuts.count ?? 0)])
-        return (AVPlayerItem(asset: whole), cuts == nil ? nil : map)
+        return Laid(whole: whole, map: cuts == nil ? nil : map, missing: missing, seconds: at.seconds)
     }
 
     // MARK: - Shorten long pauses
 
-    /// The switch was turned on or off.
+    /// The switch was turned on or off, or a book was opened: lays the book out as it is wanted, if it is not so already.
     func pausesChanged() {
-        finding?.cancel()
-        (finding, findingPauses, found) = (nil, false, nil)
-        guard let book, loaded == book.id else { return }
+        dropLayout()
+        // While a book opens or the change is being made this is asked again after.
+        guard let book, loaded == book.id, !laying else { return }
         guard Settings.shortenPauses else {
-            if pauses != nil { layOut() }
+            if pauses != nil { layOut(without: nil, atOnce: true) }
             return
         }
-        guard pauses == nil else { return }
-        found = PauseCuts.read(library.folder(for: book.id), files: book.files)
-        if found != nil { layOut() } else { findPauses() }
+        guard pauses == nil, library.hasAudio(book) else { return }
+        guard let kept = PauseCuts.read(library.folder(for: book.id), files: book.files) else { return findPauses(in: book) }
+        if !kept.cuts.isEmpty { layOut(without: kept, atOnce: true) }
+    }
+
+    /// Whatever was being found or laid out is not wanted any more.
+    private func dropLayout() {
+        layTurn += 1
+        finding?.cancel()
+        if let waiting { player.removeTimeObserver(waiting) }
+        (finding, findingPauses, ready, waiting) = (nil, false, nil, nil)
     }
 
     /// Listens to the whole book once for its long pauses, which takes a minute or so, and keeps them with it.
-    private func findPauses() {
-        guard Settings.shortenPauses, finding == nil, let book, loaded == book.id, library.hasAudio(book) else { return }
+    private func findPauses(in book: Book) {
         findingPauses = true
-        let folder = library.folder(for: book.id)
+        let folder = library.folder(for: book.id), turn = layTurn
         finding = Task(priority: .utility) { [weak self] in
             let began = Date.now, cuts = await Self.cuts(of: book, in: folder)
-            guard let self, !Task.isCancelled, self.book?.id == book.id else { return }
-            (finding, findingPauses) = (nil, false)
+            guard let self, turn == layTurn else { return }
+            findingPauses = false
+            if let cuts, !cuts.cuts.isEmpty { layOut(without: cuts, atOnce: false) }
             await log.write("pauses", ["found": cuts.map { String($0.cuts.count) } ?? "file not read", "took": String(format: "%.1f", Date.now.timeIntervalSince(began))])
-            guard let cuts, !Task.isCancelled, self.book?.id == book.id else { return }
-            found = cuts
-            // As it plays, the change waits for the next of them.
-            if !isPlaying { layOut() }
         }
     }
 
@@ -240,29 +262,57 @@ enum SleepLength: Equatable {
         return cuts
     }
 
-    /// Lays the open book out again, with its long pauses shortened or as they were, and goes on from the same place.
-    private func layOut() {
-        guard let book, loaded == book.id, !laying else { return }
-        let cuts = Settings.shortenPauses ? found : nil
-        found = nil
+    /// Lays the open book out again, with its long pauses shortened or as they were, ready to go on from the same place.
+    private func layOut(without cuts: PauseCuts?, atOnce: Bool) {
+        guard let book else { return }
+        layTurn += 1
+        let turn = layTurn
         Task {
             let made = await item(for: book, without: cuts)
-            guard let item = made.item else { return }
+            guard let item = made.item, turn == layTurn else { return }
             item.audioTimePitchAlgorithm = .timeDomain
             await SoundTap.prepare(item, state: SoundState(sound: sound, evens: evens, louder: Settings.louder), log: log)
             await onItem(item, book)
-            guard self.book?.id == book.id, loaded == book.id, !laying else { return }
-            let here = placeNow
-            laying = true
-            place = here
-            pauses = made.map
-            player.replaceCurrentItem(with: item)
-            await player.seek(to: CMTime(seconds: made.map?.played(here) ?? here, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-            guard self.book?.id == book.id, loaded == book.id else { return }
-            // Paused meanwhile, it stays so. Moved meanwhile, it goes there.
-            if place != here { await player.seek(to: CMTime(seconds: made.map?.played(place) ?? place, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
+            guard turn == layTurn else { return }
+            ready = (item, made.map)
+            guard isPlaying, !atOnce, let cuts else { return changeOver() }
+            // At the start of a pause with room for it. Of a book that has none so long, any of them.
+            let long = cuts.cuts.filter { $0.upperBound - $0.lowerBound > 0.4 }
+            let times = (long.isEmpty ? cuts.cuts : long).map { NSValue(time: CMTime(seconds: $0.lowerBound, preferredTimescale: 600)) }
+            waiting = player.addBoundaryTimeObserver(forTimes: times, queue: .main) { [weak self] in
+                MainActor.assumeIsolated { self?.changeOver() }
+            }
+        }
+    }
+
+    /// Takes the layout that is ready, at the place the book is at.
+    private func changeOver() {
+        guard let (item, map) = ready, let book, loaded == book.id, !laying else { return }
+        let here = moving == nil ? placeNow : place
+        dropLayout()
+        let turn = layTurn
+        laying = true
+        place = here
+        pauses = map
+        // The new one is silent until it is at its place, or its start would be heard.
+        player.rate = 0
+        player.replaceCurrentItem(with: item)
+        SoundTap.changed(item, state: SoundState(sound: sound, evens: evens, louder: Settings.louder), log: log)
+        Task {
+            var at = here
+            await player.seek(to: CMTime(seconds: map?.played(at) ?? at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            // Moved meanwhile, it goes there.
+            while player.currentItem === item, place != at {
+                at = place
+                await player.seek(to: CMTime(seconds: map?.played(at) ?? at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+            guard player.currentItem === item, self.book?.id == book.id, loaded == book.id else { return }
             laying = false
-            if isPlaying, wantsToPlay { player.playImmediately(atRate: Float(speed)) } else { statusChanged() }
+            // Paused meanwhile, it stays so.
+            if wantsToPlay { player.playImmediately(atRate: Float(speed)) }
+            statusChanged()
+            // The switch was used meanwhile.
+            if turn != layTurn { pausesChanged() }
         }
     }
 
@@ -283,7 +333,7 @@ enum SleepLength: Equatable {
             Task { @MainActor in Self.current?.statusChanged() }
         }
         listenToTheSystem()
-        DetailedLog.shared.attach(player: player, log: log)
+        DetailedLog.shared.attach(player: player, log: log) { [weak self] in self?.pauses?.book($0) ?? $0 }
     }
 
     /// Opens a book, one at a time: of two asked for close together the last is opened, and nothing of the first plays or is saved under it.
@@ -355,8 +405,8 @@ enum SleepLength: Equatable {
         // From here nothing waits until the book, its place and its records are all the new book's. The sound of the one before goes first.
         player.pause()
         player.replaceCurrentItem(with: nil)
-        finding?.cancel()
-        (finding, findingPauses, found, laying, pauses) = (nil, false, nil, false, nil)
+        dropLayout()
+        (laying, pauses) = (false, nil)
         self.book = book
         place = start
         heard = saved.heard
@@ -394,7 +444,7 @@ enum SleepLength: Equatable {
         await log.write("book opened", ["place": String(Int(place))])
         onOpen(book)
         if wish.taken(book.id) { play(byItself: byItself) }
-        if cuts == nil { findPauses() }
+        pausesChanged()
         return true
     }
 
@@ -523,8 +573,9 @@ enum SleepLength: Equatable {
                                                turnedOff: Settings.sleepTurnedOff, byItself: byItself, car: inCar) {
                 sleep(lastSleep ?? .minutes(Settings.sleepDefault))
             }
-            byHand = !byItself
         }
+        // Also after a call, where the app asked for the play itself.
+        if !isPlaying { byHand = !byItself }
         shake.stop()
         wantsToPlay = true
         player.volume = 1
@@ -594,6 +645,8 @@ enum SleepLength: Equatable {
         book = nil
         loaded = nil
         place = 0
+        dropLayout()
+        (laying, pauses) = (false, nil)
         onOpen(nil)
         player.replaceCurrentItem(with: nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -712,7 +765,8 @@ enum SleepLength: Equatable {
         showNowPlaying()
     }
 
-    func sleep(_ length: SleepLength?) {
+    /// `remembered` is whether it is the one that starts again at night.
+    func sleep(_ length: SleepLength?, remembered: Bool = true) {
         sleepLength = length
         touched()
         player.volume = 1
@@ -721,7 +775,7 @@ enum SleepLength: Equatable {
         case .chapterEnd, nil: sleepEnds = nil
         }
         if length != nil {
-            lastSleep = length
+            if remembered { lastSleep = length }
             Settings.sleepTurnedOff = nil
         }
         shake.stop()
@@ -737,7 +791,8 @@ enum SleepLength: Equatable {
     private func sleepOn() {
         guard isPlaying else { return play() }
         // Within a chapter's last moments its end is no longer time to fall asleep in.
-        sleep(lastSleep.flatMap { $0 == .chapterEnd ? nil : $0 } ?? .minutes(Settings.sleepDefault))
+        let chapter = sleepLength == .chapterEnd
+        sleep(chapter ? .minutes(Settings.sleepDefault) : lastSleep ?? .minutes(Settings.sleepDefault), remembered: !chapter)
     }
 
     /// "15 minutes", as the timer last was.
@@ -827,7 +882,8 @@ enum SleepLength: Equatable {
         }
         if let left = sleepLeft, sleepLength != nil {
             player.volume = Float(sleepVolume(secondsLeft: left))
-            if left < sleepFade { shake.fading() }
+            // Skipped back out of the last moments, there is nothing to shake for.
+            if left < sleepFade { shake.fading() } else { shake.stop() }
             if left <= 0 { stopForSleep() }
         }
         if !toldNearEnd, (book.duration - seconds) / speed < PlayingOn.ahead {
@@ -837,7 +893,6 @@ enum SleepLength: Equatable {
         if book.isOver(at: seconds) { finish(); return }
         // The lock screen counts on by itself, so it is put right now and then.
         if untold > 2 { showNowPlaying() }
-        if let found, found.cuts.contains(where: { $0.contains(seconds) }) { layOut() }
     }
 
     private func stopForSleep() {
@@ -883,6 +938,8 @@ enum SleepLength: Equatable {
             await log.write(now ? "play" : "pause", ["place": String(format: "%.1f", place)])
         }
         now ? onPlay() : onPause()
+        // Nobody hears it now.
+        if !now { changeOver() }
     }
 
     private func showNowPlaying() {
