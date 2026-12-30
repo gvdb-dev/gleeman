@@ -15,12 +15,12 @@ public struct CloudOffers: Codable, Equatable, Sendable {
 
     public init() {}
 
-    /// iCloud was read. Gives the place to offer, if any.
-    public mutating func read(_ book: UUID, mine: Place, theirs: [CloudBook]) -> RemotePlace? {
+    /// iCloud was read. Gives the place to offer, if any. `lastRead` is when it was read before this, for a book not looked at until now.
+    public mutating func read(_ book: UUID, mine: Place, theirs: [CloudBook], lastRead: Date? = nil) -> RemotePlace? {
         var known = books[book] ?? Known()
         guard !known.stays else { return nil }
         let newest = theirs.max { $0.saved < $1.saved }
-        if let newest, !newest.finished, let offer = Step.offer(mine: mine.seconds, saved: known.held ?? mine.saved, theirs: Self.place(newest), declined: known.seen) {
+        if let newest, !newest.finished, let offer = Step.offer(mine: mine.seconds, saved: known.held ?? min(mine.saved, lastRead ?? mine.saved), theirs: Self.place(newest), declined: known.seen) {
             return offer
         }
         known.held = mine.saved
