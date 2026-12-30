@@ -139,7 +139,7 @@ struct Shortcuts: AppShortcutsProvider {
                     guard let words = try await spoken(from: max(0, from - 2), to: min(end + 2, book.files[index].duration)) else { return }
                     guard !Task.isCancelled, let held = WordTrim(words: words, start: from, end: end) else { return }
                     let line = held.text, start = mark.start, last = mark.end
-                    try await model.marks.update(mark.id, in: book.id) { kept in
+                    try await model.marks.update(mark.id, in: book.id, byListener: false) { kept in
                         guard kept.textFrom == .none, kept.start == start, kept.end == last else { return }
                         kept.text = line
                         kept.textFrom = .phone
@@ -156,7 +156,7 @@ struct Shortcuts: AppShortcutsProvider {
                 let start = markStart(pressed: pressed, words: words, length: length)
                 let last = max(end, markEnd(pressed: end, words: words))
                 let line = text(of: words, from: start, to: last)
-                try await model.marks.update(mark.id, in: book.id) { kept in
+                try await model.marks.update(mark.id, in: book.id, byListener: false) { kept in
                     guard kept.textFrom != .edited, kept.trimmed != true else { return }
                     kept.start = start + offset
                     kept.end = max(kept.end, last + offset)

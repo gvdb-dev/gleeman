@@ -550,7 +550,8 @@ import UIKit
         // Added again while the question was up: it is a book here, and nothing of it goes.
         guard await library.book(gone.id) == nil else { return await refresh() }
         do {
-            let kept = try await marks.all(for: gone.id).marks.map(\.id)
+            // Marks that cannot be read can still be deleted.
+            let kept = (try? await marks.all(for: gone.id))?.marks.map(\.id) ?? []
             for told in extensions.onForget { await told(self, kept) }
             try await marks.forget(gone.id)
             try await library.forget(gone.id)

@@ -114,6 +114,8 @@ enum SleepLength: Equatable {
     @ObservationIgnored private var fading: Task<Void, Never>?
     /// When the open book was last paused: the start of the break the comeback card measures.
     @ObservationIgnored private(set) var pausedAt = Date.distantPast
+    /// When the listener last moved the place without playing, so it is known to be later than one kept before.
+    @ObservationIgnored private var movedAt = Date.distantPast
     @ObservationIgnored private var wantsToPlay = false
     @ObservationIgnored private var cutOff = false
     /// Counts the moves, and when the one still under way began: until it is there the player goes on naming the place it left.
@@ -254,6 +256,7 @@ enum SleepLength: Equatable {
         place = start
         heard = saved.heard
         pausedAt = saved.saved
+        movedAt = .distantPast
         playLog = kept
         listened = record
         listenedWritable = writable
@@ -505,6 +508,7 @@ enum SleepLength: Equatable {
             playLog.jumped(from: place, to: target, now: .now, playing: isPlaying, car: inCar)
         }
         move(to: target, why: why)
+        if !isPlaying { movedAt = .now }
         // After the move, so a stretch left playing on is gone back to from where it was last touched.
         touched()
         Task { await save() }
@@ -607,7 +611,7 @@ enum SleepLength: Equatable {
         playLog.prune(now: .now)
         saveTurn += 1
         let turn = saveTurn, kept = playLog, record = listened, writable = listenedWritable
-        let now = Place(seconds: place, heard: heard, saved: isPlaying ? .now : pausedAt)
+        let now = Place(seconds: place, heard: heard, saved: isPlaying ? .now : max(pausedAt, movedAt))
         let file = library.folder(for: book.id).appending(path: Listened.fileName)
         // The place first: it is what the listener would miss most.
         await saving("place") { try await self.places.save(now, for: book.id) }

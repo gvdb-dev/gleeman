@@ -140,3 +140,15 @@ struct Dice {
         return Int(state % UInt64(sides))
     }
 }
+
+struct NoteKeptTests {
+    @Test func whatIsTypedStandsWhenNothingCame() {
+        #expect(noteKept(typed: "One two", over: "One", shown: "One") == "One two")
+        #expect(noteKept(typed: "", over: "One", shown: "One") == "")
+    }
+    @Test func oneThatCameMeanwhileIsNotLost() {
+        #expect(noteKept(typed: "One two", over: "From the other", shown: "One") == "From the other\n\nOne two")
+        #expect(noteKept(typed: "", over: "From the other", shown: "One") == "From the other")
+        #expect(noteKept(typed: "From the other and more", over: "From the other", shown: "One") == "From the other and more")
+    }
+}

@@ -232,6 +232,17 @@ struct CloudRoundTests {
         #expect(await second.sync.others.isEmpty)
     }
 
+    @Test func aNoteClearedHereAndChangedThereIsTheOneThere() async throws {
+        let (mac, phone, onMac, onPhone) = try await pair(), id = try await mac.mark("One", in: onMac)
+        await rounds(mac, phone)
+        clock.go(60)
+        try await phone.write("", on: id, in: onPhone)
+        try await mac.write("Two", on: id, in: onMac)
+        await rounds(phone, mac)
+        #expect(try await mac.notes(onMac) == ["Two"])
+        #expect(try await phone.notes(onPhone) == ["Two"])
+    }
+
     @Test func aPlaceIsSaidAtOnce() async throws {
         let (mac, phone, onMac, _) = try await pair()
         await rounds(mac, phone)

@@ -69,8 +69,8 @@ public enum CloudSettle {
         if mine.note == theirs.note { return mine.note }
         let movedHere = base?.note != my.note, movedThere = base?.note != their.note
         if movedHere != movedThere { return movedHere ? mine.note : theirs.note }
-        if mine.note.contains(theirs.note) { return mine.note }
-        if theirs.note.contains(mine.note) { return theirs.note }
+        if theirs.note.isEmpty || mine.note.contains(theirs.note) { return mine.note }
+        if mine.note.isEmpty || theirs.note.contains(mine.note) { return theirs.note }
         let mineFirst = mine.changed != theirs.changed ? !mineIsLater : mine.note < theirs.note
         return mineFirst ? mine.note + "\n\n" + theirs.note : theirs.note + "\n\n" + mine.note
     }
@@ -88,4 +88,13 @@ public enum CloudSettle {
         default: 0
         }
     }
+}
+
+/// A note being written on the screen, over the one that is kept. When that came from another device meanwhile neither is lost.
+/// `shown` is the note as it was before the listener began.
+public func noteKept(typed: String, over kept: String, shown: String) -> String {
+    if kept == shown || kept.isEmpty || typed.contains(kept) { return typed }
+    // Cleared, or nothing new in it.
+    if typed.isEmpty || kept.contains(typed) { return kept }
+    return kept + "\n\n" + typed
 }
