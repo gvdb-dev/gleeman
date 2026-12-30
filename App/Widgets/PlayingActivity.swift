@@ -41,7 +41,7 @@ struct PlayingActivity: Widget {
     }
 
     private func words(_ context: ActivityViewContext<PlayingAttributes>) -> some View {
-        (Text(context.attributes.title).font(.system(size: 17, weight: .semibold))
+        (Text(context.state.title ?? context.attributes.title).font(.system(size: 17, weight: .semibold))
             + Text(context.state.isPlaying ? "" : " · Paused").font(.system(size: 17)).foregroundColor(.white.opacity(0.65)))
             .lineLimit(1)
             .foregroundStyle(.white)

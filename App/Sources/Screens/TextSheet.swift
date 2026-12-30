@@ -21,7 +21,7 @@ struct TextSheet: View {
             HStack(spacing: 12) {
                 CoverView(book: book, model: model).frame(width: 46, height: 46).clipShape(.rect(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Text").font(.system(size: 28, weight: .bold)).tracking(-0.5)
+                    Text("Text").font(.system(size: 28, weight: .bold)).tracking(-0.5).accessibilityAddTraits(.isHeader)
                     Text(book.title).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()

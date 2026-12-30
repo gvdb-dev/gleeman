@@ -19,6 +19,9 @@ enum SleepLength: Equatable {
     private(set) var chapterNow = 0
     /// When Play was asked for before a book was open. It is kept only briefly, for the book the app opens as it starts.
     @ObservationIgnored private var wish = PlayWish()
+    @ObservationIgnored private var headphones = HeadphonesBack()
+    /// The book is being started again after its headphones came back. Any pause ends that.
+    @ObservationIgnored private var goingOn: Task<Void, Never>?
     private func keepChapter() {
         let now = chapter
         if now != chapterNow { chapterNow = now }
@@ -58,7 +61,10 @@ enum SleepLength: Equatable {
     @ObservationIgnored var onWillJump: () -> Void = {}
     /// A play or play/pause press from headphones, the lock screen or the car. True when it was taken (Previously stopped),
     /// and the book is not started.
-    @ObservationIgnored var onRemotePlay: () -> Bool = { false }
+    /// Told whether it was Play, or the one button that is both.
+    @ObservationIgnored var onRemotePlay: (CountToNext.Press) -> Bool = { _ in false }
+    /// Going on now the headphones are back: true when it is the next book that goes on, not this one, which has ended.
+    @ObservationIgnored var onGoOn: () -> Bool = { false }
     /// When Previously last stopped or finished after being heard. A play within 10 minutes of it goes on from the place
     /// itself, without going back a little; it is used once.
     @ObservationIgnored var replayStopped: Date?
@@ -77,6 +83,14 @@ enum SleepLength: Equatable {
     @ObservationIgnored var onOpen: (Book?) -> Void = { _ in }
     /// A book played to its end.
     @ObservationIgnored var onFinish: (Book) -> Void = { _ in }
+    /// The open book has less than `PlayingOn.ahead` left. Told once each time it is opened.
+    @ObservationIgnored var onNearEnd: (Book) -> Void = { _ in }
+    @ObservationIgnored private var toldNearEnd = false
+    /// The next book, while it is counted down: the lock screen names it, and shows a pause button.
+    @ObservationIgnored var announces: Book? { didSet { if announces?.id != oldValue?.id { showNowPlaying() } } }
+    /// The book gone on to by itself, which keeps the sleep timer that is running.
+    /// By itself: the timer still stops it. By a press of Play: one that ran out meanwhile has nothing left to stop.
+    @ObservationIgnored var goesOnTo: (id: UUID, byItself: Bool)?
 
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let places: PlaceStore
@@ -106,7 +120,7 @@ enum SleepLength: Equatable {
     @ObservationIgnored private var moves = 0
     @ObservationIgnored private var moving: Date?
     @ObservationIgnored private var stopped = Date.distantPast
-    @ObservationIgnored private var sleepStopped = Date.distantPast
+    @ObservationIgnored private(set) var sleepStopped = Date.distantPast
     @ObservationIgnored private var lastSleep: SleepLength?
     @ObservationIgnored private var artwork: MPMediaItemArtwork?
     @ObservationIgnored private static weak var current: BookPlayer?
@@ -199,6 +213,8 @@ enum SleepLength: Equatable {
             return false
         }
         if self.book != nil { halt() }
+        // Stopping the one before is no pause: the Play that asked for this one still counts for the headphones.
+        if let goesOnTo, goesOnTo.id == book.id, !goesOnTo.byItself { pressedForNext() }
         // From here a Play is for the new book: it waits, and never starts the one before again.
         loaded = nil
         wish.begins(book.id, now: .now)
@@ -247,7 +263,9 @@ enum SleepLength: Equatable {
         offerChanged()
         stretch = ListeningStretch()
         speed = book.speed ?? Settings.defaultSpeed
-        sleep(nil)
+        toldNearEnd = false
+        let goesOn = goesOnTo?.id == book.id, byItself = goesOn && goesOnTo?.byItself == true
+        if !goesOn { sleep(nil) }
         artwork = cover.map { Self.artwork(UIImage(cgImage: $0)) }
         guard let item = await item(for: book) else { wish.clear(); onOpen(book); return true }
         item.audioTimePitchAlgorithm = .timeDomain
@@ -264,7 +282,7 @@ enum SleepLength: Equatable {
         showNowPlaying()
         await log.write("book opened", ["place": String(Int(place))])
         onOpen(book)
-        if wish.taken(book.id) { play() }
+        if wish.taken(book.id) { play(byItself: byItself) }
         return true
     }
 
@@ -373,6 +391,7 @@ enum SleepLength: Equatable {
             // One that ran out while the book was paused has nothing left to stop.
             sleep(nil)
         }
+        if !byItself { headphones.pressed(now: .now) }
         onWillPlay()
         cutOff = false
         do {
@@ -408,9 +427,43 @@ enum SleepLength: Equatable {
     /// Stops what is heard. A press of play for a book that is still to open is not taken back.
     private func halt() {
         onWillPause()
+        headphones.paused()
+        goingOn?.cancel()
         wantsToPlay = false
         cutOff = false
         player.pause()
+    }
+
+    /// Play was pressed for the next book, which is still to open. The press counts for the headphones all the same.
+    func pressedForNext() { headphones.pressed(now: .now) }
+
+    /// The headphones went, by the system's word. That may be old news: see `HeadphonesBack`.
+    private func headphonesGone() -> HeadphonesBack.Answer {
+        var kept = headphones
+        let answer = kept.gone(now: .now, private: Self.heardAlone)
+        if answer == .playOn { goOn() } else { pause() }
+        headphones = kept
+        return answer
+    }
+
+    /// Plays on now the headphones are back. The system may stop the player once more while it moves the sound over, so this looks again.
+    private func goOn() {
+        goingOn?.cancel()
+        goingOn = Task { [weak self] in
+            for wait in [0.3, 0.7, 1.0] {
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled, let self, Self.heardAlone else { return }
+                // The Play that brought them back may have been for the next book.
+                if !isPlaying, !onGoOn() { play(byItself: true) }
+            }
+        }
+    }
+
+    /// Whether the sound goes to headphones or the car, and not aloud from the phone.
+    private static var heardAlone: Bool {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
+        let alone: Set<AVAudioSession.Port> = [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP, .usbAudio, .carAudio]
+        return !outputs.isEmpty && outputs.allSatisfy(alone.contains)
     }
 
     func toggle() { isPlaying ? pause() : play() }
@@ -618,6 +671,10 @@ enum SleepLength: Equatable {
             player.volume = Float(sleepVolume(secondsLeft: left))
             if left <= 0 { stopForSleep() }
         }
+        if !toldNearEnd, (book.duration - seconds) / speed < PlayingOn.ahead {
+            toldNearEnd = true
+            onNearEnd(book)
+        }
         if book.isOver(at: seconds) { finish() }
     }
 
@@ -675,6 +732,10 @@ enum SleepLength: Equatable {
             MPNowPlayingInfoPropertyDefaultPlaybackRate: speed,
         ]
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+        if let announces {
+            info = [MPMediaItemPropertyTitle: announces.title, MPMediaItemPropertyArtist: "Next", MPMediaItemPropertyAlbumTitle: announces.author,
+                    MPMediaItemPropertyPlaybackDuration: PlayingOn.wait, MPNowPlayingInfoPropertyElapsedPlaybackTime: 0.0, MPNowPlayingInfoPropertyPlaybackRate: 1.0]
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
@@ -701,9 +762,9 @@ enum SleepLength: Equatable {
                 return .success
             }
         }
-        on(remote.playCommand, "play") { player, _ in if !player.onRemotePlay() { player.play() } }
+        on(remote.playCommand, "play") { player, _ in if !player.onRemotePlay(.play) { player.play() } }
         on(remote.pauseCommand, "pause") { player, _ in player.pause() }
-        on(remote.togglePlayPauseCommand, "toggle") { player, _ in if !player.onRemotePlay() { player.toggle() } }
+        on(remote.togglePlayPauseCommand, "toggle") { player, _ in if !player.onRemotePlay(.toggle) { player.toggle() } }
         on(remote.nextTrackCommand, "next") { $0.onNextTrack($1) }
         on(remote.previousTrackCommand, "previous") { player, _ in player.previousChapter() }
         on(remote.skipForwardCommand, "forward") { player, _ in player.skip(Settings.skipForward, why: "remote forward") }
@@ -731,6 +792,7 @@ enum SleepLength: Equatable {
                 guard let player = Self.current else { return }
                 // Only a book the call cut off should start again.
                 if began {
+                    player.headphones.interrupted(now: .now)
                     player.cutOff = player.wantsToPlay && (player.isPlaying || player.stopped.timeIntervalSinceNow > -3)
                     // From here a Play is a new one, which goes back a little as after any pause.
                     player.wantsToPlay = false
@@ -747,10 +809,15 @@ enum SleepLength: Equatable {
         }
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { note in
             let unplugged = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
-            guard unplugged else { return }
             Task { @MainActor in
-                Self.current?.pause()
-                await log.write("headphones gone")
+                guard let player = Self.current else { return }
+                if unplugged {
+                    let answer = player.headphonesGone()
+                    await log.write("headphones gone", ["then": answer == .playOn ? "played on, they are back" : "paused"])
+                } else if player.headphones.routeChanged(now: .now, private: Self.heardAlone) {
+                    player.goOn()
+                    await log.write("headphones back")
+                }
             }
         }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in

@@ -18,7 +18,7 @@ struct MarksCard: View {
         if let newest = marks.first, let book = books[newest.book] {
             let new = marks.filter { !$0.reviewed }.count, count = Set(marks.map(\.book)).count
             HStack(alignment: .firstTextBaseline) {
-                Text("Marks").font(.system(size: 20, weight: .bold))
+                Text("Marks").font(.system(size: 20, weight: .bold)).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Text("\(marks.count) in \(count) \(count == 1 ? "book" : "books")").font(.system(size: 14)).foregroundStyle(.secondary).monospacedDigit()
             }
@@ -186,7 +186,7 @@ struct AllMarksScreen: View {
                 }
             } else {
                 ForEach(found.days, id: \.label) { day in
-                    Text(day.label.uppercased()).font(.system(size: 12.5, weight: .semibold)).kerning(1).foregroundStyle(.secondary)
+                    Text(day.label.uppercased()).font(.system(size: 12.5, weight: .semibold)).kerning(1).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
                         .listRowInsets(EdgeInsets(top: 14, leading: 22, bottom: 0, trailing: 22)).listRowSeparator(.hidden).listRowBackground(Color.clear)
                     ForEach(day.marks) { mark in
                         if let book = books[mark.book] { row(mark, book) }

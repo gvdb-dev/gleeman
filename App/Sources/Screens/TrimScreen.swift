@@ -247,7 +247,7 @@ struct TrimScreen: View {
 
     private func stepper(_ name: String, _ seconds: Double, _ which: End) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(name.uppercased()).font(.system(size: 13, weight: .semibold)).kerning(1).foregroundStyle(.secondary)
+            Text(name.uppercased()).font(.system(size: 13, weight: .semibold)).kerning(1).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
             Text(Words.clock(seconds)).font(.system(size: 24, weight: .semibold)).monospacedDigit().padding(.top, 6).padding(.bottom, 10)
             HStack(spacing: 8) {
                 ForEach([-1.0, 1.0], id: \.self) { by in

@@ -125,7 +125,7 @@ struct PersonPicker: View {
         let shown = said.isEmpty ? people : people.filter { $0.person.name.localizedCaseInsensitiveContains(said) }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                Text(title).font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
+                Text(title).font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26).accessibilityAddTraits(.isHeader)
                 Text(sub).font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 2)
                 TextField(typed ? "Find, or type a new name" : "Find", text: $name).font(.system(size: 16)).autocorrectionDisabled().textInputAutocapitalization(.words)
                     .padding(.horizontal, 14).frame(height: 46)

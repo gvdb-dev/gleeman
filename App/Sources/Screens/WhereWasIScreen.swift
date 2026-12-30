@@ -45,7 +45,7 @@ struct WhereWasIScreen: View {
                 Image(systemName: "chevron.left").font(.system(size: 15, weight: .semibold)).frame(width: 34, height: 34).background(Theme.field, in: .circle)
             }
             .buttonStyle(.plain).accessibilityLabel("Back").padding(.top, 4).padding(.bottom, 8)
-            Text("Where was I?").font(.system(size: 25, weight: .bold)).tracking(-0.4)
+            Text("Where was I?").font(.system(size: 25, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
             Text([book.title, awayWords(model.comeback.away)].compactMap { $0 }.joined(separator: " · "))
                 .font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1).padding(.top, 2)
         }
@@ -74,7 +74,7 @@ struct WhereWasIScreen: View {
                 .padding(.horizontal, 22).padding(.top, 12)
             }
             if model.comeback.castOn, !catchUp.changed.isEmpty {
-                Text("What changed").font(.system(size: 12.5, weight: .semibold)).tracking(1).textCase(.uppercase).foregroundStyle(.secondary)
+                Text("What changed").font(.system(size: 12.5, weight: .semibold)).tracking(1).textCase(.uppercase).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 4)
                 // With many, the first few: these stay at the top, and the thread under them must show too.
                 if catchUp.changed.count > 5, !allChanged {

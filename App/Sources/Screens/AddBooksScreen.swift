@@ -87,7 +87,7 @@ struct AddBooksScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text("Add books").font(.system(size: 28, weight: .bold)).tracking(-0.5)
+                    Text("Add books").font(.system(size: 28, weight: .bold)).tracking(-0.5).accessibilityAddTraits(.isHeader)
                     Spacer()
                     closeButton
                 }
@@ -145,7 +145,7 @@ struct AddBooksScreen: View {
 
     private func group<Rows: View>(_ title: String, @ViewBuilder _ rows: () -> Rows) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title.uppercased()).font(.system(size: 12.5, weight: .semibold)).tracking(0.9).foregroundStyle(.secondary).padding(.leading, 12)
+            Text(title.uppercased()).font(.system(size: 12.5, weight: .semibold)).tracking(0.9).foregroundStyle(.secondary).padding(.leading, 12).accessibilityAddTraits(.isHeader)
             VStack(spacing: 0) { rows() }
                 .background(Theme.card).clipShape(.rect(cornerRadius: 20))
         }
@@ -195,7 +195,7 @@ struct AddBooksScreen: View {
                 if source == .nas { Image(systemName: "server.rack").font(.system(size: 22, weight: .semibold)) } else { Text(source.letter).font(.system(size: 24, weight: .bold)) }
             }
             .foregroundStyle(.white).frame(width: 54, height: 54).padding(.top, 10)
-            Text(source.title).font(.system(size: 26, weight: .bold)).tracking(-0.5).padding(.top, 14)
+            Text(source.title).font(.system(size: 26, weight: .bold)).tracking(-0.5).padding(.top, 14).accessibilityAddTraits(.isHeader)
             Text("Gleeman reads \(source == .nas ? "a NAS" : source.rawValue) through Apple\u{2019}s Files app.").font(.system(size: 15.5)).foregroundStyle(.secondary).padding(.top, 4)
             VStack(spacing: 0) {
                 ForEach(Array(source.steps.enumerated()), id: \.offset) { index, step in
@@ -251,7 +251,7 @@ struct WiFiDropScreen: View {
                 .accessibilityLabel("Close")
             }
             .padding(.top, 22)
-            Text("From a computer").font(.system(size: 26, weight: .bold)).tracking(-0.5).padding(.top, 14)
+            Text("From a computer").font(.system(size: 26, weight: .bold)).tracking(-0.5).padding(.top, 14).accessibilityAddTraits(.isHeader)
             Text("On any computer on the same Wi-Fi, open this address in a browser, then drop your books in.").font(.system(size: 15.5)).foregroundStyle(.secondary).padding(.top, 4)
             if let problem = drop?.problem {
                 Text(problem).font(.system(size: 17)).frame(maxWidth: .infinity, alignment: .leading).padding(18).background(Theme.card, in: .rect(cornerRadius: 22)).padding(.top, 18)

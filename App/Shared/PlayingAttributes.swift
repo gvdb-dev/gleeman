@@ -7,6 +7,8 @@ struct PlayingAttributes: ActivityAttributes {
         var chapter: String
         /// True for a moment after a mark is made.
         var marked = false
+        /// The book, when it is not the one the panel was made for: the next one can start with the phone locked, where no new panel can be made.
+        var title: String?
     }
     var title: String
 }

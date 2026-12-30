@@ -71,7 +71,7 @@ struct FirstMarkView: View {
             // Scrolls only when it must, so nothing is squeezed to fit.
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Your first mark").font(.system(size: 24, weight: .bold)).tracking(-0.4).padding(.top, 26)
+                    Text("Your first mark").font(.system(size: 24, weight: .bold)).tracking(-0.4).padding(.top, 26).accessibilityAddTraits(.isHeader)
                     Text("Gleeman kept the last \(MarksScreen.length).\(model.player.isPlaying ? " Playing carries on." : "")")
                         .font(.system(size: 15)).foregroundStyle(.secondary).padding(.top, 6).padding(.bottom, 14)
                     if let mark, let book {

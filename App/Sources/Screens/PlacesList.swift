@@ -53,7 +53,7 @@ struct RecentPlaces: View {
         if !recent.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text("Where you've been").font(.system(size: 12.5, weight: .semibold)).tracking(1).textCase(.uppercase).foregroundStyle(.secondary)
+                    Text("Where you've been").font(.system(size: 12.5, weight: .semibold)).tracking(1).textCase(.uppercase).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
                     Spacer()
                     Button("All", action: all).font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary)
                         .accessibilityLabel("All of where you've been")
@@ -63,7 +63,7 @@ struct RecentPlaces: View {
                     PlaceRow(visit: visit, book: book, withDay: true) { player.go(to: visit); done() }
                     if visit.id != recent.last?.id { Divider() }
                 }
-                Text("Chapters").font(.system(size: 12.5, weight: .semibold)).tracking(1).textCase(.uppercase).foregroundStyle(.secondary).padding(.top, 14)
+                Text("Chapters").font(.system(size: 12.5, weight: .semibold)).tracking(1).textCase(.uppercase).foregroundStyle(.secondary).padding(.top, 14).accessibilityAddTraits(.isHeader)
             }
             .padding(.horizontal, 24).padding(.bottom, 4)
         }
@@ -86,14 +86,14 @@ struct AllPlaces: View {
                 Image(systemName: "chevron.left").font(.system(size: 15, weight: .semibold)).frame(width: 36, height: 36).background(Theme.field, in: .circle)
             }
             .buttonStyle(.plain).accessibilityLabel("Back to the chapters").padding(.top, 22)
-            Text("Where you've been").font(.system(size: 22, weight: .bold)).padding(.top, 8)
+            Text("Where you've been").font(.system(size: 22, weight: .bold)).padding(.top, 8).accessibilityAddTraits(.isHeader)
             Text("\(book.title) · the last 30 days").font(.system(size: 14.5)).foregroundStyle(.secondary).padding(.top, 2).padding(.bottom, 6)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(days, id: \.key) { day, entries in
                         // The day's earliest entry names it, so a day with a morning stretch is "Today", not "Tonight".
                         Text(visitDay(entries.last?.began ?? day, now: .now))
-                            .font(.system(size: 12.5, weight: .semibold)).tracking(1).textCase(.uppercase).foregroundStyle(.secondary).padding(.top, 14)
+                            .font(.system(size: 12.5, weight: .semibold)).tracking(1).textCase(.uppercase).foregroundStyle(.secondary).padding(.top, 14).accessibilityAddTraits(.isHeader)
                         ForEach(entries) { visit in
                             PlaceRow(visit: visit, book: book) { player.go(to: visit); done() }
                             if visit.id != entries.last?.id { Divider() }

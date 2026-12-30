@@ -81,6 +81,8 @@ struct StatsBars: View {
     var labels: [String]?
     var height: CGFloat = 150
     var gap: CGFloat = 10
+    /// What VoiceOver says for each bar, "Monday, 1 hour 20 minutes". With none, it passes over the bars.
+    var spoken: [String] = []
 
     var body: some View {
         let top = max(bars.max() ?? 0, (goal ?? 0) * 1.25, 1)
@@ -95,6 +97,9 @@ struct StatsBars: View {
                                       ? AnyShapeStyle(Color.white.opacity(0.22))
                                       : AnyShapeStyle(LinearGradient(colors: [Color(red: 0.89, green: 0.925, blue: 0.914), Color(red: 0.71, green: 0.784, blue: 0.761)], startPoint: .top, endPoint: .bottom)))
                                 .frame(height: h).frame(maxWidth: .infinity)
+                                // As tall as the whole chart to VoiceOver, so a finger finds a day with nothing too.
+                                .frame(height: geo.size.height, alignment: .bottom)
+                                .accessibilityElement().accessibilityLabel(spoken.indices.contains(i) ? spoken[i] : "").accessibilityHidden(spoken.isEmpty)
                         }
                     }
                     if let goal, goal > 0 {
@@ -103,6 +108,7 @@ struct StatsBars: View {
                             .stroke(.white.opacity(0.45), style: .init(lineWidth: 1.5, dash: [5, 4]))
                         Text("goal").font(.system(size: 13)).foregroundStyle(.white.opacity(0.6))
                             .position(x: geo.size.width - 14, y: y - 12)
+                            .accessibilityLabel("Goal, \(spokenLength(goal) ?? "nothing") a day")
                     }
                 }
             }
@@ -112,12 +118,12 @@ struct StatsBars: View {
                     ForEach(labels.indices, id: \.self) { i in
                         Text(labels[i]).font(.system(size: 13, weight: i == current ? .semibold : .regular))
                             .foregroundStyle(.white.opacity(i == current ? 0.9 : 0.6)).lineLimit(1).fixedSize()
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity).accessibilityHidden(true)
                     }
                 }
             }
         }
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: .contain).accessibilityHidden(spoken.isEmpty)
     }
 }
 

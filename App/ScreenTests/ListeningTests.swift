@@ -49,6 +49,31 @@ import XCTest
         see(app.buttons["Sleep timer"], "the timer is off")
     }
 
+    /// Stop, until the listener chooses, and the choice outlives the app.
+    func testWhatHappensWhenABookEndsIsChosen() {
+        launchWithSample()
+        button("Settings").tap()
+        let row = app.buttons["When a book ends"].firstMatch
+        see(row, "the row")
+        if row.value as? String != "Stop" {
+            row.tap()
+            button("Stop").tap()
+        }
+        until("it stops") { row.value as? String == "Stop" }
+        row.tap()
+        see(app.buttons["Play the rest of the series"], "the choices")
+        picture("When a book ends")
+        button("Play everything").tap()
+        until("it plays everything") { row.value as? String == "Play everything" }
+        launchWithSample()
+        button("Settings").tap()
+        see(row, "the row again")
+        XCTAssertEqual(row.value as? String, "Play everything")
+        row.tap()
+        button("Stop").tap()
+        until("it stops again") { row.value as? String == "Stop" }
+    }
+
     func testAMarkIsKeptWithItsWordsAndOutlivesTheApp() {
         launchWithSample()
         openThePlayer()
@@ -120,6 +145,26 @@ import XCTest
         closeTheMenu()
         until("the menu closes") { !app.buttons["Slower"].exists }
         XCTAssertFalse(app.buttons["Close"].exists, "Close goes with the menu")
+    }
+
+    /// What someone who cannot see the bars is told: each day by its name and time, and each goal as one thing with a value.
+    func testTheBarsAndGoalsAreSaid() {
+        launchWithSample()
+        let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Listening this week'")).firstMatch
+        for _ in 0..<6 where !card.isHittable { app.swipeUp() }
+        card.tap()
+        let bars = app.descendants(matching: .any)
+        see(bars.matching(NSPredicate(format: "label BEGINSWITH 'Today, ' AND label ENDSWITH ' so far'")).firstMatch, "today's bar")
+        app.buttons["Month"].firstMatch.tap()
+        see(bars.matching(NSPredicate(format: "label BEGINSWITH 'Today, ' AND label ENDSWITH ' so far'")).firstMatch, "today's bar in the month")
+        picture("Listening, month")
+        app.buttons["Year"].firstMatch.tap()
+        see(bars.matching(NSPredicate(format: "label ENDSWITH ' so far'")).firstMatch, "this month's bar")
+        app.buttons["Goals"].firstMatch.tap()
+        let goal = bars["Listening time each week"].firstMatch
+        see(goal, "the week's goal")
+        XCTAssertEqual(goal.value as? String, "7 hours")
+        picture("Goals")
     }
 
     func testSettingsAreFoundByWhatIsSaidUnderThem() {

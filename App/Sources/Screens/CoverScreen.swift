@@ -42,8 +42,8 @@ struct CoverScreen: View {
         let player = model.player
         if let book = player.book {
             let look = model.look(for: book)
-            // The words take the cover's place when the listener has them open.
-            let reading = book.readsAlong == true && book.text != nil && model.readAlong.text != nil && model.justFinished != book.id
+            // The words take the cover's place when the listener has them open, or has the iPhone's captions on and has not closed them.
+            let reading = book.wordsOpen(captions: model.captions) && model.readAlong.text != nil && model.justFinished != book.id
             // After a break, the card on the cover takes Read along's place until it goes.
             let comeback = !reading && model.comeback.showsCard(model, book)
             let ended = model.justFinished == book.id
@@ -106,7 +106,7 @@ struct CoverScreen: View {
                                 }
                         }
                         Group {
-                            if ended { finished(book, next: GleemanKit.next(after: book, in: model.books)).transition(still ? .opacity : .endComes) } else { low(book, card: comeback, tone: look.tone, reading: reading).transition(.controlsLeave) }
+                            if ended { finished(book, next: model.playingOn.next(after: book) ?? GleemanKit.next(after: book, in: model.books)).transition(still ? .opacity : .endComes) } else { low(book, card: comeback, tone: look.tone, reading: reading).transition(.controlsLeave) }
                         }
                             .padding(.horizontal, 28).padding(.bottom, 10)
                             .background(alignment: .top) {
@@ -152,6 +152,7 @@ struct CoverScreen: View {
                     // On its way out it takes no touches: a quick tap on the next button is that button's.
                     .allowsHitTesting(menu != nil)
                     // VoiceOver stays in the menu until it is closed: by a choice, by Close, or by its two-finger scrub.
+                    // Held here and nowhere further in: held by the panel itself, Close would be out of a swipe's reach.
                     .accessibilityElement(children: .contain).accessibilityAddTraits(menu == nil ? [] : .isModal)
                     .accessibilityAction(.escape) { menu = nil }
                 }
@@ -180,7 +181,12 @@ struct CoverScreen: View {
             // On the words a slide down only brings the cover back; the system would close the player as well.
             .interactiveDismissDisabled(reading)
             // Said once. With no next book to offer, the player has its controls again when it is next opened.
-            .onDisappear { if model.justFinished == book.id, GleemanKit.next(after: book, in: model.books) == nil { model.justFinished = nil } }
+            .onDisappear {
+                guard model.justFinished == book.id else { return }
+                // Left by hand while the next book was counted down: that is a no for now.
+                model.playingOn.stay(why: "left the screen")
+                if model.playingOn.next(after: book) == nil, GleemanKit.next(after: book, in: model.books) == nil { model.justFinished = nil }
+            }
             .preferredColorScheme(look.pale && !reading ? .light : .dark)
             .modifier(FirstMarkSheet(model: model, here: sheet == nil, scheme: outer) { sheet = .marks })
             .sheet(item: $sheet) { which in
@@ -188,7 +194,7 @@ struct CoverScreen: View {
                 case .chapters: ChapterList(model: model).preferredColorScheme(outer)
                 case .marks: MarksScreen(model: model).preferredColorScheme(outer)
                 case .whereWasI: WhereWasIWithCast(model: model, book: book, back: { sheet = nil }, done: { sheet = nil }).presentationDragIndicator(.visible).preferredColorScheme(outer)
-                case .readAlong: ReadAlongTip().preferredColorScheme(.light)
+                case .readAlong: ReadAlongTip().preferredColorScheme(outer)
                 case .who:
                     KeepSheet(model: model, book: book, place: whoAt, playing: player.isPlaying) { kept in
                         let at = whoAt
@@ -232,11 +238,12 @@ struct CoverScreen: View {
         }
     }
 
-    /// A book has ended: say so, with what it was, and offer the next of its series if that is here. It never starts by itself.
+    /// A book has ended: say so, with what it was, and offer the next of its series if that is here. It starts by itself only for a listener who chose that.
     private func finished(_ book: Book, next: Book?) -> some View {
-        let skipping = GleemanKit.series(of: book, in: model.books).map { !$0.missing(after: book).isEmpty } ?? false
+        let mine = GleemanKit.series(of: book, in: model.books), until = model.playingOn.next(after: book) == nil ? nil : model.playingOn.until
+        let skipping = mine.map { all in !all.missing(after: book).isEmpty && all.books.contains { $0.id == next?.id } } ?? false
         return VStack(alignment: .leading, spacing: 0) {
-            Text("Finished").font(.system(size: 26, weight: .bold)).tracking(-0.4)
+            Text("Finished").font(.system(size: 26, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
             Text([book.title, model.seriesLine(book, numberFirst: false)?.replacingOccurrences(of: " · Book", with: ", Book")].compactMap { $0 }.joined(separator: " · "))
                 .font(.system(size: 15.5)).opacity(0.7).lineLimit(2).padding(.top, 4)
             FinishedFigures(model: model, book: book).padding(.top, 20)
@@ -245,7 +252,16 @@ struct CoverScreen: View {
                 HStack(spacing: 14) {
                     CoverView(book: next, model: model).frame(width: 84, height: 84).clipShape(.rect(cornerRadius: 8)).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(skipping ? "NEXT ON THIS IPHONE" : "NEXT").font(.system(size: 12.5, weight: .semibold)).kerning(1).opacity(0.65).lineLimit(1).minimumScaleFactor(0.7)
+                        Group {
+                            if let until {
+                                // Every second for the eye; VoiceOver hears one thing, once.
+                                TimelineView(.periodic(from: until.addingTimeInterval(-PlayingOn.wait), by: 1)) { now in
+                                    let left = Int(until.timeIntervalSince(now.date).rounded(.up))
+                                    Text(left > 0 ? "STARTS IN \(left)" : "STARTING").monospacedDigit().accessibilityLabel(left > 0 ? "Starts by itself in a few seconds" : "Starting")
+                                }
+                            } else { Text(skipping ? "NEXT ON THIS IPHONE" : "NEXT") }
+                        }
+                        .font(.system(size: 12.5, weight: .semibold)).kerning(1).opacity(0.65).lineLimit(1).minimumScaleFactor(0.7)
                         Text(next.title).font(.system(size: 17.5, weight: .bold)).lineLimit(2)
                         Text([next.seriesNumber.map { "Book \(numberWords($0))" }, Words.length(next.duration)].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 14)).opacity(0.7).monospacedDigit()
                     }
@@ -254,14 +270,19 @@ struct CoverScreen: View {
                 .contentShape(.rect)
                 .onTapGesture { Task { await model.open(next) } }
                 .readsAsButton("Opens the player") { Task { await model.open(next) } }
-                Button { Task { await model.play(next) } } label: {
+                Button { if until != nil { model.playingOn.startNow() } else { Task { await model.play(next) } } } label: {
                     Image(systemName: "play.fill").font(.system(size: 21)).frame(width: 56, height: 56).background(.white, in: .circle).foregroundStyle(.black)
+                        .overlay { if let until { CountRing(until: until).padding(-6) } }
                 }
                 .accessibilityLabel("Play \(next.title)")
             }
             .padding(14)
             .glassEffect(.regular.tint(.white.opacity(0.1)), in: .rect(cornerRadius: 26))
             .padding(.top, 22)
+            }
+            if until != nil {
+                Button { model.player.pause() } label: { Text("Stay here").font(.system(size: 16.5, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 52).contentShape(.capsule) }
+                    .glassEffect(.regular.tint(.white.opacity(0.13)).interactive(), in: .capsule).padding(.top, 20)
             }
             if next == nil, !model.openMarks.isEmpty {
                 Button { sheet = .marks } label: { Text("See your marks").font(.system(size: 16.5, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 52).contentShape(.capsule) }
@@ -608,7 +629,7 @@ struct ChapterList: View {
         } else if let book = player.book {
             let now = player.chapter
             VStack(alignment: .leading, spacing: 0) {
-                Text("Chapters").font(.system(size: 22, weight: .bold)).padding(.horizontal, 24).padding(.top, 26)
+                Text("Chapters").font(.system(size: 22, weight: .bold)).padding(.horizontal, 24).padding(.top, 26).accessibilityAddTraits(.isHeader)
                 Text("\(book.chapters.count) \(book.chapters.count == 1 ? "chapter" : "chapters"), \(Words.length((book.duration - player.place) / player.speed)) left")
                     .font(.system(size: 14.5)).foregroundStyle(.secondary).monospacedDigit().padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 12)
                 if model.comeback.book == book.id, model.comeback.hasWords {
@@ -690,5 +711,22 @@ struct ChapterList: View {
                                                marks: model.openMarks, showCast: book.showCast, passages: false)
             }
         }
+    }
+}
+
+/// The seconds left before the next book, around its Play button.
+private struct CountRing: View {
+    let until: Date
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: still ? 1 : 1 / 30)) { now in
+            let part = min(1, max(0, 1 - until.timeIntervalSince(now.date) / PlayingOn.wait))
+            ZStack {
+                Circle().stroke(.white.opacity(0.22), lineWidth: 3)
+                Circle().trim(from: 0, to: part).stroke(.white, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
+            }
+        }
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
 }

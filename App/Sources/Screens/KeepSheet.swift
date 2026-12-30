@@ -52,7 +52,7 @@ struct KeepSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text(mark == nil ? "What was that?" : "Add to the book map").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26)
+                Text(mark == nil ? "What was that?" : "Add to the book map").font(.system(size: 22, weight: .bold)).tracking(-0.4).padding(.top, 26).accessibilityAddTraits(.isHeader)
                 HStack(spacing: 8) {
                     Image(systemName: "bookmark.fill").font(.system(size: 12))
                     Text(banner).monospacedDigit().lineLimit(2)
