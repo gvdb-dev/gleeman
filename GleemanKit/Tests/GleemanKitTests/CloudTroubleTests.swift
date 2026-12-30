@@ -29,7 +29,7 @@ struct CloudTroubleTests {
             let passed = Double(dice.roll(4) == 0 ? dice.roll(400_000) : 6 + dice.roll(600))
             for clock in clocks { clock.go(passed) }
             let there = try await device.shelf.marks.all(for: book), live = there.marks.filter { $0.binned == nil }, binned = there.marks.filter { $0.binned != nil }, now = device.clock.now
-            switch dice.roll(16) {
+            switch dice.roll(19) {
             case 0, 1:
                 guard live.count < 14 else { break }
                 words += 1
@@ -69,12 +69,29 @@ struct CloudTroubleTests {
             case 10: await device.store.set { $0.trouble = $0.trouble == nil ? .away : nil }
             case 11: await device.store.set { $0.losesNextAnswer = true }
             case 12: device.restart()
+            case 16:
+                // Another device's round in the moment before this one saves.
+                let other = devices[(pick + 1) % 3]
+                for one in devices { await one.store.set { $0.beforeSaving = nil } }
+                await device.store.set { $0.beforeSaving = { await other.round() } }
+                await device.round(open: book)
+            case 17:
+                // A note written while what came is being put in.
+                guard !live.isEmpty else { break }
+                let mark = live[dice.roll(live.count)]
+                words += 1
+                let text = "<\(words)>"
+                diary.wanted[mark.id, default: []].insert(text)
+                await device.shelf.set { $0.beforeReceiving = { try? await device.write(mark.note + " " + text, on: mark.id, in: book) } }
+                await device.round(open: book)
+                // No round came to it: it is written now.
+                if await device.shelf.beforeReceiving != nil { await device.shelf.set { $0.beforeReceiving = nil }; try await device.write(mark.note + " " + text, on: mark.id, in: book) }
             case 13: try await device.play(book, to: Double(dice.roll(19_000)))
             default: await device.round(open: book)
             }
         }
 
-        for device in devices { await device.store.set { $0.trouble = nil; $0.losesNextAnswer = false } }
+        for device in devices { await device.store.set { $0.trouble = nil; $0.losesNextAnswer = false; $0.beforeSaving = nil } }
         for _ in 0..<4 { for device in devices { await device.round() } }
         let saves = await cloud.saves
         for _ in 0..<3 { for device in devices { await device.round() } }

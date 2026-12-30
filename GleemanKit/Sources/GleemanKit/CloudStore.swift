@@ -144,6 +144,8 @@ public actor MemoryCloudStore: CloudStore {
     /// The next save gets there, but nobody hears of it.
     public var losesNextAnswer = false
     public var user = "one"
+    /// Done once, just before the next marks are saved: what another device does in that moment.
+    public var beforeSaving: (@Sendable () async -> Void)?
     public private(set) var asked = 0
 
     public init(_ cloud: MemoryCloud) { self.cloud = cloud }
@@ -164,6 +166,7 @@ public actor MemoryCloudStore: CloudStore {
     public func news(since: Data?) async throws(CloudTrouble) -> CloudNews { try ask(); return try await cloud.news(since: since) }
     public func save(_ books: [CloudBook], _ marks: [CloudSend]) async throws(CloudTrouble) -> CloudSaved {
         try ask()
+        if !marks.isEmpty, let first = beforeSaving { beforeSaving = nil; await first() }
         let saved = try await cloud.save(books, marks)
         if losesNextAnswer { losesNextAnswer = false; throw .away }
         return saved

@@ -9,6 +9,8 @@ actor TestShelf: CloudShelf {
     var prints: [UUID: [String]] = [:]
     var cannotRead: Set<UUID> = []
     var isAway = false
+    /// Done once, just before the next marks are taken: what the listener does in that moment.
+    var beforeReceiving: (@Sendable () async -> Void)?
     private(set) var marksRead = 0, placesRead = 0
 
     init(_ folder: URL) { (marks, places) = (MarkStore(folder: folder), PlaceStore(folder: folder)) }
@@ -24,7 +26,10 @@ actor TestShelf: CloudShelf {
         if cannotRead.contains(book) { throw MarkError.unreadable }
         return try await marks.all(for: book)
     }
-    func receive(_ news: [MarkNews], in book: UUID) async throws -> Set<UUID> { try await marks.receive(news, in: book) }
+    func receive(_ news: [MarkNews], in book: UUID) async throws -> Set<UUID> {
+        if let first = beforeReceiving { beforeReceiving = nil; await first() }
+        return try await marks.receive(news, in: book)
+    }
     func begin(_ book: UUID, at place: RemotePlace) async { try? await places.save(Place(seconds: place.seconds, saved: place.at), for: book) }
     func finish(_ book: UUID, _ finished: Bool, at: Date) { library[book]?.finished = finished; library[book]?.finishedAt = at }
 }
@@ -436,6 +441,35 @@ struct CloudRoundTests {
         try await mac.write("Three", on: id, in: onMac)
         await mac.round()
         #expect(await cloud.all.marks.map(\.note) == ["Three"])
+    }
+
+    @Test func bothSavingAtOnceKeepsBoth() async throws {
+        let (mac, phone, onMac, onPhone) = try await pair(), id = try await mac.mark("One", in: onMac)
+        await rounds(mac, phone)
+        clock.go(60)
+        try await mac.write("Mac", on: id, in: onMac)
+        clock.go(60)
+        try await phone.write("Phone", on: id, in: onPhone)
+        // The phone is first, after the Mac read the news and before it saved.
+        await mac.store.set { $0.beforeSaving = { await phone.round() } }
+        await mac.round()
+        await phone.round()
+        #expect(try await mac.notes(onMac) == ["Mac\n\nPhone"])
+        #expect(try await phone.notes(onPhone) == ["Mac\n\nPhone"])
+        #expect(await cloud.all.marks.map(\.note) == ["Mac\n\nPhone"])
+    }
+
+    @Test func aNoteWrittenDuringARoundStays() async throws {
+        let (mac, phone, onMac, onPhone) = try await pair(), id = try await mac.mark("One", in: onMac)
+        await rounds(mac, phone)
+        clock.go(60)
+        try await mac.write("Mac", on: id, in: onMac)
+        await mac.round()
+        clock.go(60)
+        await phone.shelf.set { $0.beforeReceiving = { try? await phone.write("Phone", on: id, in: onPhone) } }
+        await rounds(phone, mac)
+        #expect(try await phone.notes(onPhone) == ["Mac\n\nPhone"])
+        #expect(try await mac.notes(onMac) == ["Mac\n\nPhone"])
     }
 
     @Test func aTimeFarAheadIsLookedAtAgainWhenItComes() async throws {
