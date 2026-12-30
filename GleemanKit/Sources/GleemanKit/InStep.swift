@@ -285,7 +285,9 @@ public enum Shelf {
         let tracks = (media["tracks"] as? [[String: Any]] ?? []).sorted { (number($0["index"]) ?? 0) < (number($1["index"]) ?? 0) }
         var used: Set<String> = []
         for (index, track) in tracks.enumerated() {
-            guard let path = track["contentUrl"] as? String else { continue }
+            guard var path = track["contentUrl"] as? String else { continue }
+            // It is put behind the server's address, where "@elsewhere.example/a" would name another server.
+            if !path.hasPrefix("/") { path = "/" + path }
             // Only the last part of a name is used, so a file can never land outside the book's own folder.
             // And only an audio file's name: another could take the place of what Gleeman keeps there.
             var name = ((text((track["metadata"] as? [String: Any])?["filename"]) as NSString).lastPathComponent)

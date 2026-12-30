@@ -54,6 +54,13 @@ public struct Importer: Sendable {
         return book
     }
 
+    /// A picture beside a book's files. One of more than 50 MB is no cover, and reading it whole could take all the memory there is.
+    private static func picture(_ url: URL) -> Data? {
+        let url = url.resolvingSymlinksInPath()
+        guard let about = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), about.isRegularFile == true, let size = about.fileSize, size <= 50 << 20 else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
     /// Adds files, already in order, as one book: each file a chapter. All of them, or none.
     public func add(together urls: [URL], move: Bool) async throws -> Book {
         let prints = try urls.map(fingerprint(of:))
@@ -69,7 +76,7 @@ public struct Importer: Sendable {
         let names = urls.map(\.lastPathComponent), source = urls[0].deletingLastPathComponent()
         let title = founds.compactMap(\.title).first ?? Parts.title(names: names, directory: source.lastPathComponent)
         // The files' own picture, else one beside them.
-        let cover = founds.compactMap(\.cover).first ?? ["cover.jpg", "folder.jpg", "cover.png", "folder.png"].lazy.compactMap { try? Data(contentsOf: source.appending(path: $0)) }.first
+        let cover = founds.compactMap(\.cover).first ?? ["cover.jpg", "folder.jpg", "cover.png", "folder.png"].lazy.compactMap { Self.picture(source.appending(path: $0)) }.first
         var book = Book(id: id, title: title, author: founds.compactMap(\.author).first ?? "", narrator: founds.compactMap(\.narrator).first ?? "",
                         series: founds.compactMap(\.series).first, seriesNumber: founds.compactMap(\.seriesNumber).first,
                         files: zip(names, zip(founds, prints)).map { BookFile(name: $0, duration: $1.0.duration, fingerprint: $1.1) },
