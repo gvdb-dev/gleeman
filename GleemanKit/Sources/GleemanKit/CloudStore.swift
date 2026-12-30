@@ -163,6 +163,8 @@ public actor MemoryCloudStore: CloudStore {
     /// Done once, just before the next marks are saved: what another device does in that moment.
     public var beforeSaving: (@Sendable () async -> Void)?
     public private(set) var asked = 0
+    /// After so many more saves the network is gone.
+    public var savesLeft: Int?
     /// Marks this device cannot read yet.
     public var cannotRead: Set<UUID> = []
 
@@ -191,6 +193,7 @@ public actor MemoryCloudStore: CloudStore {
     }
     public func save(_ books: [CloudBook], _ marks: [CloudSend]) async throws(CloudTrouble) -> CloudSaved {
         try ask()
+        if let left = savesLeft { guard left > 0 else { throw .away }; savesLeft = left - 1 }
         if !marks.isEmpty, let first = beforeSaving { beforeSaving = nil; await first() }
         let saved = try await cloud.save(books, marks)
         if losesNextAnswer { losesNextAnswer = false; throw .away }

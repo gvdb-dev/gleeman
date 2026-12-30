@@ -384,11 +384,19 @@ public actor CloudRound {
         }
         guard !word.isEmpty else { return false }
         let time = now(), sound = word.filter { $0.soundness(time) == .sound }
-        let saved = try await store.save(sound, [])
-        try still(turn)
-        for book in sound where saved.books.contains(book.id) || saved.never.contains(book.id) { memory.books[book.id] = book }
-        return saved.full
+        for (count, piece) in Self.pieces(sound).enumerated() {
+            let saved = try await store.save(piece, [])
+            try still(turn)
+            for book in piece where saved.books.contains(book.id) || saved.never.contains(book.id) { memory.books[book.id] = book }
+            if count % 5 == 4 { keep() }
+            if let wait = saved.wait { throw CloudTrouble.wait(wait) }
+            if saved.full { return true }
+        }
+        return false
     }
+
+    /// A hundred records take iCloud some seconds, at times twenty. What went is remembered, and written down every five hundred: in a large library that is megabytes.
+    private static func pieces<One>(_ all: [One]) -> [[One]] { stride(from: 0, to: all.count, by: 100).map { Array(all[$0..<min($0 + 100, all.count)]) } }
 
     // MARK: Marks
 
@@ -456,41 +464,47 @@ public actor CloudRound {
                     memory.marks[send.mark.id] = known
                 }
                 keep()
-                let saved = try await store.save([], sends)
-                try still(turn)
-                isFull = saved.full
-                var open = Set(sends.map(\.mark.id))
-                for held in saved.marks {
-                    let id = held.mark.id
-                    memory.marks[id] = .init(base: CloudBase(held.mark), tag: held.tag, book: from[id] ?? memory.marks[id]?.book)
-                    // Forgotten while it was on its way: it still has to go.
-                    if held.mark.emptied != nil { memory.forgotten[id] = nil } else if memory.forgotten[id] != nil { again = true }
-                    open.remove(id)
-                    out.sent += 1
-                }
-                for send in sends where saved.never.contains(send.mark.record) {
-                    memory.marks[send.mark.id]?.never = CloudBase(send.mark).whole
-                    memory.forgotten[send.mark.id] = nil
-                    open.remove(send.mark.id)
-                }
-                for held in saved.refused {
-                    let id = held.mark.id
-                    // Another device was first. One that cannot be right is never written over.
-                    if held.mark.soundness(time) == .bad {
-                        if let send = sends.first(where: { $0.mark.id == id }) { memory.marks[id]?.never = CloudBase(send.mark).whole }
-                        memory.forgotten[id] = nil
+                var open = Set(sends.map(\.mark.id)), trouble: CloudTrouble?
+                for (count, piece) in Self.pieces(sends).enumerated() {
+                    let saved: CloudSaved
+                    do throws(CloudTrouble) { saved = try await store.save([], piece) } catch { trouble = error; break }
+                    try still(turn)
+                    isFull = saved.full
+                    for held in saved.marks {
+                        let id = held.mark.id
+                        memory.marks[id] = .init(base: CloudBase(held.mark), tag: held.tag, book: from[id] ?? memory.marks[id]?.book)
+                        // Forgotten while it was on its way: it still has to go.
+                        if held.mark.emptied != nil { memory.forgotten[id] = nil } else if memory.forgotten[id] != nil { again = true }
                         open.remove(id)
-                    } else { memory.pending[id] = held; again = true }
-                }
-                for id in saved.gone {
-                    memory.marks[id]?.tag = nil
-                    if memory.forgotten[id] != nil { memory.forgotten[id] = nil; memory.marks[id] = nil } else { again = true }
+                        out.sent += 1
+                    }
+                    for send in piece where saved.never.contains(send.mark.record) {
+                        memory.marks[send.mark.id]?.never = CloudBase(send.mark).whole
+                        memory.forgotten[send.mark.id] = nil
+                        open.remove(send.mark.id)
+                    }
+                    for held in saved.refused {
+                        let id = held.mark.id
+                        // Another device was first. One that cannot be right is never written over.
+                        if held.mark.soundness(time) == .bad {
+                            if let send = piece.first(where: { $0.mark.id == id }) { memory.marks[id]?.never = CloudBase(send.mark).whole }
+                            memory.forgotten[id] = nil
+                            open.remove(id)
+                        } else { memory.pending[id] = held; again = true }
+                    }
+                    for id in saved.gone {
+                        memory.marks[id]?.tag = nil
+                        if memory.forgotten[id] != nil { memory.forgotten[id] = nil; memory.marks[id] = nil } else { again = true }
+                    }
+                    if count % 5 == 4 { keep() }
+                    if let wait = saved.wait { trouble = .wait(wait) }
+                    if isFull || trouble != nil { break }
                 }
                 let left = Set(open.compactMap { from[$0] })
                 done.subtract(left)
                 books.formUnion(left)
                 if isFull { again = false }
-                if let wait = saved.wait { for id in done { memory.stamps[id] = stamps[id] }; throw CloudTrouble.wait(wait) }
+                if let trouble { for id in done { memory.stamps[id] = stamps[id] }; throw trouble }
             }
             for id in done { memory.stamps[id] = stamps[id] }
         }

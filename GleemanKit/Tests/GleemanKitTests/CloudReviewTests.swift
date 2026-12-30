@@ -278,6 +278,30 @@ struct CloudReviewTests {
         #expect(cloudMark("One", id: here.id).mark(in: here.book, over: here) == here)
     }
 
+    /// A first save of a large library takes minutes. The network going away in between does not start it over.
+    @Test func whatWentBeforeTheNetworkWasGoneIsRemembered() async throws {
+        let mac = try TestDevice("mac", cloud, clock)
+        for number in 0..<250 { _ = await mac.add("Book \(number)", length: 9_000 + Double(number) * 20) }
+        let book = await mac.add("Marked", length: 90_000)
+        for number in 0..<250 { clock.go(10); _ = try await mac.mark("Note \(number)", in: book, at: 100 + Double(number) * 60) }
+        await mac.sync.turnOn(CloudChoice())
+        await mac.store.set { $0.savesLeft = 2 }
+        #expect(await mac.round().state == .trouble(.away, last: nil))
+        #expect(await cloud.saves == 200)
+        mac.restart()
+        // 51 books are left, in one save, and one save of marks.
+        await mac.store.set { $0.savesLeft = 2 }
+        let half = await mac.round()
+        #expect(half.state == .trouble(.away, last: nil) && half.sent == 100)
+        #expect(await cloud.saves == 351)
+        mac.restart()
+        await mac.store.set { $0.savesLeft = nil }
+        #expect(await mac.round().sent == 150)
+        #expect(await cloud.saves == 501)
+        await mac.round()
+        #expect(await cloud.saves == 501)
+    }
+
     /// The other device plays on, minute after minute, beside a large library.
     @Test func aQuietMinuteWritesLittle() async throws {
         let mac = try TestDevice("mac", cloud, clock), phone = try TestDevice("phone", cloud, clock)

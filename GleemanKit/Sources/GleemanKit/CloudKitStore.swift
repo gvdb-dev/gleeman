@@ -4,11 +4,12 @@ import Foundation
 /// The listener's own private iCloud. What they read and write is in encrypted fields.
 public actor CloudKitStore: CloudStore {
     private let box: CKContainer
-    private let zone = CKRecordZone.ID(zoneName: "InStep")
+    private let zone: CKRecordZone.ID
     private static let making = "zone"
 
     /// The app needs the entitlement for this container, or CloudKit ends it.
-    public init(container: String) { box = CKContainer(identifier: container) }
+    /// Another zone is only for trying it out beside the real one.
+    public init(container: String, zone: String = "InStep") { (box, self.zone) = (CKContainer(identifier: container), CKRecordZone.ID(zoneName: zone)) }
 
     private func asking<Value>(_ work: () async throws -> Value) async throws(CloudTrouble) -> Value {
         do { return try await work() } catch { throw Self.trouble(error) }
