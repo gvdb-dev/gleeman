@@ -150,11 +150,11 @@ public actor CloudRound {
     /// What is kept in step, as last chosen.
     public var choice: CloudChoice { load() ? on?.choice ?? CloudChoice() : CloudChoice() }
 
-    /// The names of the listener's other devices, the one listened on last first.
+    /// The names of the listener's devices with the other app, the one listened on last first.
     public var others: [String] {
         guard load() else { return [] }
         var names: [String] = []
-        for book in memory.books.values.filter({ $0.device != device && $0.removed == nil }).sorted(by: { $0.saved > $1.saved }) where !names.contains(book.deviceName) { names.append(book.deviceName) }
+        for book in memory.books.values.filter({ $0.app != app && $0.removed == nil }).sorted(by: { $0.saved > $1.saved }) where !names.contains(book.deviceName) { names.append(book.deviceName) }
         return names
     }
 
@@ -282,7 +282,8 @@ public actor CloudRound {
         if isFull { throw CloudTrouble.full }
         on?.last = now()
         if let on { files.write(on) }
-        state = theirs.contains { $0.device != device } ? .inStep(now(), books: twins.found.count, doubtful: twins.doubtful) : .waiting
+        // A second Mac, or a second iPhone, is not the other app.
+        state = theirs.contains { $0.app != app } ? .inStep(now(), books: twins.found.values.count { records($0).contains { $0.app != app } }, doubtful: twins.doubtful) : .waiting
     }
 
     /// Everything new goes into the memory, with how far was read, before any of it is used. False when it turned itself off.
@@ -373,14 +374,23 @@ public actor CloudRound {
         for (id, found) in twins.found {
             guard var own = mine[id] else { continue }
             let theirs = records(found)
-            if let last = theirs.filter({ $0.finishedAt != nil }).max(by: { $0.finishedAt! < $1.finishedAt! }), let at = last.finishedAt, at > own.finishedAt ?? .distantPast, last.finished != own.finished {
+            if let last = theirs.filter({ $0.finishedAt != nil }).max(by: { $0.finishedAt! < $1.finishedAt! }), let at = last.finishedAt, at > own.finishedAt ?? .distantPast, last.finished != own.finished,
+               // Heard here since it was finished there: it was begun again.
+               !last.finished || at >= own.saved {
                 await shelf.finish(id, last.finished, at: at)
                 (own.finished, own.finishedAt) = (last.finished, at)
                 mine[id] = own
             }
             // One that is open is asked about, not moved.
-            if id != open, seen[id]?.isPlaceKnown == true, own.saved <= CloudLimit.first, own.seconds == 0, !own.finished, let place = CloudOffers.start(theirs) {
+            if seen[id]?.isPlaceKnown == true, own.saved <= CloudLimit.first, own.seconds == 0, !own.finished, let place = CloudOffers.start(theirs) {
+                memory.offers.notBegun(id)
+                guard id != open else { continue }
                 await shelf.begin(id, at: place)
+                // Refused when it was opened meanwhile.
+                if let begun = await shelf.place(of: id), begun.seconds == place.seconds {
+                    (own.seconds, own.saved) = (begun.seconds, CloudLimit.kept(begun.saved))
+                    mine[id] = own
+                }
             }
         }
     }

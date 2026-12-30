@@ -9,6 +9,8 @@ actor TestShelf: CloudShelf {
     var prints: [UUID: [String]] = [:]
     var cannotRead: Set<UUID> = []
     var isAway = false
+    /// The book is open, so it is not begun from another device.
+    var isOpen: Set<UUID> = []
     /// Done once, just before the next marks are taken: what the listener does in that moment.
     var beforeReceiving: (@Sendable () async -> Void)?
     private(set) var marksRead = 0, placesRead = 0
@@ -30,7 +32,7 @@ actor TestShelf: CloudShelf {
         if let first = beforeReceiving { beforeReceiving = nil; await first() }
         return try await marks.receive(news, in: book)
     }
-    func begin(_ book: UUID, at place: RemotePlace) async { try? await places.save(Place(seconds: place.seconds, saved: place.at), for: book) }
+    func begin(_ book: UUID, at place: RemotePlace) async { if isOpen.contains(book) { return }; try? await places.save(Place(seconds: place.seconds, saved: place.at), for: book) }
     func finish(_ book: UUID, _ finished: Bool, at: Date) { library[book]?.finished = finished; library[book]?.finishedAt = at }
 }
 
@@ -45,14 +47,15 @@ final class TestClock: @unchecked Sendable {
 
 /// One device: its library, its way to iCloud and its rounds. It can be started again from its files.
 final class TestDevice: Sendable {
-    let name: String, folder: URL, shelf: TestShelf, store: MemoryCloudStore, clock: TestClock
+    let name: String, app: String, folder: URL, shelf: TestShelf, store: MemoryCloudStore, clock: TestClock
     nonisolated(unsafe) var sync: CloudRound
-    init(_ name: String, _ cloud: MemoryCloud, _ clock: TestClock) throws {
+    init(_ name: String, _ cloud: MemoryCloud, _ clock: TestClock, app: String? = nil) throws {
+        self.app = app ?? name
         folder = try emptyFolder()
         (self.name, self.clock, shelf, store) = (name, clock, TestShelf(folder), MemoryCloudStore(cloud))
-        sync = CloudRound(store: store, shelf: shelf, folder: folder, device: name, app: "Test", deviceName: name) { clock.now }
+        sync = CloudRound(store: store, shelf: shelf, folder: folder, device: name, app: self.app, deviceName: name) { clock.now }
     }
-    func restart() { let clock = clock; sync = CloudRound(store: store, shelf: shelf, folder: folder, device: name, app: "Test", deviceName: name) { clock.now } }
+    func restart() { let clock = clock; sync = CloudRound(store: store, shelf: shelf, folder: folder, device: name, app: self.app, deviceName: name) { clock.now } }
     @discardableResult func round(open: UUID? = nil) async -> CloudRound.Outcome { await sync.round(open: open) }
 
     func add(_ title: String = "Emma", length: Double = 36_000, prints: [String] = [], id: UUID = UUID()) async -> UUID {
@@ -156,6 +159,77 @@ struct CloudRoundTests {
         phone.restart()
         try await phone.play(onPhone, to: 1_300)
         #expect(await phone.round(open: onPhone).offer?.seconds == 5_000)
+    }
+
+    /// Turned on with both at a place of their own, and Play pressed with the question on the screen.
+    @Test func aQuestionNotAnsweredStaysWhilePlaying() async throws {
+        let (mac, phone, onMac, onPhone) = try await pair()
+        try await mac.play(onMac, to: 3_600)
+        clock.go(10_000)
+        try await phone.play(onPhone, to: 18_000)
+        await phone.round()
+        clock.go(80_000)
+        #expect(await mac.round(open: onMac).offer?.seconds == 18_000)
+        for minute in 1...5 {
+            clock.go(60)
+            try await mac.play(onMac, to: 3_600 + Double(minute) * 60)
+            #expect(await mac.round(open: onMac).offer?.seconds == 18_000, "after \(minute) min")
+        }
+        mac.restart()
+        clock.go(60)
+        try await mac.play(onMac, to: 4_000)
+        #expect(await mac.round(open: onMac).offer?.seconds == 18_000)
+        try await mac.play(onMac, to: 18_100)
+        #expect(await mac.round(open: onMac).offer == nil, "played past it")
+    }
+
+    /// Never begun here, and opened while the round was still under way.
+    @Test func aBookOpenedDuringTheFirstRoundIsStillAskedAbout() async throws {
+        let (mac, phone, onMac, onPhone) = try await pair()
+        try await phone.play(onPhone, to: 18_000)
+        await phone.round()
+        clock.go(3_600)
+        await mac.shelf.set { $0.isOpen = [onMac] }
+        await mac.round()
+        clock.go(120)
+        try await mac.play(onMac, to: 120)
+        #expect(await mac.round(open: onMac).offer?.seconds == 18_000)
+    }
+
+    /// Begun from the other's place, and then taken back by the listener: that is no question.
+    @Test func goingBackInABookBegunFromTheOtherIsNotAskedAbout() async throws {
+        let (mac, phone, onMac, onPhone) = try await pair()
+        try await mac.play(onMac, to: 3_000)
+        await rounds(mac, phone, times: 1)
+        clock.go(30)
+        try await phone.play(onPhone, to: 100)
+        #expect(await phone.round(open: onPhone).offer == nil)
+    }
+
+    @Test func anOldFinishedDoesNotFinishABookHeardAgain() async throws {
+        let (mac, phone, onMac, onPhone) = try await pair(), first = clock.now
+        await phone.shelf.set { $0.finish(onPhone, true, at: first) }
+        clock.go(86_400)
+        try await mac.play(onMac, to: 9_000)
+        await rounds(phone, mac)
+        #expect(await mac.shelf.library[onMac]?.finished != true)
+        // Finished there after it was heard here, it is.
+        clock.go(60)
+        let last = clock.now
+        await phone.shelf.set { $0.finish(onPhone, false, at: last); $0.finish(onPhone, true, at: last.addingTimeInterval(1)) }
+        clock.go(60)
+        await rounds(phone, mac)
+        #expect(await mac.shelf.library[onMac]?.finished == true)
+    }
+
+    @Test func aSecondOfTheSameAppIsNotTheOther() async throws {
+        let (mac, _, _, _) = try await pair()
+        await mac.round()
+        let second = try TestDevice("mac2", cloud, clock, app: "mac")
+        _ = await second.add()
+        await second.sync.turnOn(CloudChoice())
+        #expect(await second.round().state == .waiting)
+        #expect(await second.sync.others.isEmpty)
     }
 
     @Test func aPlaceIsSaidAtOnce() async throws {

@@ -56,6 +56,13 @@ struct CloudOfferTests {
         #expect(offers.read(book, mine: Place(seconds: 3_100, saved: at(9)), theirs: [there(4_000, 30)])?.seconds == 4_000, "and later news is news")
     }
 
+    /// The round that found it was cut short, and the book was played before the next.
+    @Test func aBookNotBegunIsAskedAboutLater() {
+        var offers = CloudOffers()
+        offers.notBegun(book)
+        #expect(offers.read(book, mine: Place(seconds: 90, saved: at(5)), theirs: [there(3_000, -60)], lastRead: at(0))?.seconds == 3_000)
+    }
+
     @Test func ofTwoDevicesTheNewer() {
         var offers = CloudOffers()
         #expect(offers.read(book, mine: Place(seconds: 1_000, saved: at(-600)), theirs: [there(9_000, -90), there(3_000, -60, device: "tablet")])?.device == "tablet")

@@ -20,7 +20,11 @@ public struct CloudOffers: Codable, Equatable, Sendable {
         var known = books[book] ?? Known()
         guard !known.stays else { return nil }
         let newest = theirs.max { $0.saved < $1.saved }
-        if let newest, !newest.finished, let offer = Step.offer(mine: mine.seconds, saved: known.held ?? min(mine.saved, lastRead ?? mine.saved), theirs: Self.place(newest), declined: known.seen) {
+        let held = known.held ?? min(mine.saved, lastRead ?? mine.saved)
+        if let newest, !newest.finished, let offer = Step.offer(mine: mine.seconds, saved: held, theirs: Self.place(newest), declined: known.seen) {
+            // Until it is answered or passed, however long is played with the question on the screen.
+            known.held = held
+            books[book] = known
             return offer
         }
         known.held = mine.saved
@@ -28,6 +32,9 @@ public struct CloudOffers: Codable, Equatable, Sendable {
         books[book] = known
         return nil
     }
+
+    /// There is no place here, and there is one elsewhere. Whatever is played from now on is not later than that one.
+    mutating func notBegun(_ book: UUID) { if books[book] == nil { books[book] = Known(held: .distantPast) } }
 
     public mutating func answered(_ book: UUID, _ place: RemotePlace, stay: Bool, now: Date) {
         books[book] = Known(held: now, seen: place.at, stays: stay)
