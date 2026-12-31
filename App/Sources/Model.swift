@@ -347,9 +347,11 @@ import UIKit
             // Said once, not each time the book is opened. Under another message it would not be seen: then the next time.
             guard let self, importProblem == nil, toldUnread.insert(book.id).inserted else { return }
             let names = "\u{201C}\(files[0])\u{201D}" + (files.count > 1 ? " and \(files.count - 1) more" : "")
+            // A linked book's files are fetched again; one that was removed would leave the list for good.
+            let mend = book.link == nil ? "remove the book, then add its files again." : "play another book, then turn Keep on this iPhone off and on again in this book\u{2019}s menu."
             importProblem = none
-                ? ("\u{201C}\(book.title)\u{201D} cannot be played", "None of its files can be read. They may be damaged. Your place and your marks are kept: remove the book, then add its files again.")
-                : ("Part of this book cannot be played", "\(names) of \u{201C}\(book.title)\u{201D} cannot be read, so Gleeman goes past \(files.count > 1 ? "them" : "it"). Your marks stay in their places. To put it right, remove the book, then add its files again.")
+                ? ("\u{201C}\(book.title)\u{201D} cannot be played", "None of its files can be read. They may be damaged. Your place and your marks are kept. To put it right, \(mend)")
+                : ("Part of this book cannot be played", "\(names) of \u{201C}\(book.title)\u{201D} cannot be read, so Gleeman goes past \(files.count > 1 ? "them" : "it"). Your marks stay in their places. To put it right, \(mend)")
         }
         player.onOpen = { [weak self] book in
             self?.playingOn.opened()

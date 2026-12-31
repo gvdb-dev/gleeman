@@ -112,6 +112,8 @@ public struct PauseCuts: Codable, Equatable, Sendable {
 /// How the player's seconds and the book's go together when long pauses are shortened. Everything but the player goes by the book's.
 public struct PauseMap: Equatable, Sendable {
     private var pieces: [(book: Double, played: Double, length: Double)] = []
+    /// The parts of the book that could not be read: left out too, and not heard.
+    private var missing: [ClosedRange<Double>] = []
 
     public init() {}
 
@@ -121,6 +123,16 @@ public struct PauseMap: Equatable, Sendable {
     public mutating func add(book: Double, length: Double) {
         guard length > 0 else { return }
         pieces.append((book, pieces.last.map { $0.played + $0.length } ?? 0, length))
+    }
+
+    /// A part of the book that could not be read.
+    public mutating func miss(_ part: ClosedRange<Double>) { missing.append(part) }
+
+    /// How much of the way from one place to a later one was pauses that were shortened.
+    public func shortened(from: Double, to: Double) -> Double {
+        guard to > from else { return 0 }
+        let unheard = missing.reduce(0) { $0 + max(0, min(to, $1.upperBound) - max(from, $1.lowerBound)) }
+        return max(0, to - from - (played(to) - played(from)) - unheard)
     }
 
     /// The seconds left out, all in all.

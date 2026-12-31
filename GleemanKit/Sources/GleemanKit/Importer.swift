@@ -191,7 +191,9 @@ public struct Importer: Sendable {
         var different: [URL] = []
         for url in urls {
             guard let print = try? fingerprint(of: url) else { continue }
-            let alike = books.filter(library.hasAudio).flatMap { book in book.files.filter { $0.fingerprint == print }.map { library.folder(for: book.id).appending(path: $0.name) } }
+            // The fingerprint first: whether a book's files are there is asked of the disk, which takes long for a whole library.
+            let alike = books.filter { $0.files.contains { $0.fingerprint == print } }.filter(library.hasAudio)
+                .flatMap { book in book.files.filter { $0.fingerprint == print }.map { library.folder(for: book.id).appending(path: $0.name) } }
             guard !alike.isEmpty else { continue }
             if alike.contains(where: { sameBytes($0, url) }) { try? FileManager.default.removeItem(at: url) } else { different.append(url) }
         }

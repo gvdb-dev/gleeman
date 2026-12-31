@@ -890,9 +890,9 @@ enum SleepLength: Equatable {
         // On its way to another place. Not for long, should the player never say it is there.
         if let began = moving, Date.now.timeIntervalSince(began) < 3 { return }
         let chapterBefore = chapter
-        // Of a pause that was shortened. It counts as heard.
-        let leftOut = pauses.map { max(0, seconds - place - ($0.played(seconds) - $0.played(place))) } ?? 0
-        untold += leftOut
+        // Of a pause that was shortened. It counts as heard, and a file that could not be read does not.
+        let leftOut = pauses?.shortened(from: place, to: seconds) ?? 0
+        untold += pauses.map { max(0, seconds - place - ($0.played(seconds) - $0.played(place))) } ?? 0
         place = seconds
         hear(seconds, in: &heard, leftOut: leftOut)
         playLog.reached(seconds, now: .now)

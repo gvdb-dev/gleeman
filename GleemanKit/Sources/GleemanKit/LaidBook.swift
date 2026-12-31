@@ -26,15 +26,21 @@ public struct LaidBook: @unchecked Sendable {
             return asset
         }
         for (index, asset) in assets.enumerated() {
+            // How far into the book this file was read. What is left of its time, or all of it, was never there to hear.
+            let begins = book.offset(ofFile: index), ends = begins + book.files[index].duration
+            var until = begins
+            defer { if ends - until > 0.05 { map.miss(until...ends) } }
             // Loaded above, so nothing is read again here.
             guard let source = try? await asset.loadTracks(withMediaType: .audio).first, let range = try? await source.load(.timeRange) else { unread.append(index); continue }
             guard let cuts, let scale = try? await source.load(.naturalTimeScale) else {
                 guard (try? track.insertTimeRange(range, of: source, at: at)) != nil else { unread.append(index); continue }
                 at = at + range.duration
-                map.add(book: book.offset(ofFile: index), length: range.duration.seconds)
+                map.add(book: begins, length: range.duration.seconds)
+                until = begins + range.duration.seconds
                 continue
             }
-            let begins = book.offset(ofFile: index), length = range.duration.seconds
+            let length = range.duration.seconds
+            until = begins + length
             for piece in cuts.kept(of: begins...(begins + length)) {
                 // To the sample: the two sides of a cut were chosen to meet, and one sample off is heard as a click.
                 func time(_ seconds: Double) -> CMTime { range.start + CMTime(value: Int64(((seconds - begins) * Double(scale)).rounded()), timescale: scale) }

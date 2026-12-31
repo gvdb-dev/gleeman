@@ -30,6 +30,19 @@ struct LaidBookTests {
         #expect(near(laid.whole.duration.seconds, cutting ? 3.5 : 4))
     }
 
+    /// Only a pause that was shortened counts as heard on the way past it.
+    @Test func aPartThatCannotBeReadIsNotHeard() async throws {
+        let (book, folder) = try book(damaged: [1]), cuts = PauseCuts(files: book.files, cuts: [1...1.5, 4.5...5])
+        let map = try #require(await LaidBook.lay(book, in: folder, without: cuts)?.map)
+        #expect(near(map.shortened(from: 0.8, to: 1.7), 0.5))
+        #expect(near(map.shortened(from: 1.9, to: 4.2), 0), "two seconds that were never played")
+        #expect(near(map.shortened(from: 0.5, to: 5.5), 1))
+        #expect(map.shortened(from: 3, to: 1) == 0)
+        var heard: [ClosedRange<Double>] = [0...1.9]
+        hear(24, in: &heard, leftOut: 0)
+        #expect(heard.count == 2)
+    }
+
     @Test func aBookThatBeginsWithOneStartsWhereItCanBeHeard() async throws {
         let (book, folder) = try book(damaged: [0]), map = try #require(await LaidBook.lay(book, in: folder, without: nil)?.map)
         #expect(near(map.book(0), 2) && near(map.played(0), 0) && near(map.played(5), 3))
