@@ -26,20 +26,20 @@ The name is from the Old English *gleoman*, a travelling minstrel who told stori
 
 - **Highlighting an audiobook.** Press Mark and the place and the last half minute are kept, written out in the book's own words. It works from the lock screen, the Action Button, headphones or the car, so it can be done without looking at the phone.
 - **Your own files.** DRM-free M4B, M4A and MP3. Protected files, such as Audible's AAX, will not play.
-- **Works alone.** No account, no server, and nothing leaves the phone unless you send it.
+- **Works alone.** No account, no server, and nothing leaves the phone unless you send it or turn it on.
 - **Better with VoxCarrel.** With [VoxCarrel](https://voxcarrel.com) on your Mac, each app does more. See [Gleeman and VoxCarrel](#gleeman-and-voxcarrel).
 
 ## What works today
 
 - **Marks.** Press Mark on the screen, on the lock screen, or with the Action Button through the "Mark this" shortcut. Headphones' next track button can make a mark too, if you turn that on. Each mark keeps the words that were spoken, written out on the phone itself, and can be played back, given a note, or binned. Hold a mark to trim it to the line you wanted, a word at a time.
 - **Marks that leave the phone.** Send a book's marks as a Markdown note, a spreadsheet, plain text, or a file for VoxCarrel.
-- **Read along.** The words follow the voice, with the one being spoken lit. Add the book's EPUB to read its own text. Without one, the words are made from the audio on the iPhone, for books in English.
+- **Read along.** The words follow the voice, with the one being spoken lit. Add the book's EPUB to read its own text. Without one, the words are made from the audio on the iPhone, for books in English. Captions show the words over the cover instead, with the player still in reach.
 - **Book maps.** The people in a book and who shares scenes with whom, drawn on the phone as you listen and only as far as you have heard. Add places, things and ideas of your own, link them, and put anything right by hand. For books in English.
 - **A page for every book.** Play, your marks, the chapters, the book map and what the book is about, in one place.
 - **Coming back to a book.** After a break, "Where was I?" shows where you stopped, and Previously plays you a short recap.
 - **Library.** Add files from the Files app, by sharing, or by AirDrop, or link a folder and leave the books where they are. Search by title, author, narrator or series. Books in a series sit together as a stack, in reading order, and the next one is offered when you finish. A folder of numbered files is one book.
-- **Listening.** Chapters, speed for one book or for all from 0.5x to 3.5x in 0.05x steps, without pitch distortion, skip back and forward, and a place that is kept for every book. Smart rewind: after a pause it starts a few seconds earlier, further back after a day, never before the chapter begins.
-- **Sleep.** A sleep timer that fades out gently, after the minutes you choose or at the end of the chapter. Press play within two minutes of it stopping and the same timer starts again.
+- **Listening.** Chapters, speed for one book or for all from 0.5x to 3.5x in 0.05x steps, without pitch distortion, skip back and forward, and a place that is kept for every book. Smart rewind: after a pause it starts a few seconds earlier, further back after a day, never before the chapter begins. Long pauses can be made shorter, without changing the file.
+- **Sleep.** A sleep timer that fades out gently, after the minutes you choose or at the end of the chapter. Press play within two minutes of it stopping and the same timer starts again, or shake the phone for more time. At night it can start again by itself, and in the morning a card takes you back to where you last touched the app.
 - **Sound.** Even out the volume brings quiet lines up and loud ones down, so a soft narrator carries over road noise. The "Car or noisy room" preset makes the voice clearer, and Louder adds more. Six presets in all, for one book or for all.
 - **CarPlay.**
 
