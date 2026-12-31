@@ -4,7 +4,7 @@ import Foundation
 public struct PauseCuts: Codable, Equatable, Sendable {
     public static let fileName = "pauses.json"
     /// Goes up when pauses are found another way, so they are found again.
-    private static let now = 1
+    private static let now = 2
     private var version = Self.now
     private var files: [String]
     public private(set) var cuts: [ClosedRange<Double>]

@@ -210,9 +210,13 @@ enum SleepLength: Equatable {
             }
             let begins = book.offset(ofFile: index), length = range.duration.seconds
             for piece in cuts.kept(of: begins...(begins + length)) {
-                let from = range.start + CMTime(seconds: piece.lowerBound - begins, preferredTimescale: scale)
-                let part = CMTimeRange(start: from, end: min(range.end, range.start + CMTime(seconds: piece.upperBound - begins, preferredTimescale: scale)))
-                guard part.duration > .zero, (try? (turn ? other ?? track : track).insertTimeRange(part, of: source, at: at)) != nil else { continue }
+                // To the sample: the two sides of a cut were chosen to meet, and one sample off is heard as a click.
+                func time(_ seconds: Double) -> CMTime { range.start + CMTime(value: Int64(((seconds - begins) * Double(scale)).rounded()), timescale: scale) }
+                let part = CMTimeRange(start: time(piece.lowerBound), end: min(range.end, time(piece.upperBound)))
+                // An MP3 begun in its middle is silent for the first hundredths of a second. So it begins early, in the pause, under the end of the piece before.
+                let early = other != nil && at > .zero && piece.lowerBound > begins ? CMTime(seconds: 0.045, preferredTimescale: scale) : .zero
+                guard part.duration > .zero,
+                      (try? (turn ? other ?? track : track).insertTimeRange(CMTimeRange(start: part.start - early, end: part.end), of: source, at: at - early)) != nil else { continue }
                 turn.toggle()
                 at = at + part.duration
                 map.add(book: piece.lowerBound, length: part.duration.seconds)

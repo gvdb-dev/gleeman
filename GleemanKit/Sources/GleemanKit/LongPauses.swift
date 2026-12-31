@@ -15,6 +15,34 @@ public enum LongPauses {
         return (pause.lowerBound + kept * before)...(pause.upperBound - kept * (1 - before))
     }
 
+    /// A cut moved by up to a hundredth of a second at each end, to where the sound before it goes on in the sound after it.
+    /// Even a quiet room makes a wave, and one that jumps at the join is heard as a click. `begins` is the second `samples` start at.
+    static func joined(_ cut: ClosedRange<Double>, in samples: [Float], rate: Double, begins: Double) -> ClosedRange<Double> {
+        let from = Int(((cut.lowerBound - begins) * rate).rounded()), to = Int(((cut.upperBound - begins) * rate).rounded())
+        // The sound is compared for half a thousandth of a second to each side: over longer, its hiss hides the jump.
+        let reach = Int(0.01 * rate), side = max(4, Int(0.0005 * rate)), step = max(1, reach / 20)
+        guard from - reach - side >= 0, to + reach + side < samples.count, to - from > 4 * (reach + side) else { return cut }
+        var best = (apart: Float.infinity, from: from, to: to)
+        // All the places on the far side at once, by how alike they are: far less work than one at a time.
+        let places = 2 * reach + 1, wide = vDSP_Length(2 * side), ones = [Float](repeating: 1, count: 2 * side)
+        var alike = [Float](repeating: 0, count: places), loud = alike, squares = [Float](repeating: 0, count: places + 2 * side)
+        samples.withUnsafeBufferPointer { all in
+            let far = all.baseAddress! + to - reach - side
+            vDSP_vsq(far, 1, &squares, 1, vDSP_Length(squares.count))
+            vDSP_conv(squares, 1, ones, 1, &loud, 1, vDSP_Length(places), wide)
+            for one in stride(from: from - reach, through: from + reach, by: step) {
+                let near = all.baseAddress! + one - side
+                var own: Float = 0, minus: Float = -2, apart: Float = 0, at: vDSP_Length = 0
+                vDSP_svesq(near, 1, &own, wide)
+                vDSP_conv(far, 1, near, 1, &alike, 1, vDSP_Length(places), wide)
+                vDSP_vsma(alike, 1, &minus, loud, 1, &alike, 1, vDSP_Length(places))
+                vDSP_minvi(alike, 1, &apart, &at, vDSP_Length(places))
+                if apart + own < best.apart { best = (apart + own, one, to - reach + Int(at)) }
+            }
+        }
+        return (begins + Double(best.from) / rate)...(begins + Double(best.to) / rate)
+    }
+
     /// The silences of half a second or more in some sound, in book seconds. `offset` is where the sound begins.
     /// Stricter than `Pauses`, which looks for a place to cut a replay: here a mistake would take away something meant to be heard.
     public static func find(in samples: [Float], rate: Double, offset: Double) -> [ClosedRange<Double>] {
@@ -100,7 +128,8 @@ public enum LongPauses {
                 pauses.removeAll { $0.upperBound > Double(next) / rate }
             }
             if let part { pauses.removeAll { $0.lowerBound >= part.upperBound } }
-            out += pauses.compactMap(cut).map { ($0.lowerBound + offset)...($0.upperBound + offset) }
+            let start = Double(begins) / rate
+            out += pauses.compactMap(cut).map { joined($0, in: samples, rate: rate, begins: start) }.map { ($0.lowerBound + offset)...($0.upperBound + offset) }
             guard (try? await rest((ContinuousClock.now - began) * 4)) != nil else { return nil }
             if over { return out }
             samples.removeFirst(next - begins)

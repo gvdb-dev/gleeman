@@ -97,6 +97,26 @@ import Testing
         #expect(await LongPauses.cuts(in: url, offset: 500, part: 60...70) == [])
     }
 
+    /// A room is never quite still. The sound goes on over a cut as if nothing was taken: a jump in it is heard as a click.
+    @Test func theSoundMeetsAtACut() {
+        let rate = 44100.0, room = (0..<Int(6 * rate)).map { i -> Float in
+            let t = Double(i) / rate
+            return Float(0.001 * sin(2 * .pi * 50 * t) + 0.0007 * sin(2 * .pi * 173 * t + 1))
+        }
+        func jump(_ cut: ClosedRange<Double>) -> Float {
+            let from = Int(((cut.lowerBound - 100) * rate).rounded()), to = Int(((cut.upperBound - 100) * rate).rounded())
+            return max(abs(room[to] - room[from]), abs((room[to + 1] - room[to]) - (room[from + 1] - room[from])))
+        }
+        let plain: [ClosedRange<Double>] = [101.003...102.51, 101.507...103.2, 102.0...104.013]
+        #expect(plain.contains { jump($0) > 0.0005 })
+        for cut in plain {
+            let made = LongPauses.joined(cut, in: room, rate: rate, begins: 100)
+            #expect(jump(made) < 0.0001 && abs(made.lowerBound - cut.lowerBound) <= 0.0101 && abs(made.upperBound - cut.upperBound) <= 0.0101)
+        }
+        // With no room to look it is left as it was.
+        #expect(LongPauses.joined(100.001...101, in: room, rate: rate, begins: 100) == 100.001...101)
+    }
+
     /// What is after a damaged spot is read as if it were earlier, so a cut there could take a word. Nothing is left out, and that is an answer.
     @Test func aDamagedFileIsLeftAsItIs() async throws {
         let url = try file(sound([(4, -20), (2, -70), (18, -20), (2, -70), (5, -20)]))
