@@ -24,6 +24,67 @@ struct BadgesTests {
         #expect(won[.firstBook] == stamp("2026-01-02 10:00"))
     }
 
+    /// A Mac or another player said it was finished. That is not a book finished in Gleeman.
+    func elsewhere(_ title: String, hours: Double = 8, narrator: String = "", series: String? = nil, at: String) -> Book {
+        var b = book(title, hours: hours, narrator: narrator, series: series)
+        b.take(finished: true, at: stamp(at))
+        return b
+    }
+
+    @Test func aBookFinishedElsewhereEarnsNothing() {
+        #expect(earned(books: [elsewhere("A", hours: 21, at: "2026-12-05 00:25")]).isEmpty)
+        let ten = (1...9).map { elsewhere("B\($0)", narrator: "N\($0)", at: "2026-05-0\($0) 10:00") } + [book("C", narrator: "N", finished: "2026-06-01 10:00")]
+        let won = earned(books: ten, goals: Goals(weekSeconds: 0, yearBooks: 5))
+        #expect(won == [.firstBook: stamp("2026-06-01 10:00")], "only the one finished here counts")
+        #expect(BadgeRules.progress(.tenBooks, days: [:], books: ten, marks: [], goals: Goals(), now: stamp("2026-12-14 12:00"), calendar: calendarUTC) == 0.1)
+        let series = [book("1", series: "Epic", finished: "2026-01-01 10:00"), elsewhere("2", series: "Epic", at: "2026-02-01 10:00")]
+        #expect(earned(books: series)[.wholeSeries] == nil)
+    }
+
+    @Test func finishingItHereAfterwardsCountsOnce() {
+        var b = elsewhere("A", at: "2026-06-01 10:00")
+        b.played(from: 0, at: stamp("2026-07-01 10:00"))
+        #expect(earned(books: [b]).isEmpty)
+        b.setFinished(true, at: stamp("2026-07-09 10:00"))
+        let won = earned(books: [b])
+        #expect(won[.firstBook] == stamp("2026-07-09 10:00") && won[.reReader] == nil, "the first time it was finished here")
+    }
+
+    /// Before it was kept where a book was finished: one from a server or a folder that was never played here.
+    private func old(_ link: Bool = true, played: Date? = nil) -> Book {
+        var b = book("Old", finished: "2026-12-05 00:25")
+        b.finishedHere = nil
+        b.lastPlayed = played
+        if link { b.link = BookLink(folder: UUID(), path: "5") }
+        return b
+    }
+
+    @Test func oneFromBeforeCountsUnlessItWasNeverPlayedHere() {
+        #expect(earned(books: [old()]).isEmpty)
+        #expect(earned(books: [old(played: stamp("2026-12-04 10:00"))])[.firstBook] != nil)
+        #expect(earned(books: [old(false)])[.firstBook] != nil, "a file added by hand and marked by hand")
+        var played = old()
+        played.played(from: 0, at: stamp("2026-12-10 10:00"))
+        played.setFinished(true, at: stamp("2026-12-12 10:00"))
+        #expect(earned(books: [played])[.reReader] == nil)
+    }
+
+    @Test func aBadgeGivenForABookFinishedElsewhereIsTakenBack() {
+        let given = [Badge.firstBook: stamp("2026-12-05 00:25"), .nightOwl: stamp("2026-12-05 00:25")]
+        #expect(BadgeRules.mistaken(given, won: [:], books: [old()]) == [.firstBook])
+        var unmarked = old()
+        unmarked.setFinished(false, at: stamp("2026-12-31 18:30"))
+        #expect(BadgeRules.mistaken(given, won: [:], books: [unmarked]) == [.firstBook], "marked as not started before this came")
+        #expect(BadgeRules.mistaken(given, won: [.firstBook: stamp("2026-12-01 10:00")], books: [old()]).isEmpty, "earned another way")
+        #expect(BadgeRules.mistaken(given, won: [:], books: []).isEmpty, "a book that was removed keeps its badge")
+        #expect(BadgeRules.mistaken(given, won: [:], books: [old(played: stamp("2026-12-04 10:00"))]).isEmpty)
+        // Finished here, and later once more on the Mac.
+        var both = book("Both", finished: "2026-12-05 00:25")
+        both.played(from: 0, at: stamp("2026-12-06 10:00"))
+        both.take(finished: true, at: stamp("2026-12-20 10:00"))
+        #expect(BadgeRules.mistaken(given, won: earned(books: [both]), books: [both]).isEmpty)
+    }
+
     @Test func listeningAfterMidnightEarnsNightOwlAndBeforeSixEarlyBird() {
         let won = earned(days: ["2026-12-10": day(hours: [0: 120]), "2026-12-11": day(hours: [5: 90])])
         #expect(won[.nightOwl] != nil && won[.earlyBird] != nil)
@@ -180,10 +241,12 @@ struct BadgesTests {
         (old.finished, old.finishedAt, old.lastPlayed) = (true, stamp("2026-01-05 10:00"), stamp("2026-01-05 09:00"))
         var b = try JSONDecoder().decode(Book.self, from: JSONEncoder().encode(old))
         b.played(from: 0, at: stamp("2026-06-01 10:00"))
-        // Finished on the Mac this time.
-        b.take(finished: true, at: stamp("2026-06-05 10:00"))
+        var onTheMac = b
+        b.setFinished(true, at: stamp("2026-06-05 10:00"))
         #expect(earned(books: [b])[.reReader] == stamp("2026-06-05 10:00"))
         #expect(b.firstPlayed == nil)
+        onTheMac.take(finished: true, at: stamp("2026-06-05 10:00"))
+        #expect(earned(books: [onTheMac])[.reReader] == nil)
     }
 }
 

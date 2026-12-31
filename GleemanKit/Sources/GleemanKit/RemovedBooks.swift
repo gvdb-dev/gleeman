@@ -162,6 +162,7 @@ enum RemovedKeep {
         // Its own text is not kept, so it is read along by the words heard.
         if words, new.text == nil { (new.text, new.readsAlong) = (BookTextFile(name: HeardWords.fileName, made: true), old.book.readsAlong) }
         (new.finished, new.finishedAt, new.lastPlayed) = (old.book.finished, old.book.finishedAt, old.book.lastPlayed)
+        new.finishedHere = old.book.finishedHere
         (new.firstPlayed, new.finishes, new.begunAgain) = (old.book.firstPlayed, old.book.finishes, old.book.begunAgain)
         (new.speed, new.sound, new.evenVolume, new.markButton, new.showCast) = (old.book.speed, old.book.sound, old.book.evenVolume, old.book.markButton, old.book.showCast)
         new.numbers = new.numbers ?? old.book.numbers

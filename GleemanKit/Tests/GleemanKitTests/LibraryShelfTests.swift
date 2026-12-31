@@ -40,7 +40,7 @@ struct LibraryShelfTests {
         let t = try await make(), at = Date(timeIntervalSince1970: 1_000)
         await t.shelf.finish(t.book.id, true, at: at)
         let book = await t.library.book(t.book.id)
-        #expect(book?.finished == true && book?.finishes == [at])
+        #expect(book?.finished == true && book?.finishedAt == at && book?.finishes == nil && book?.isFinishedHere == false)
         await t.shelf.finish(t.book.id, false, at: at + 10)
         #expect(await t.library.book(t.book.id)?.finished == false)
         #expect(await t.heard.all == [.finished(t.book.id), .finished(t.book.id)])
