@@ -13,7 +13,11 @@ struct Rx: @unchecked Sendable {
         re = try! NSRegularExpression(pattern: pattern, options: ignoreCase ? [.caseInsensitive] : [])
     }
 
-    private func all(_ s: String) -> NSRange { NSRange(s.startIndex..., in: s) }
+    /// The whole of what is looked through. Every look through a text comes by here, so the making of a story rests here too.
+    private func all(_ s: String) -> NSRange {
+        StoryWork.current?.breathe()
+        return NSRange(s.startIndex..., in: s)
+    }
 
     /// Python's `re.search`.
     func search(_ s: String) -> Bool { re.firstMatch(in: s, range: all(s)) != nil }
@@ -235,7 +239,9 @@ enum Spelling {
         return String(s.dropLast())
     }
 
-    static func skeleton(_ n: String) -> String {
+    static func skeleton(_ n: String) -> String { StoryWork.current?.skeleton(n) { findSkeleton(n) } ?? findSkeleton(n) }
+
+    private static func findSkeleton(_ n: String) -> String {
         let s = sound(stripSilent(n))
         guard let first = s.first else { return "" }
         return String(first) + s.dropFirst().filter { !"aeiouy".contains($0) }
@@ -243,7 +249,9 @@ enum Spelling {
 
     /// Vowel runs as "a", then repeated letters once: `re.sub('[aeiouy]+', 'a', ...)`, then `re.sub(r'(.)\1+', r'\1', ...)`.
     /// Every vowel as "a" with repeats collapsed gives the same, without a regex.
-    static func keyEnd(_ n: String) -> String {
+    static func keyEnd(_ n: String) -> String { StoryWork.current?.end(n) { findKeyEnd(n) } ?? findKeyEnd(n) }
+
+    private static func findKeyEnd(_ n: String) -> String {
         var out: [Character] = []
         for c in sound(stripSilent(n)) {
             let k: Character = "aeiouy".contains(c) ? "a" : c
@@ -282,7 +290,9 @@ enum Spelling {
     }
 
     /// Two spellings of one name, as a recogniser might write it. linker.py:68.
-    static func sameSpelling(_ a: String, _ b: String) -> Bool {
+    static func sameSpelling(_ a: String, _ b: String) -> Bool { StoryWork.current?.same(a, b) { findSame(a, b) } ?? findSame(a, b) }
+
+    private static func findSame(_ a: String, _ b: String) -> Bool {
         if a.lowercased() == b.lowercased() { return true }
         if min(a.count, b.count) < 5 { return false }
         let sa = skeleton(a), sb = skeleton(b)

@@ -43,6 +43,7 @@ public enum StoryNames {
         let tagger = NLTagger(tagSchemes: [.nameType])
         var hits: [NameHit] = []
         for line in lines {
+            StoryWork.current?.breathe()
             tagger.string = line.text
             // Short lines are often misread as another language, which loses the names.
             tagger.setLanguage(.english, range: line.text.startIndex..<line.text.endIndex)

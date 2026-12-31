@@ -1,5 +1,7 @@
 import Foundation
 import GleemanKit
+import Synchronization
+import UIKit
 
 /// Keeps each book's story (its people, scenes, links and whether to show Cast) beside its heard words, as `story.json`.
 /// While a book's words are being made, a piece at a time, its story is made again for 2,000 new words or a chapter heard to its
@@ -7,7 +9,8 @@ import GleemanKit
 /// from a Mac, it is made again for any new words. A story with fewer words than it was made from (they were taken away and are
 /// being made again), or made the old way, is made again too. See `StoryRebuild`.
 /// The making is slow on a whole book, so it runs off the main thread, at most once at a time for a book: asked again while it runs,
-/// it runs once more after. Like the making of the words, it waits while the battery is low or the phone is hot.
+/// it runs once more after. With the app away it rests longer than it works (see `StoryWork`).
+/// Like the making of the words, it waits while the battery is low or the phone is hot.
 /// The log says how much was made and how long it took, never any words or names.
 @MainActor final class StoryService {
     static let shared = StoryService()
@@ -27,6 +30,15 @@ import GleemanKit
     private var catchingUp: Task<Void, Never>?
     /// True once the name model is on this phone.
     private var namesReady = false
+    /// Whether the app is away, behind a locked screen or another app, where iOS ends one that works too hard for a minute.
+    private nonisolated static let away = Atomic(false)
+
+    private init() {
+        for (name, isAway) in [(UIApplication.didEnterBackgroundNotification, true), (UIApplication.willEnterForegroundNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in Self.away.store(isAway, ordering: .relaxed) }
+        }
+        Self.away.store(UIApplication.shared.applicationState == .background, ordering: .relaxed)
+    }
 
     /// Asks for the book's story to be made again, if it is due (see `StoryRebuild`). Asked while the book's story is being
     /// made, it is looked at once more after. The making is in hand when this returns: the task it gives ends when it is over.
@@ -213,7 +225,7 @@ import GleemanKit
             return
         }
         let words = heard.words, lined = epub, edited = model.library.map(for: book.id)
-        let (story, spellings, changed) = await Task.detached { () -> (Story, Bool, [String: String]) in
+        let work = await StoryWork.run(mayRest: { Self.away.load(ordering: .relaxed) }) { () -> (Story, Bool, [String: String]) in
             var hits = StoryNames.hits(in: StoryNames.lines(words)), spellings = false, changed: [String: String] = [:]
             if let lined, let text = try? BookText(epub: lined.url) {
                 let heardAs = hits
@@ -224,7 +236,8 @@ import GleemanKit
             var story = Story.build(words: words, hits: hits, chapters: chapters, music: music.music, musicMeasured: music.measured)
             story.madeOver = heard.made(chapters: chapters, duration: duration)
             return (story, spellings, changed)
-        }.value
+        }
+        let (story, spellings, changed) = work.made
         // Fixes made on a map of the old kind go to who they were made on, before that map goes. Those made on a map from elsewhere
         // are by its names, which stay as they are.
         if older, let was = old?.people, await Task.detached(operation: { !MapDoor(book, folder: folder, map: edited).isMade }).value {
@@ -262,7 +275,8 @@ import GleemanKit
             if epub != nil, !spellings { await model.log.write("spellings skipped", ["why": "the EPUB could not be read"]) }
             await model.log.write("story made", ["why": why == .ended ? "making ended" : "words made", "words": String(story.madeFrom), "people": String(story.people.count), "scenes": String(story.scenes.count),
                                                  "links": String(story.links.count), "kind": story.kind.rawValue, "music": String(story.music),
-                                                 "epub spellings": String(spellings), "took": String(format: "%.1f", Date.now.timeIntervalSince(began))])
+                                                 "epub spellings": String(spellings), "took": String(format: "%.1f", Date.now.timeIntervalSince(began)),
+                                                 "worked": String(format: "%.1f", work.worked), "rested": String(format: "%.1f", work.rested)])
             // What shows the book was made before its people were found.
             if wasBehind || older { model.mapsUsed += 1 }
             if wasBehind {

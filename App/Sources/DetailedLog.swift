@@ -22,7 +22,7 @@ import UIKit
     private var beat: Task<Void, Never>?
     private var freezes: Task<Void, Never>?
     private var path: NWPathMonitor?
-    private var lastNetwork: String?
+    private var lastNetwork: [String: String]?
     private var last: (book: Double, clock: ContinuousClock.Instant)?
 
     /// Called once the player exists. Starts watching if the log was left on.
@@ -132,9 +132,8 @@ import UIKit
     }
 
     private func networkChanged(_ facts: [String: String]) {
-        let said = facts.description
-        guard said != lastNetwork else { return }
-        lastNetwork = said
+        guard facts != lastNetwork else { return }
+        lastNetwork = facts
         write("network", facts)
     }
 
