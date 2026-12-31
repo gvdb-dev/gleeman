@@ -130,4 +130,13 @@ struct WiFiDropTests {
         #expect(DropName.safe("Emma\u{0}.m4b") == "Emma.m4b")
         #expect(DropName.safe("\u{0}") == nil)
     }
+
+    /// Its screen is closed: the code that was right opens nothing any more.
+    @Test func aShutDoorTakesNoCode() {
+        var door = DropDoor(code: "4821")
+        let before = door.check("4821")
+        door.shut()
+        let after = door.check("4821")
+        #expect(before && !after && door.closed)
+    }
 }

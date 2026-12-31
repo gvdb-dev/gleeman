@@ -131,6 +131,8 @@ import UIKit
     }
     /// True for two seconds after a mark, while the button says so.
     var marked: Bool { justMarked != nil }
+    /// The books of which it was said that some of their files cannot be read.
+    @ObservationIgnored private var toldUnread: Set<UUID> = []
     /// A message for the listener about a file that could not be added.
     var importProblem: (title: String, message: String)? { didSet { if importProblem != nil { rating.notThisVisit() } } }
     /// A map someone sent, opened and not yet answered.
@@ -341,6 +343,14 @@ import UIKit
             self?.playingOn.finished(book)
         }
         player.onWillOpen = { [weak self] book in await self?.withChapters(book) ?? book }
+        player.onUnread = { [weak self] book, files, none in
+            // Said once, not each time the book is opened.
+            guard let self, toldUnread.insert(book.id).inserted else { return }
+            let names = "\u{201C}\(files[0])\u{201D}" + (files.count > 1 ? " and \(files.count - 1) more" : "")
+            importProblem = none
+                ? ("\u{201C}\(book.title)\u{201D} cannot be played", "None of its files can be read. They may be damaged. Your place and your marks are kept: remove the book, then add its files again.")
+                : ("Part of this book cannot be played", "\(names) of \u{201C}\(book.title)\u{201D} cannot be read, so Gleeman goes past \(files.count > 1 ? "them" : "it"). Your marks stay in their places. To put it right, remove the book, then add its files again.")
+        }
         player.onOpen = { [weak self] book in
             self?.playingOn.opened()
             // Joined or split, the open book is closed for a moment: its panel waits for what comes of it.

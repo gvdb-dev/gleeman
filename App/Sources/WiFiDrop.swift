@@ -22,6 +22,8 @@ import UIKit
     private(set) var door = DropDoor()
     private var listener: NWListener?
     private var shelf = DropShelf()
+    /// The browsers that are connected now, so none goes on once the page is closed.
+    private var guests = DropGuests()
     private let model: Model
     private let queue = DispatchQueue(label: "Wi-Fi drop")
     /// What an app that was ended left behind is cleared once, before anything new can be coming in.
@@ -40,11 +42,21 @@ import UIKit
         }
         problem = nil
         door = DropDoor()
-        let made = (try? NWListener(using: .tcp, on: 8080)) ?? (try? NWListener(using: .tcp))
+        // On the Wi-Fi's own address only, not on mobile data or any other network the phone is on.
+        func opened(on port: NWEndpoint.Port) -> NWListener? {
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(ip), port: port)
+            // Opened again soon after it was closed, the port can still be held for the browser that was there.
+            parameters.allowLocalEndpointReuse = true
+            return try? NWListener(using: parameters)
+        }
+        let made = opened(on: 8080) ?? opened(on: .any)
         guard let listener = made else { problem = "Gleeman could not open the page. Try again in a moment."; return }
         self.listener = listener
+        let guests = DropGuests()
+        self.guests = guests
         listener.newConnectionHandler = { [weak self] connection in
-            guard let self else { connection.cancel(); return }
+            guard let self, guests.letIn(connection) else { connection.cancel(); return }
             DropConnection(connection: connection, drop: self, queue: self.queue).start()
         }
         listener.stateUpdateHandler = { [weak self, weak listener] state in
@@ -71,6 +83,8 @@ import UIKit
         listener?.cancel()
         listener = nil
         address = nil
+        door.shut()
+        guests.sendAway(on: queue)
         UIApplication.shared.isIdleTimerDisabled = false
         // What is left of a book that never came whole.
         for file in shelf.emptied() { try? FileManager.default.removeItem(at: Self.room(of: file)) }
@@ -93,6 +107,12 @@ import UIKit
 
     /// A file is whole on the phone. Once its book is whole too, the book is added. Answers what the page should say.
     func arrived(_ file: URL, id: String, name: String, book: String, part: Int, of count: Int, sending: String) async -> String {
+        // Its last bytes came as the page was closed.
+        guard listener != nil else {
+            failed(id)
+            try? FileManager.default.removeItem(at: Self.room(of: file))
+            return "closed"
+        }
         progress(id, name: name, fraction: Double(part) / Double(max(count, 1)))
         let held = shelf.arrived(file, book: book, part: part, of: count, drop: sending)
         for old in held.left { try? FileManager.default.removeItem(at: Self.room(of: old)) }
@@ -150,6 +170,34 @@ import UIKit
             return String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
         }
         return nil
+    }
+}
+
+/// The connections of one opening of the page. Used on the drop's queue only.
+private final class DropGuests: @unchecked Sendable {
+    private var here: [ObjectIdentifier: NWConnection] = [:]
+    private var closed = false
+
+    /// False once the page is closed.
+    func letIn(_ connection: NWConnection) -> Bool {
+        guard !closed else { return false }
+        let id = ObjectIdentifier(connection)
+        here[id] = connection
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .cancelled, .failed: self?.here[id] = nil
+            default: break
+            }
+        }
+        return true
+    }
+
+    /// Ends every one, also in the middle of a file: what came of it is deleted.
+    func sendAway(on queue: DispatchQueue) {
+        queue.async { [self] in
+            closed = true
+            for connection in here.values { connection.cancel() }
+        }
     }
 }
 

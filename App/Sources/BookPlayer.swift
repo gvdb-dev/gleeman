@@ -79,6 +79,8 @@ enum SleepLength: Equatable {
     @ObservationIgnored var onItem: (AVPlayerItem, Book) async -> Void = { _, _ in }
     /// A book is about to be opened. Returns it as it should be opened: with all its chapters, if they were not read before.
     @ObservationIgnored var onWillOpen: (Book) async -> Book = { $0 }
+    /// Files of a book that was just opened cannot be read. The book is played without them, or not at all when `none` can be.
+    @ObservationIgnored var onUnread: (_ book: Book, _ files: [String], _ none: Bool) -> Void = { _, _, _ in }
     /// A book was opened, or the open one was let go of.
     @ObservationIgnored var onOpen: (Book?) -> Void = { _ in }
     /// A book played to its end.
@@ -126,10 +128,14 @@ enum SleepLength: Equatable {
     @ObservationIgnored private var lastSleep: SleepLength? = Settings.lastSleep { didSet { Settings.lastSleep = lastSleep } }
     /// Whether the play under way was pressed, for the log of where the book was played.
     @ObservationIgnored private var byHand = true
-    /// How the player's seconds and the open book's go together, while its long pauses are shortened. Nil when they are the same.
+    /// How the player's seconds and the open book's go together, while its long pauses are shortened or a file of it cannot be read. Nil when they are the same.
     private(set) var pauses: PauseMap?
     /// The seconds of the open book left out, or about to be. Nil while its long pauses are as they were.
-    var pausesSaved: Double? { (ready.map(\.map) ?? pauses)?.saved }
+    var pausesSaved: Double? {
+        // Not by the map: that leaves out files that cannot be read, too.
+        let cuts = (ready.map(\.cuts) ?? laidWithout)?.cuts ?? []
+        return cuts.isEmpty ? nil : cuts.reduce(0) { $0 + $1.upperBound - $1.lowerBound }
+    }
     /// How much of the open book has been looked through for its long pauses, while that goes on.
     private(set) var pausesSearched: Double?
     /// What was found in it so far, and what it is laid out without now.
@@ -167,62 +173,20 @@ enum SleepLength: Equatable {
     }
 
     /// One thing to play for the whole book. Several files are laid end to end, so there is one timeline and no gap between them.
-    /// `cuts` are the parts of its long pauses to leave out. Then the map says which second of the book is which of the player's.
-    private func item(for book: Book, without cuts: PauseCuts?) async -> (item: AVPlayerItem?, map: PauseMap?) {
+    /// `cuts` are the parts of its long pauses to leave out. The map says which second of the book is which of the player's, where they differ.
+    /// `unread` are the files that cannot be read, which are passed over: the others keep their times.
+    private func item(for book: Book, without cuts: PauseCuts?) async -> (item: AVPlayerItem?, map: PauseMap?, unread: [String]) {
         // A book with no long pauses is played as it is.
         let cuts = cuts?.cuts.isEmpty == true ? nil : cuts
         let folder = library.folder(for: book.id)
-        guard let first = book.files.first else { return (nil, nil) }
-        if book.files.count == 1, cuts == nil { return (AVPlayerItem(url: folder.appending(path: first.name)), nil) }
-        guard let laid = await Self.lay(book, in: folder, without: cuts) else { return (nil, nil) }
-        await log.write("files joined", ["files": String(book.files.count), "missing": String(laid.missing), "seconds": String(Int(laid.seconds)), "expected": String(Int(book.duration)), "pauses": String(cuts?.cuts.count ?? 0)])
-        return (AVPlayerItem(asset: laid.whole), laid.map)
-    }
-
-    private struct Laid: @unchecked Sendable {
-        /// Made by one task and not changed after.
-        let whole: AVComposition
-        let map: PauseMap?
-        let missing: Int, seconds: Double
-    }
-
-    /// Away from the screen's work: a long book is laid from thousands of pieces.
-    @concurrent private nonisolated static func lay(_ book: Book, in folder: URL, without cuts: PauseCuts?) async -> Laid? {
-        let whole = AVMutableComposition()
-        guard let track = whole.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
-        // An MP3 loses a fortieth of a second at some joins, and with hundreds of them the words would fall behind the voice.
-        // Laid in turn on two tracks, each piece starts by its own time.
-        let mp3 = book.files.contains { ($0.name as NSString).pathExtension.lowercased() == "mp3" }
-        let other = cuts != nil && mp3 ? whole.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) : nil
-        var at = CMTime.zero, missing = 0, map = PauseMap(), turn = false
-        // A few at a time: a book of a hundred files opens in a third of the time. They are joined in their own order.
-        let assets = await inOrder(book.files.map { folder.appending(path: $0.name) }, atMost: 8) { url in
-            let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-            _ = try? await asset.loadTracks(withMediaType: .audio).first?.load(.timeRange, .naturalTimeScale)
-            return asset
+        guard let first = book.files.first else { return (nil, nil, []) }
+        if book.files.count == 1, cuts == nil { return (AVPlayerItem(url: folder.appending(path: first.name)), nil, []) }
+        guard let laid = await LaidBook.lay(book, in: folder, without: cuts) else {
+            await log.write("files joined", ["files": String(book.files.count), "missing": "all"])
+            return (nil, nil, book.files.map(\.name))
         }
-        for (index, asset) in assets.enumerated() {
-            // Loaded above, so nothing is read again here.
-            guard let source = try? await asset.loadTracks(withMediaType: .audio).first, let range = try? await source.load(.timeRange) else { missing += 1; continue }
-            guard let cuts, let scale = try? await source.load(.naturalTimeScale) else {
-                if (try? track.insertTimeRange(range, of: source, at: at)) == nil { missing += 1 } else { at = at + range.duration }
-                continue
-            }
-            let begins = book.offset(ofFile: index), length = range.duration.seconds
-            for piece in cuts.kept(of: begins...(begins + length)) {
-                // To the sample: the two sides of a cut were chosen to meet, and one sample off is heard as a click.
-                func time(_ seconds: Double) -> CMTime { range.start + CMTime(value: Int64(((seconds - begins) * Double(scale)).rounded()), timescale: scale) }
-                let part = CMTimeRange(start: time(piece.lowerBound), end: min(range.end, time(piece.upperBound)))
-                // An MP3 begun in its middle is silent for the first hundredths of a second. So it begins early, in the pause, under the end of the piece before.
-                let early = other != nil && at > .zero && piece.lowerBound > begins ? CMTime(seconds: 0.045, preferredTimescale: scale) : .zero
-                guard part.duration > .zero,
-                      (try? (turn ? other ?? track : track).insertTimeRange(CMTimeRange(start: part.start - early, end: part.end), of: source, at: at - early)) != nil else { continue }
-                turn.toggle()
-                at = at + part.duration
-                map.add(book: piece.lowerBound, length: part.duration.seconds)
-            }
-        }
-        return Laid(whole: whole, map: cuts == nil ? nil : map, missing: missing, seconds: at.seconds)
+        await log.write("files joined", ["files": String(book.files.count), "missing": String(laid.unread.count), "seconds": String(Int(laid.seconds)), "expected": String(Int(book.duration)), "pauses": String(cuts?.cuts.count ?? 0)])
+        return (AVPlayerItem(asset: laid.whole), laid.map, laid.unread.map { book.files[$0].name })
     }
 
     // MARK: - Shorten long pauses
@@ -234,7 +198,7 @@ enum SleepLength: Equatable {
         // While a book opens or the change is being made this is asked again after.
         guard let book, loaded == book.id, !laying else { return }
         guard Settings.shortenPauses else {
-            if pauses != nil { layOut(without: nil, atOnce: true) }
+            if laidWithout?.cuts.isEmpty == false { layOut(without: nil, atOnce: true) }
             return
         }
         guard library.hasAudio(book) else { return }
@@ -483,6 +447,7 @@ enum SleepLength: Equatable {
         artwork = cover.map { Self.artwork(UIImage(cgImage: $0)) }
         let cuts = Settings.shortenPauses ? PauseCuts.read(library.folder(for: book.id), files: book.files) : nil
         let made = await item(for: book, without: cuts)
+        if !made.unread.isEmpty, openings.isWanted(book.id) { onUnread(book, made.unread, made.item == nil) }
         guard let item = made.item else { wish.clear(); onOpen(book); return true }
         item.audioTimePitchAlgorithm = .timeDomain
         sound = Settings.sounds.sound(for: book)
