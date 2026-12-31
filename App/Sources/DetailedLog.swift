@@ -103,12 +103,13 @@ import UIKit
         }
         freezes = Task.detached {
             // The main thread is asked to answer four times a second. A late answer means the app was too busy to.
+            // An iPhone that puts the app to sleep makes it late too, so what it did meanwhile is written with it.
+            var last = await MainActor.run { HeldUp.Answer.now() }
             while DetailedLog.on.load(ordering: .relaxed), !Task.isCancelled {
-                let asked = ContinuousClock.now
-                await MainActor.run {}
-                let waited = asked.duration(to: .now)
-                if waited > .milliseconds(500) {
-                    await log.write("froze", ["seconds": String(format: "%.2f", Double(waited.components.attoseconds) / 1e18 + Double(waited.components.seconds))])
+                let (held, answer) = await HeldUp.ask(since: last) { await MainActor.run { HeldUp.Answer.now() } }
+                last = answer
+                if held.seconds > 0.5 {
+                    await log.write("froze", ["seconds": String(format: "%.2f", held.seconds), "worked": String(format: "%.2f", held.worked), "awake": String(format: "%.2f", held.awake), "why": held.kind])
                 }
                 try? await Task.sleep(for: .milliseconds(250))
             }
