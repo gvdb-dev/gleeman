@@ -708,7 +708,11 @@ import UIKit
                 // New ones among them are added by themselves.
                 let new = await Importer(library: library, reader: AVBookReader()).new(group)
                 if new.isEmpty { refusal = ("Already in your library", "") } else if new.count < group.count { groups.append(new) }
-                if move { await Importer(library: library, reader: AVBookReader()).clearCopies(group) }
+                if move, let kept = await Importer(library: library, reader: AVBookReader()).clearCopies(group).first {
+                    // Not deleted, and the listener is told why it is still there.
+                    refuse(("Already in your library", "\u{201C}\(kept.lastPathComponent)\u{201D} is not quite the same as the copy in your library, so it was not deleted. One of the two may be damaged. To use this one, remove the book and add this file. Your place and your marks are kept."))
+                    await log.write("copy kept", ["why": "not the same"])
+                }
             } catch {
                 later.formUnion(group)
                 if noRoomLeft(error) { noRoom.formUnion(group) }

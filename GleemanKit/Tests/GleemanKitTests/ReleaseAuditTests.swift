@@ -252,6 +252,36 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: urls[0].path))
     }
 
+    /// Two files of one size with the same first and last mebibyte, and another middle: as a download that stopped half way, and the whole one.
+    private func twoAlike(in folder: URL) throws -> (one: URL, other: URL) {
+        let end = Data(repeating: 1, count: 1 << 20), one = folder.appending(path: "one.mp3"), other = folder.appending(path: "other.mp3")
+        try (end + Data(repeating: 0, count: 1000) + end).write(to: one)
+        try (end + Data(repeating: 7, count: 1000) + end).write(to: other)
+        #expect(try fingerprint(of: one) == fingerprint(of: other))
+        return (one, other)
+    }
+
+    @Test func aFileThatOnlyLooksLikeACopyIsKept() async throws {
+        let library = try Library(folder: try emptyFolder()), (one, other) = try twoAlike(in: try emptyFolder())
+        _ = try await importer(library).add(one, move: false)
+        #expect(await importer(library).clearCopies([one, other]) == [other], "and it is said which")
+        #expect(!FileManager.default.fileExists(atPath: one.path) && FileManager.default.fileExists(atPath: other.path))
+    }
+
+    /// One part of the book is here, and what is given back only looks like it.
+    @Test func aFileThatOnlyLooksLikeThePartThatIsHereIsNotTakenForIt() async throws {
+        let library = try Library(folder: try emptyFolder()), (one, other) = try twoAlike(in: try emptyFolder())
+        let last = one.deletingLastPathComponent().appending(path: "last.mp3")
+        try Data("last".utf8).write(to: last)
+        let book = try await importer(library).add(together: [one, last], move: false), home = library.folder(for: book.id)
+        try FileManager.default.removeItem(at: home.appending(path: "last.mp3"))
+        let before = try Data(contentsOf: home.appending(path: "one.mp3"))
+        let back = await importer(library).giveBack([other], move: true)
+        #expect(back.left == [other] && back.books.isEmpty && back.failed.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: other.path))
+        #expect(try Data(contentsOf: home.appending(path: "one.mp3")) == before)
+    }
+
     /// A book that is only being opened is let go of too; one that is about to make way for another is waited for, and the other stays.
     @MainActor @Test func aBookBeingOpenedCanBeLetGoOf() async {
         let openings = Openings(), a = UUID(), b = UUID()
