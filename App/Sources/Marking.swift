@@ -110,7 +110,7 @@ struct Shortcuts: AppShortcutsProvider {
 
     private func findWords(for mark: Mark, in book: Book) {
         // A linked book whose copy has been freed waits until it is on this phone again.
-        guard !book.files.isEmpty, model.library.hasAudio(book), !model.notEnglish.contains(book.id) else { return }
+        guard !book.files.isEmpty, model.library.hasAudio(book), !model.notEnglish.contains(book.id), mark.stretch <= Mark.longest else { return }
         // In a book of several files the words are looked for in the file the mark was pressed in.
         let index = book.locate(max(0, mark.pressed - 0.001)).file, offset = book.offset(ofFile: index)
         let url = model.library.folder(for: book.id).appending(path: book.files[index].name)

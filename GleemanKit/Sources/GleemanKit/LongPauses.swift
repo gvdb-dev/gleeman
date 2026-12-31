@@ -93,7 +93,9 @@ public enum LongPauses {
                                  read: @Sendable (AVAudioFile, AVAudioPCMBuffer) throws -> Void) async -> [ClosedRange<Double>]? {
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
         let format = file.processingFormat, rate = format.sampleRate, channels = Int(format.channelCount)
-        guard rate > 0, channels > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate)) else { return nil }
+        // A rate no recording has would fill the memory: such a file is left as it is.
+        guard (4_000...400_000).contains(rate) else { return [] }
+        guard channels > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate)) else { return nil }
         let length = Double(file.length) / rate, from = min(max(0, part?.lowerBound ?? 0), length)
         // Some way past the part, for a pause over its end.
         let last = part.map { min(file.length, AVAudioFramePosition(($0.upperBound + 10) * rate)) } ?? file.length

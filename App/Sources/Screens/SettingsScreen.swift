@@ -59,7 +59,7 @@ struct SettingsScreen: View {
                     ("Skip forward", AnyView(choice("Skip forward", $skipForward, lengths) { "\(Int($0)) s" }), "Hold either skip button to change chapter."),
                     ("Back and next on headphones", AnyView(choice("Back and next on headphones", $headsetSkips, [false, true]) { $0 ? "Skip" : "Change chapter" }), headsetNote),
                     ("Timeline shows", AnyView(choice("Timeline shows", $wholeBookLine, [false, true]) { $0 ? "Whole book" : "Chapter" }), nil),
-                    ("Read along button", AnyView(toggle("Read along button", $readAlongButton)), "Off, the words are still made for your marks."),
+                    ("Read along button", AnyView(toggle("Read along button", $readAlongButton)), "When off, the words are still made for your marks."),
                     ("Shorten long pauses", AnyView(toggle("Shorten long pauses", $shortenPauses).onChange(of: shortenPauses) { model.player.pausesChanged() }), "The rhythm stays. The file is not changed."),
                     ("Speed for new books", AnyView(choice("Speed for new books", $defaultSpeed, [0.8, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2]) { Words.speed($0) }), nil),
                     ("When a book ends", AnyView(choice("When a book ends", $whenBookEnds, WhenBookEnds.allCases.map(\.rawValue), short: { WhenBookEnds(saved: $0).short }) { WhenBookEnds(saved: $0).name }.onChange(of: whenBookEnds) {
@@ -100,7 +100,7 @@ struct SettingsScreen: View {
                     ("Next track on headphones makes a mark", AnyView(toggle("Next track on headphones makes a mark", $nextTrackMarks)), "Instead of going to the next chapter."),
                     ("Mark button on the lock screen", AnyView(toggle("Mark button on the lock screen", $lockScreenMark).onChange(of: lockScreenMark) {
                         Task { lockScreenMark ? await model.activity.show(why: "setting") : await model.activity.hide() }
-                    }), "Off, the lock screen shows only the system\u{2019}s player. The Action Button and headphones can still make marks."),
+                    }), "When off, the lock screen shows only the system\u{2019}s player. The Action Button and headphones can still make marks."),
                 ])
                 group("Marks go to", [("VoxCarrel", AnyView(share("chevron.right")), "By AirDrop or a file. Marks join each book\u{2019}s other highlights on your Mac.")]
                       + model.extensions.marksGoTo.flatMap { $0(model) }.map { ($0.name, $0.control, $0.note) },
@@ -317,8 +317,7 @@ struct SettingsScreen: View {
 
     /// The name is not drawn, as the row says it: VoiceOver reads it.
     private func toggle(_ name: String, _ value: Binding<Bool>) -> some View {
-        // Dark when on, never yellow: yellow means a mark.
-        Toggle(name, isOn: value).labelsHidden().tint(Color.primary.opacity(0.85))
+        Toggle(name, isOn: value).labelsHidden().toggleStyle(.plainSwitch)
     }
 
     private func choice<Value: Hashable>(_ title: String, _ value: Binding<Value>, _ options: [Value], short: ((Value) -> String)? = nil, _ name: @escaping (Value) -> String) -> some View {

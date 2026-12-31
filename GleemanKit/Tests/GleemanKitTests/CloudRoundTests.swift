@@ -59,8 +59,9 @@ final class TestDevice: Sendable {
     @discardableResult func round(open: UUID? = nil) async -> CloudRound.Outcome { await sync.round(open: open) }
 
     func add(_ title: String = "Emma", length: Double = 36_000, prints: [String] = [], id: UUID = UUID()) async -> UUID {
-        let book = Book(id: id, title: title, author: "Jane Austen", narrator: "", files: [BookFile(name: "a.m4b", duration: length, fingerprint: "")], chapters: [Chapter(title: title, start: 0)], hasCover: false)
-        await shelf.set { $0.library[book.id] = book; $0.prints[book.id] = prints }
+        var book = Book(id: id, title: title, author: "Jane Austen", narrator: "", files: [BookFile(name: "a.m4b", duration: length, fingerprint: "")], chapters: [Chapter(title: title, start: 0)], hasCover: false)
+        book.added = clock.now
+        await shelf.set { [book] in $0.library[book.id] = book; $0.prints[book.id] = prints }
         return book.id
     }
     func mark(_ note: String, in book: UUID, at place: Double = 100) async throws -> UUID {
@@ -484,16 +485,152 @@ struct CloudRoundTests {
         #expect(try await mac.notes(onMac) == ["Two"], "and not both, one under the other")
     }
 
-    @Test func forgottenMarksDoNotComeBack() async throws {
+    /// The phone forgets the book, as the app does: it was removed first, and its marks go.
+    private func forget(_ book: UUID, on device: TestDevice) async throws {
+        let all = try await device.shelf.marks.all(for: book).marks.map(\.id)
+        await device.shelf.set { $0.library[book] = nil }
+        await device.sync.forget(all)
+        try await device.shelf.marks.forget(book)
+    }
+
+    @Test func forgettingABookLeavesItsMarksOnTheOtherDevice() async throws {
         let (mac, phone, onMac, onPhone) = try await pair()
-        _ = try await mac.mark("Forget", in: onMac)
+        _ = try await mac.mark("From the Mac", in: onMac)
+        _ = try await phone.mark("From the phone", in: onPhone, at: 900)
         await rounds(mac, phone)
-        let all = try await phone.shelf.marks.marks(for: onPhone)
-        await phone.sync.forget(all.map(\.id))
-        await phone.shelf.set { $0.library[onPhone] = nil }
+        try await forget(onPhone, on: phone)
+        for _ in 0..<3 { clock.go(86_400); await rounds(phone, mac) }
+        #expect(try await mac.notes(onMac).sorted() == ["From the Mac", "From the phone"])
+        #expect(try await phone.shelf.marks.all(for: onPhone).marks.isEmpty)
+        // A change there does not bring one back here, and its words are not kept waiting on the phone.
+        let id = try #require(try await mac.shelf.marks.marks(for: onMac).first?.id)
+        try await mac.write("Changed", on: id, in: onMac)
+        await rounds(mac, phone)
+        #expect(await phone.round().waiting == 0)
+        #expect(try await mac.notes(onMac).contains("Changed"))
+    }
+
+    @Test func forgettingWhileItIsOffTakesNothingFromTheOtherLater() async throws {
+        let (mac, phone, onMac, onPhone) = try await pair()
+        _ = try await mac.mark("Stays", in: onMac)
+        await rounds(mac, phone)
+        await phone.sync.turnOff()
+        try await forget(onPhone, on: phone)
+        clock.go(7 * 86_400)
+        await phone.sync.turnOn(CloudChoice())
         await rounds(phone, mac)
-        #expect(try await mac.notes(onMac).isEmpty)
-        #expect(await cloud.all.marks.map(\.note) == [""])
+        #expect(try await mac.notes(onMac) == ["Stays"])
+    }
+
+    @Test func aForgottenBookAddedAgainHasTheMarksThatAreInICloud() async throws {
+        let (mac, phone, onMac, onPhone) = try await pair()
+        _ = try await mac.mark("From the Mac", in: onMac)
+        _ = try await phone.mark("From the phone", in: onPhone, at: 900)
+        await rounds(mac, phone)
+        try await forget(onPhone, on: phone)
+        await rounds(phone, mac)
+        phone.restart()
+        clock.go(86_400)
+        let again = await phone.add(), now = clock.now
+        await phone.shelf.set { $0.library[again]?.added = now }
+        await rounds(phone, mac)
+        #expect(try await phone.notes(again).sorted() == ["From the Mac", "From the phone"])
+        #expect(try await mac.notes(onMac).count == 2)
+        let saves = await cloud.saves
+        await rounds(phone, mac)
+        #expect(await cloud.saves == saves, "and then it is quiet")
+    }
+
+    @Test func forgottenMarksStayAwayAfterICloudIsEmptiedAndTurnedOnAgain() async throws {
+        let (mac, phone, onMac, onPhone) = try await pair()
+        _ = try await mac.mark("Forgotten", in: onMac)
+        await rounds(mac, phone)
+        let other = await phone.add("Another book", length: 9_000)
+        try await forget(onPhone, on: phone)
+        try await mac.sync.removeFromCloud()
+        await phone.round()
+        clock.go(3 * 86_400)
+        await phone.sync.turnOn(CloudChoice())
+        await phone.round()
+        clock.go(3 * 86_400)
+        await mac.sync.turnOn(CloudChoice())
+        await rounds(mac, phone)
+        #expect(await phone.round().waiting == 0)
+        #expect(try await phone.notes(other).isEmpty)
+        #expect(try await mac.notes(onMac) == ["Forgotten"])
+    }
+
+    @Test func aMarkThatCouldNotBeDeletedGoesOutOnceItsBookIsAddedAgain() async throws {
+        let (mac, phone, onMac, onPhone) = try await pair()
+        await rounds(mac, phone)
+        // Never sent, and its file could not be deleted.
+        let id = try await phone.mark("Still here", in: onPhone)
+        await phone.shelf.set { $0.library[onPhone] = nil }
+        await phone.sync.forget([id])
+        clock.go(60)
+        _ = await phone.add(id: onPhone)
+        let now = clock.now
+        await phone.shelf.set { $0.library[onPhone]?.added = now }
+        await rounds(phone, mac)
+        #expect(try await mac.notes(onMac) == ["Still here"])
+    }
+
+    @Test func onlyMarksThatAreInICloudAreSaidToStayThere() async throws {
+        let (mac, phone, _, onPhone) = try await pair()
+        await rounds(mac, phone)
+        let sent = try await phone.mark("Sent", in: onPhone)
+        await phone.round()
+        let not = try await phone.mark("Not yet", in: onPhone, at: 900)
+        #expect(await phone.sync.inCloud([sent, not]) == 1)
+        await phone.sync.turnOn(CloudChoice(places: true, marks: false))
+        #expect(await phone.sync.inCloud([sent, not]) == 0, "they would not come back")
+        await phone.sync.turnOn(CloudChoice())
+        try await phone.sync.removeFromCloud()
+        #expect(await phone.sync.inCloud([sent, not]) == 0)
+    }
+
+    @Test func aSecondCopyThatWasThereAllAlongDoesNotTakeForgottenMarks() async throws {
+        let (mac, phone, onMac, onPhone) = try await pair()
+        _ = try await mac.mark("Forgotten", in: onMac)
+        await rounds(mac, phone)
+        try await forget(onPhone, on: phone)
+        let other = await phone.add(), before = clock.now.addingTimeInterval(-86_400)
+        await phone.shelf.set { $0.library[other]?.added = before }
+        await rounds(phone, mac)
+        #expect(try await phone.notes(other).isEmpty)
+    }
+
+    @Test func aMarkRefusedOnceIsTriedAgainADayLater() async throws {
+        let (mac, phone, onMac, onPhone) = try await pair()
+        await rounds(mac, phone)
+        let id = try await mac.mark("Refused once", in: onMac)
+        await cloud.set { $0.refuses = [id] }
+        #expect(await mac.round().refused == 1)
+        await cloud.set { $0.refuses = [] }
+        await rounds(mac, phone)
+        #expect(try await phone.notes(onPhone).isEmpty, "not at every round")
+        clock.go(86_401)
+        await rounds(mac, phone)
+        #expect(try await phone.notes(onPhone) == ["Refused once"])
+    }
+
+    @Test func playingAMarkThatIsBinnedElsewhereLeavesItInTheBin() async throws {
+        let (mac, phone, onMac, onPhone) = try await pair(), id = try await mac.mark("Binned", in: onMac)
+        await rounds(mac, phone)
+        try await mac.shelf.marks.bin(id, in: onMac, at: clock.now)
+        await mac.round()
+        clock.go(300)
+        try await phone.shelf.marks.looked(at: id, in: onPhone)
+        await rounds(phone, mac)
+        #expect(try await mac.shelf.marks.binned(for: onMac).count == 1)
+        #expect(try await phone.notes(onPhone).isEmpty)
+    }
+
+    @Test func aSwitchThatIsChangedDoesNotSayTheOtherAppIsOff() async throws {
+        let (mac, phone, _, _) = try await pair()
+        await rounds(mac, phone)
+        await phone.sync.turnOn(CloudChoice(places: true, marks: false))
+        guard case .inStep = await phone.sync.state else { Issue.record("said \(await phone.sync.state)"); return }
     }
 
     @Test func joinedPartsSendTheirNewTimes() async throws {

@@ -57,7 +57,7 @@ struct SendMapSheet: View {
 
     private func choice(_ title: String, _ count: String?, _ on: Binding<Bool>) -> some View {
         Toggle(isOn: count == nil ? .constant(false) : on) { words(title, count ?? (ready == nil ? " " : "None yet")) }
-            .tint(Color.primary.opacity(0.85)).disabled(count == nil).padding(.vertical, 11)
+            .toggleStyle(.plainSwitch).disabled(count == nil).padding(.vertical, 11)
     }
 
     private func prepare() async {

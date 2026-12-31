@@ -7,12 +7,14 @@ public struct BookTitle: Sendable {
     /// The numbers in it, also those in brackets: "(1 of 5)" is not "(2 of 5)".
     public let numbers: [String]
 
-    public init(_ title: String) {
+    public init(_ full: String) {
+        // A title out of a file can be any length, and looking for brackets takes long in a very long one.
+        let title = String(full.prefix(300))
         whole = Self.key(title)
         // Looked for in plain text first: most titles have neither, and a library has thousands.
         let isLong = title.contains { ":;-–".contains($0) }
         main = isLong ? Self.key(title.firstRange(of: #/[:;]| [-–] /#).map { String(title[..<$0.lowerBound]) } ?? title) : whole
-        numbers = Self.words(title).filter { $0.allSatisfy(\.isNumber) }
+        numbers = Self.words(full).filter { $0.allSatisfy(\.isNumber) }
     }
 
     /// A subtitle can be missing on one side. With two different ones they are two books.

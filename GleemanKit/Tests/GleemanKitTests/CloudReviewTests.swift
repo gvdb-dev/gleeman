@@ -60,7 +60,7 @@ struct CloudReviewTests {
         #expect(starts.0 == starts.1, "times \(starts)")
     }
 
-    @Test func forgottenWhileARoundIsSavingStillGoesFromICloud() async throws {
+    @Test func forgottenWhileARoundIsSavingStaysOnTheOther() async throws {
         let mac = try TestDevice("mac", cloud, clock), phone = try TestDevice("phone", cloud, clock)
         let onMac = await mac.add(), onPhone = await phone.add()
         for device in [mac, phone] { await device.sync.turnOn(CloudChoice()) }
@@ -74,11 +74,11 @@ struct CloudReviewTests {
         try await phone.shelf.marks.forget(onPhone)
         await phone.shelf.set { $0.library[onPhone] = nil }
         await rounds(phone, mac)
-        #expect(await cloud.all.marks.map(\.note) == [""], "its words are still in iCloud")
-        #expect(try await mac.notes(onMac).isEmpty, "and it is still on the Mac")
+        #expect(try await mac.notes(onMac) == ["Private, and more"])
+        #expect(try await phone.shelf.marks.all(for: onPhone).marks.isEmpty)
     }
 
-    @Test func forgottenAfterALostAnswerStillGoesFromICloud() async throws {
+    @Test func forgottenAfterALostAnswerStaysOnTheOther() async throws {
         let mac = try TestDevice("mac", cloud, clock), phone = try TestDevice("phone", cloud, clock)
         let onMac = await mac.add(), onPhone = await phone.add()
         for device in [mac, phone] { await device.sync.turnOn(CloudChoice()) }
@@ -91,8 +91,8 @@ struct CloudReviewTests {
         try await phone.shelf.marks.forget(onPhone)
         await phone.shelf.set { $0.library[onPhone] = nil }
         await rounds(phone, mac)
-        #expect(await cloud.all.marks.map(\.note) == [""], "its words are still in iCloud")
-        #expect(try await mac.notes(onMac).isEmpty, "and it is on the Mac")
+        #expect(try await mac.notes(onMac) == ["Private"])
+        #expect(try await phone.shelf.marks.all(for: onPhone).marks.isEmpty)
     }
 
     @Test func playAfterARestIsRememberedWhenTheAppIsEnded() async throws {

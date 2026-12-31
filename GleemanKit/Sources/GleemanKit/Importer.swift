@@ -200,6 +200,8 @@ public struct Importer: Sendable {
     public func fill(_ id: UUID, size: Int64, modified: Date?) async throws -> Book {
         guard let book = await library.book(id), !book.files.isEmpty else { throw ImportError.notAudio }
         let folder = library.folder(for: id)
+        // The same file as before keeps the pauses that were found in it.
+        if modified == nil || book.link?.size != size || book.link?.modified != modified { PauseCuts.forget(folder) }
         do {
             var founds: [Found] = []
             for file in book.files {

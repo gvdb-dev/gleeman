@@ -54,6 +54,8 @@ struct SettingsSection {
 
     /// Whether the bin may be emptied by itself now. Every one has to say yes.
     var mayEmptyBin: [(Model) async -> Bool] = []
+    /// How many of a removed book's marks are in iCloud. They stay there when it is forgotten here, and the question says so.
+    var marksInCloud: ([UUID]) async -> Int = { _ in 0 }
     /// Called before the marks of a removed book are deleted for good, with the id of each, for anything that keeps them elsewhere too.
     var onForget: [(Model, [UUID]) async -> Void] = []
     /// Told when the listener goes back to the beginning of a book, to hear it again.

@@ -261,7 +261,7 @@ enum SleepLength: Equatable {
         guard let found, !laying, !preparing, let book, loaded == book.id,
               found.isWanted(over: ready?.cuts ?? laidWithout, at: place, of: book.duration, playing: isPlaying) else { return }
         dropLayout()
-        layOut(without: found, atOnce: !isPlaying)
+        layOut(without: found, atOnce: false)
     }
 
     private func takeFound() {
@@ -276,14 +276,13 @@ enum SleepLength: Equatable {
         pausesSearched = found?.share(of: book.duration)
         let folder = library.folder(for: book.id)
         finding = Task(priority: .utility) { [weak self] in
-            var saved = ContinuousClock.now, read = true
+            var saved = ContinuousClock.now, missed = 0
             // From a little before the place, as Play and the skips go back.
             while let self, !Task.isCancelled, let part = found?.next(from: max(0, place - 90), in: book.files) {
                 let some = await Self.pauses(of: book, in: folder, part.file, part.range)
                 guard !Task.isCancelled else { return }
-                read = some != nil
-                guard let some else { break }
-                found?.add(some, searched: part.range)
+                // One file that cannot be read is no reason to leave the others.
+                if let some { found?.add(some, searched: part.range) } else { found?.pass(over: part.range); missed += 1 }
                 pausesSearched = found?.share(of: book.duration)
                 takeFound()
                 guard let found, ContinuousClock.now - saved > .seconds(60) || found.isWhole(book.duration) else { continue }
@@ -293,7 +292,7 @@ enum SleepLength: Equatable {
             }
             guard let self, !Task.isCancelled else { return }
             pausesSearched = nil
-            if !read { await log.write("pauses", ["found": "file not read"]) }
+            if missed > 0 { await log.write("pauses", ["found": "file not read", "parts": String(missed)]) }
         }
     }
 
@@ -305,6 +304,7 @@ enum SleepLength: Equatable {
     @concurrent private nonisolated static func keep(_ cuts: PauseCuts, _ folder: URL) async { try? cuts.write(folder) }
 
     /// Lays the open book out again, with its long pauses shortened or as they were, ready to go on from the same place.
+    /// Unless it is `atOnce`, one that plays by the time it is ready changes over in a pause.
     private func layOut(without cuts: PauseCuts?, atOnce: Bool) {
         guard let book else { return }
         layTurn += 1
@@ -325,6 +325,8 @@ enum SleepLength: Equatable {
             // At the start of a pause with room for it. Of a book that has none so long, any of them.
             let long = cuts.cuts.filter { $0.upperBound - $0.lowerBound > 0.4 }
             let times = (long.isEmpty ? cuts.cuts : long).map { NSValue(time: CMTime(seconds: pauses?.played($0.lowerBound) ?? $0.lowerBound, preferredTimescale: 600)) }
+            // The player will not take an empty list.
+            guard !times.isEmpty else { return changeOver() }
             waiting = player.addBoundaryTimeObserver(forTimes: times, queue: .main) { [weak self] in
                 MainActor.assumeIsolated { self?.changeOver() }
             }
@@ -334,13 +336,19 @@ enum SleepLength: Equatable {
     /// Takes the layout that is ready, at the place the book is at.
     private func changeOver() {
         guard let (item, map, cuts) = ready, let book, loaded == book.id, !laying else { return }
-        let here = moving == nil ? placeNow : place
+        let here = moving == nil ? placeNow : place, chapterBefore = chapter
+        // The chapter ended since the last look at the place: the timer stops here, and the change is made as it does.
+        if isPlaying, moving == nil, sleepLength == .chapterEnd, chapterIndex(at: here, in: book.chapters) != chapterBefore {
+            place = here
+            return stopForSleep()
+        }
         dropLayout()
         let turn = layTurn
         laying = true
         place = here
         pauses = map
         laidWithout = cuts
+        if chapter != chapterBefore { showNowPlaying() }
         // The new one is silent until it is at its place, or its start would be heard.
         player.rate = 0
         player.replaceCurrentItem(with: item)

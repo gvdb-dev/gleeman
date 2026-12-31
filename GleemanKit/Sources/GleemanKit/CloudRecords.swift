@@ -134,6 +134,8 @@ public struct CloudMark: Codable, Equatable, Sendable, Identifiable {
     /// Asked of everything that comes from iCloud, and of what goes there: the others would leave it.
     public func soundness(_ now: Date) -> CloudSound {
         guard CloudLimit.isLength(homeLength), home.utf8.count <= 200, [start, end, pressed].allSatisfy({ CloudLimit.isPlace($0, in: homeLength) }), end >= start,
+              // The app looks for its words in all of the sound between these.
+              max(end, pressed) - min(start, pressed) <= Mark.longest,
               text.utf16.count <= 100_000, note.utf16.count <= 200_000, emptied == nil || binned != nil else { return .bad }
         return CloudLimit.sound([made, changed, binned, emptied], now)
     }

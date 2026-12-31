@@ -21,6 +21,36 @@ import Testing
         found.count == wanted.count && zip(found, wanted).allSatisfy { abs($0.lowerBound - $1.lowerBound) < 0.03 && abs($0.upperBound - $1.upperBound) < 0.03 }
     }
 
+    @Test func aFileThatCannotBeReadIsPassedOverForNowOnly() throws {
+        let files = ["1.mp3", "2.mp3", "3.mp3"].map { BookFile(name: $0, duration: 100, fingerprint: $0) }, folder = try emptyFolder()
+        var cuts = PauseCuts(files: files, cuts: [], searched: [])
+        cuts.add([10...11], searched: 0...100)
+        cuts.pass(over: 100...200)
+        #expect(cuts.next(from: 50, in: files)?.file == 2)
+        cuts.add([], searched: 200...300)
+        #expect(cuts.next(from: 50, in: files) == nil && cuts.isWhole(300))
+        try cuts.write(folder)
+        let kept = try #require(PauseCuts.read(folder, files: files))
+        #expect(kept.next(from: 0, in: files)?.file == 1, "tried again another time")
+        #expect(kept.cuts == [10...11])
+    }
+
+    @Test func aFileWithAnAbsurdSampleRateIsLeftAlone() async throws {
+        let url = try emptyFolder().appending(path: "odd.wav"), rate = 192_000.0
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)), buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 19_200))
+        buffer.frameLength = 19_200
+        do { try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer) }
+        // The header says another rate than the one it was written with.
+        func bytes(_ rate: UInt32) -> Data { withUnsafeBytes(of: rate.littleEndian) { Data($0) } }
+        var data = try Data(contentsOf: url)
+        data.replaceSubrange(try #require(data.range(of: bytes(192_000))), with: bytes(1_000_000))
+        try data.write(to: url)
+        try #require(try AVAudioFile(forReading: url).processingFormat.sampleRate == 1_000_000)
+        let read = Mutex(false)
+        #expect(await LongPauses.cuts(in: url, offset: 0, rest: { _ in }) { try $0.read(into: $1); read.withLock { $0 = true } } == [])
+        #expect(!read.withLock { $0 })
+    }
+
     @Test func aLongSilenceIsFoundWhereItIs() {
         let found = LongPauses.find(in: sound([(4, -20), (1.5, -70), (4, -20), (0.3, -70), (4, -20)]), rate: rate, offset: 100)
         #expect(close(found, [104...105.5]))

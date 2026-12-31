@@ -398,7 +398,7 @@ struct MarksScreen: View {
     /// Playing a mark is looking at it: its new dot goes.
     private func seen(_ mark: Mark, in book: Book) async {
         guard !mark.reviewed else { return }
-        try? await model.marks.update(mark.id, in: book.id) { $0.reviewed = true }
+        try? await model.marks.looked(at: mark.id, in: book.id)
         await load(book)
     }
 

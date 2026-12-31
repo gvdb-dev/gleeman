@@ -68,11 +68,12 @@ public struct RemovedBook: Codable, Equatable, Identifiable, Sendable {
         return all.prefix(1).uppercased() + all.dropFirst()
     }
 
-    /// What goes when it is forgotten. It names only what there is.
-    public func lost(notes: Bool) -> String {
+    /// What goes when it is forgotten. It names only what there is. `inCloud` is how many of its marks stay in iCloud.
+    public func lost(notes: Bool, inCloud: Int = 0) -> String {
         let all = [hasMap ? "its book map" : nil, notes ? "your notes" : nil, marks == 0 ? nil : marks == 1 ? "1 mark" : "\(marks) marks", "your place", "its listening log"]
         let words = MapGoing.list(all) ?? ""
         return words.prefix(1).uppercased() + words.dropFirst() + " are deleted from this iPhone. This cannot be undone."
+            + (inCloud == 0 ? "" : " Marks already in iCloud stay there, and come back if you add the book again.")
     }
 }
 

@@ -244,6 +244,9 @@ struct RemovedBooksTests {
         }
         #expect(lost(true, 14, true) == "Its book map, your notes, 14 marks, your place and its listening log are deleted from this iPhone. This cannot be undone.")
         #expect(lost(false, 1, false) == "1 mark, your place and its listening log are deleted from this iPhone. This cannot be undone.")
+        var kept = RemovedBook(book: b, removed: day(12, 4), place: 1, hasMap: false); kept.marks = 2
+        #expect(kept.lost(notes: false, inCloud: 2) == "2 marks, your place and its listening log are deleted from this iPhone. This cannot be undone. Marks already in iCloud stay there, and come back if you add the book again.")
+        #expect(!kept.lost(notes: false, inCloud: 0).contains("iCloud"))
         #expect(lost(true, 0, false) == "Its book map, your place and its listening log are deleted from this iPhone. This cannot be undone.")
     }
 

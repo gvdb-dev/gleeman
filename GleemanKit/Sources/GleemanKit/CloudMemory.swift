@@ -14,7 +14,7 @@ struct CloudMemory: Codable, Equatable, Sendable {
         var tag: Data?
         /// What was sent since without hearing back. Any of them can have arrived.
         var tried: [CloudBase] = []
-        /// The state iCloud would not take. Not sent again until it changes.
+        /// The state iCloud would not take. Not sent again until it changes, or a day has gone by.
         var never: String?
         var book: UUID?
     }
@@ -29,9 +29,9 @@ struct CloudMemory: Codable, Equatable, Sendable {
     var offers = CloudOffers()
     /// When each book's marks were last written, for those where all of it was dealt with.
     var stamps: [UUID: Date] = [:]
-    /// Marks of a book the listener had forgotten, and when.
+    /// Marks of a book the listener had forgotten, and when. They stay in iCloud and do not come here, unless the book is added again.
     var forgotten: [UUID: Date] = [:]
-    /// When something could not be read. The whole is asked for again a day later.
+    /// When something could not be read, or was refused. The whole is asked for again a day later.
     var unread: Date?
 }
 

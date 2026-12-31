@@ -2,6 +2,12 @@ import Foundation
 
 /// What is said of being in step through iCloud. AudioBar says the same.
 public enum CloudWords {
+    #if os(macOS)
+    static let settings = "System Settings"
+    #else
+    static let settings = "the Settings app"
+    #endif
+
     /// `here` is this app, `there` the other one.
     public static func line(_ state: CloudRound.State, here: String, there: String, now: Date) -> String {
         func at(_ last: Date) -> String {
@@ -17,10 +23,10 @@ public enum CloudWords {
         case .trouble(let trouble, let last):
             let since = last.map { " " + at($0) } ?? ""
             switch trouble {
-            case .signedOut: return "Sign in to iCloud in Settings. Your place and marks are safe here."
+            case .signedOut: return "You\u{2019}re signed out of iCloud. Sign in with \(settings). Your place and marks are safe here."
             case .full: return "Your iCloud storage is full. New places and marks wait here until there is room."
             case .newer: return "A newer version on another device made what is in iCloud. Update \(here) to stay in step. Nothing here is lost."
-            case .away, .reset, .oldToken, .removed, .otherAccount: return "Out of reach just now." + since
+            case .away, .reset, .oldToken, .removed, .otherAccount: return "iCloud is out of reach just now. Nothing here is lost." + since
             case .wait, .other: return "iCloud is busy just now. \(here) tries again by itself." + since
             }
         }
@@ -30,7 +36,7 @@ public enum CloudWords {
     public static func line(notRemoved trouble: CloudTrouble) -> String {
         switch trouble {
         case .otherAccount: "That is in another Apple account. Sign in to that one to remove it."
-        case .signedOut: "Sign in to iCloud in Settings first. Nothing was removed."
+        case .signedOut: "You\u{2019}re signed out of iCloud. Sign in with \(settings) first. Nothing was removed."
         case .away: "iCloud is out of reach, so nothing was removed. Try again later."
         default: "iCloud couldn\u{2019}t remove it just now. Try again later."
         }

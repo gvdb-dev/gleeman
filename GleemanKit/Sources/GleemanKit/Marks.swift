@@ -1,5 +1,12 @@
 import Foundation
 
+extension Mark {
+    /// The longest stretch a mark can have, in seconds. They are a minute or two, and all of the sound in one is read for its words.
+    public static let longest = 3_600.0
+    /// From its start or the press, whichever is first, to its end or the press.
+    public var stretch: Double { max(end, pressed) - min(start, pressed) }
+}
+
 public enum TextSource: String, Codable, Sendable {
     /// No words yet, or none to be had.
     case none
@@ -103,7 +110,9 @@ public actor MarkStore {
     /// Makes a mark of the `length` seconds before `place`. A press within five seconds of the last, on the same book, extends that mark.
     public func press(book: UUID, place: Double, at: Date, length: Double = 30) throws -> (mark: Mark, isNew: Bool) {
         var kept = try load(book)
-        if let last = lastPress, last.book == book, abs(at.timeIntervalSince(last.at)) <= 5, let index = kept.marks.firstIndex(where: { $0.id == last.mark && $0.binned == nil }) {
+        if let last = lastPress, last.book == book, abs(at.timeIntervalSince(last.at)) <= 5, let index = kept.marks.firstIndex(where: { $0.id == last.mark && $0.binned == nil }),
+           // From another part of the book it is a mark of its own, not one with all between them.
+           max(kept.marks[index].end, place) - min(kept.marks[index].start, place - length) <= 600 {
             kept.marks[index].start = min(kept.marks[index].start, max(0, place - length))
             kept.marks[index].end = max(kept.marks[index].end, place)
             kept.marks[index].pressed = place
@@ -128,6 +137,11 @@ public actor MarkStore {
         change(&kept.marks[index])
         if byListener { kept.marks[index].changed = max(Date.now, before.changed.addingTimeInterval(0.001)) }
         try save(kept, book)
+    }
+
+    /// It was played: its new dot goes. That is no change to it, so one that is in the bin on another device stays there.
+    public func looked(at id: UUID, in book: UUID) throws {
+        try update(id, in: book, byListener: false) { $0.reviewed = true }
     }
 
     public func bin(_ id: UUID, in book: UUID, at: Date) throws {

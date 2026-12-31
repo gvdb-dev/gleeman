@@ -69,6 +69,9 @@ struct CloudRecordsTests {
 
     @Test func whatCannotBeIsNotSound() {
         func bad(_ change: (inout CloudMark) -> Void) -> CloudSound { var mark = cloudMark(); change(&mark); return mark.soundness(midday) }
+        // Its sound would be read for its words, all of it.
+        #expect(bad { $0.start = 0; $0.end = $0.homeLength; $0.pressed = $0.homeLength } == .bad)
+        #expect(bad { $0.start = 0; $0.end = 10; $0.pressed = $0.homeLength } == .bad)
         #expect(bad { _ in } == .sound)
         #expect(bad { $0.start = .nan } == .bad)
         #expect(bad { $0.end = .infinity } == .bad)

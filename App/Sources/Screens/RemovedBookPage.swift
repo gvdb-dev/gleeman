@@ -9,6 +9,7 @@ struct RemovedBookPage: View {
     @Environment(\.dismiss) private var dismiss
     @State private var cast: CastLoad?
     @State private var hasNotes = false
+    @State private var inCloud = 0
     @State private var sheet: Sheet?
     @State private var forgetting = false
     @State private var scrolled = false
@@ -92,13 +93,14 @@ struct RemovedBookPage: View {
         var gone = gone
         // Something can have been added to the map since.
         gone.hasMap = gone.hasMap || cast?.words != nil
-        return gone.lost(notes: hasNotes)
+        return gone.lost(notes: hasNotes, inCloud: inCloud)
     }
 
     private func read(_ book: Book) async {
         let records = await Comeback.records(model, book), marks = (try? await model.marks.marks(for: id)) ?? []
         let url = model.library.map(for: id)
         cast = await CastLoad.load(MapDoor(book, in: model.library), listened: records.listened, place: records.place, marks: marks, showCast: book.showCast, passages: false)
+        inCloud = await model.extensions.marksInCloud(marks.map(\.id))
         hasNotes = await Task.detached { !CastEdits.read(url).notes.isEmpty }.value
     }
 }

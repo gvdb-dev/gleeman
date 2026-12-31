@@ -10,6 +10,11 @@ public struct PauseCuts: Codable, Equatable, Sendable {
     public private(set) var cuts: [ClosedRange<Double>]
     /// The parts of the book looked through so far, in order. Nil for the whole of it.
     private var searched: [ClosedRange<Double>]?
+    /// Parts that could not be read. Not kept with the rest: they are asked for again the next time the book is opened.
+    private var passed: [ClosedRange<Double>] = []
+    private enum CodingKeys: CodingKey { case version, files, cuts, searched }
+    /// What does not have to be looked through now.
+    private var done: [ClosedRange<Double>]? { searched.map { passed.isEmpty ? $0 : Self.joined($0 + passed, touching: 0.05) } }
 
     public init(files: [BookFile], cuts: [ClosedRange<Double>], searched: [ClosedRange<Double>]? = nil) {
         self.files = files.map(\.fingerprint)
@@ -34,15 +39,18 @@ public struct PauseCuts: Codable, Equatable, Sendable {
         searched = searched.map { Self.joined($0 + [part], touching: 0.05) }
     }
 
+    /// A part that could not be read: the search goes on after it.
+    public mutating func pass(over part: ClosedRange<Double>) { passed.append(part) }
+
     /// How many seconds from a place on have been looked through without a break.
     public func ahead(of place: Double) -> Double {
-        guard let searched else { return .infinity }
-        return searched.first { $0.lowerBound <= place + 0.05 && $0.upperBound > place }.map { $0.upperBound - place } ?? 0
+        guard let done else { return .infinity }
+        return done.first { $0.lowerBound <= place + 0.05 && $0.upperBound > place }.map { $0.upperBound - place } ?? 0
     }
 
     public func share(of duration: Double) -> Double {
-        guard let searched, duration > 0 else { return 1 }
-        return min(1, searched.reduce(0) { $0 + $1.upperBound - $1.lowerBound } / duration)
+        guard let done, duration > 0 else { return 1 }
+        return min(1, done.reduce(0) { $0 + $1.upperBound - $1.lowerBound } / duration)
     }
 
     public func isWhole(_ duration: Double) -> Bool { searched == nil || ahead(of: 0) >= duration - 0.1 }
@@ -50,7 +58,7 @@ public struct PauseCuts: Codable, Equatable, Sendable {
     /// The part to look through next, ten minutes or what is left of a file: from the place on to the end of the book, then from its start.
     /// An MP3 is looked through whole, as only that shows whether it is damaged. Nil when all is done.
     public func next(from place: Double, in files: [BookFile]) -> (file: Int, range: ClosedRange<Double>)? {
-        guard let searched else { return nil }
+        guard let done else { return nil }
         let duration = files.reduce(0) { $0 + $1.duration }
         for start in [min(max(0, place), duration), 0] {
             let at = start + ahead(of: start)
@@ -60,7 +68,7 @@ public struct PauseCuts: Codable, Equatable, Sendable {
                 let ends = begins + file.duration
                 if at < ends - 0.1 {
                     if (file.name as NSString).pathExtension.lowercased() == "mp3" { return (index, begins...ends) }
-                    let from = max(at, begins), until = min(ends, searched.first { $0.lowerBound > from }?.lowerBound ?? ends)
+                    let from = max(at, begins), until = min(ends, done.first { $0.lowerBound > from }?.lowerBound ?? ends)
                     return (index, from...min(until, from + 600))
                 }
                 begins = ends
@@ -83,6 +91,9 @@ public struct PauseCuts: Codable, Equatable, Sendable {
               kept.version == now, kept.files == files.map(\.fingerprint) else { return nil }
         return kept
     }
+
+    /// Before a book's files are replaced. The stand-in for the fingerprint of a linked or a server's file is only its name, and stays the same.
+    public static func forget(_ folder: URL) { try? FileManager.default.removeItem(at: folder.appending(path: fileName)) }
 
     public func write(_ folder: URL) throws { try JSONEncoder().encode(self).write(to: folder.appending(path: Self.fileName), options: .atomic) }
 
