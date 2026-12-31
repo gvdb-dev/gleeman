@@ -256,7 +256,7 @@ enum SleepLength: Equatable {
     @concurrent private nonisolated static func cuts(of book: Book, in folder: URL) async -> PauseCuts? {
         var all: [ClosedRange<Double>] = []
         for (index, file) in book.files.enumerated() {
-            guard let some = LongPauses.cuts(in: folder.appending(path: file.name), offset: book.offset(ofFile: index)) else { return nil }
+            guard let some = await LongPauses.cuts(in: folder.appending(path: file.name), offset: book.offset(ofFile: index)) else { return nil }
             all += some
         }
         let cuts = PauseCuts(files: book.files, cuts: all)

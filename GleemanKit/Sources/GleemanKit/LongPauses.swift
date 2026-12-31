@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 
 /// "Shorten long pauses": which silences are long, and what of each is left out. The rhythm stays: a longer pause is still the longer one.
@@ -24,9 +25,9 @@ public enum LongPauses {
         samples.withUnsafeBufferPointer { all in
             var at = 0
             while at + size <= all.count {
-                var sum: Float = 0
-                for i in at..<at + size { sum += all[i] * all[i] }
-                levels.append(10 * log10(max(sum / Float(size), 1e-12)))
+                var power: Float = 0
+                vDSP_measqv(all.baseAddress! + at, 1, &power, vDSP_Length(size))
+                levels.append(10 * log10(max(power, 1e-12)))
                 at += size
             }
         }
@@ -52,16 +53,21 @@ public enum LongPauses {
     /// What is left out of a whole file, in book seconds. `offset` is where the file begins. It is read once from its start, a minute at a time.
     /// Nothing for a damaged one: what comes after the damage is read as if it were earlier, so a word could be cut.
     /// Nil when it could not be opened, or this was stopped.
-    public static func cuts(in url: URL, offset: Double, piece: Double = 60) -> [ClosedRange<Double>]? {
-        cuts(in: url, offset: offset, piece: piece) { try $0.read(into: $1, frameCount: AVAudioFrameCount(min(Int64($1.frameCapacity), $0.length - $0.framePosition))) }
+    /// It works a fifth of the time and rests the others: iOS closes an app that is busy for most of a minute while the phone is locked.
+    @concurrent public static func cuts(in url: URL, offset: Double, piece: Double = 60) async -> [ClosedRange<Double>]? {
+        await cuts(in: url, offset: offset, piece: piece, rest: { try await Task.sleep(for: $0) }) {
+            try $0.read(into: $1, frameCount: AVAudioFrameCount(min(Int64($1.frameCapacity), $0.length - $0.framePosition)))
+        }
     }
 
-    static func cuts(in url: URL, offset: Double, piece: Double = 60, read: (AVAudioFile, AVAudioPCMBuffer) throws -> Void) -> [ClosedRange<Double>]? {
+    @concurrent static func cuts(in url: URL, offset: Double, piece: Double = 60, rest: @Sendable (Duration) async throws -> Void,
+                                 read: @Sendable (AVAudioFile, AVAudioPCMBuffer) throws -> Void) async -> [ClosedRange<Double>]? {
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
         let format = file.processingFormat, rate = format.sampleRate, channels = Int(format.channelCount)
         guard rate > 0, channels > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(rate)) else { return nil }
         var samples: [Float] = [], begins = 0, out: [ClosedRange<Double>] = [], ended = false
         while !Task.isCancelled {
+            let began = ContinuousClock.now
             // The last pause of the minute before may go on, so it is still in `samples`.
             let wanted = samples.count + Int(piece * rate)
             while !ended, samples.count < wanted, file.framePosition < file.length {
@@ -72,11 +78,10 @@ public enum LongPauses {
                     return []
                 }
                 let count = Int(buffer.frameLength)
-                for i in 0..<count {
-                    var sum: Float = 0
-                    for channel in 0..<channels { sum += data[channel][i] }
-                    samples.append(sum / Float(channels))
-                }
+                for channel in 1..<max(channels, 2) where channel < channels { vDSP_vadd(data[0], 1, data[channel], 1, data[0], 1, vDSP_Length(count)) }
+                var share = 1 / Float(channels)
+                vDSP_vsmul(data[0], 1, &share, data[0], 1, vDSP_Length(count))
+                samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: count))
             }
             let over = ended || file.framePosition >= file.length, end = Double(begins + samples.count) / rate
             var pauses = find(in: samples, rate: rate, offset: Double(begins) / rate)
@@ -91,6 +96,7 @@ public enum LongPauses {
             if over { return out }
             samples.removeFirst(next - begins)
             begins = next
+            guard (try? await rest((ContinuousClock.now - began) * 4)) != nil else { return nil }
         }
         return nil
     }

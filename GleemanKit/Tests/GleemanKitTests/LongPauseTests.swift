@@ -1,4 +1,5 @@
 import AVFoundation
+import Synchronization
 import Testing
 @testable import GleemanKit
 
@@ -77,28 +78,44 @@ import Testing
     }
 
     /// Read in pieces of ten seconds, with a pause over the join of two: it is found once, and whole.
-    @Test func aFileReadInPiecesIsAsOneReadWhole() throws {
+    @Test func aFileReadInPiecesIsAsOneReadWhole() async throws {
         let url = try file(sound([(4, -20), (1.5, -70), (3.8, -20), (1.6, -70), (18, -20), (2, -70), (5, -20), (1, -70)]))
         defer { try? FileManager.default.removeItem(at: url) }
-        let whole = try #require(LongPauses.cuts(in: url, offset: 500, piece: 100)), pieces = try #require(LongPauses.cuts(in: url, offset: 500, piece: 10))
+        let whole = try #require(await LongPauses.cuts(in: url, offset: 500, piece: 100)), pieces = try #require(await LongPauses.cuts(in: url, offset: 500, piece: 10))
         #expect(whole.count == 4 && close(pieces, whole))
         #expect(whole[0].lowerBound > 504 && whole[0].upperBound < 505.5)
     }
 
     /// What is after a damaged spot is read as if it were earlier, so a cut there could take a word. Nothing is left out, and that is an answer.
-    @Test func aDamagedFileIsLeftAsItIs() throws {
+    @Test func aDamagedFileIsLeftAsItIs() async throws {
         let url = try file(sound([(4, -20), (2, -70), (18, -20), (2, -70), (5, -20)]))
         defer { try? FileManager.default.removeItem(at: url) }
-        #expect(LongPauses.cuts(in: url, offset: 0)?.count == 2)
+        #expect(await LongPauses.cuts(in: url, offset: 0)?.count == 2)
         let handle = try FileHandle(forWritingTo: url)
         try handle.truncate(atOffset: handle.seekToEnd() * 2 / 3)
         try handle.close()
-        let cuts = LongPauses.cuts(in: url, offset: 0, read: { _, _ in throw CocoaError(.fileReadCorruptFile) })
+        let cuts = await LongPauses.cuts(in: url, offset: 0, rest: { _ in }, read: { _, _ in throw CocoaError(.fileReadCorruptFile) })
         #expect(cuts == [])
     }
 
-    @Test func aFileThatCannotBeReadHasNoAnswer() {
-        #expect(LongPauses.cuts(in: URL(filePath: "/nowhere.m4a"), offset: 0) == nil)
+    /// iOS closes an app that is busy for most of a minute while the phone is locked, so it rests four times as long as it works.
+    @Test func itRestsBetweenMinutes() async throws {
+        let url = try file(sound([(4, -20), (1.5, -70), (54.5, -20)]))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let rests = Mutex<[Duration]>([])
+        let cuts = await LongPauses.cuts(in: url, offset: 0, piece: 10, rest: { rest in rests.withLock { $0.append(rest) } }, read: {
+            Thread.sleep(forTimeInterval: 0.002)
+            try $0.read(into: $1, frameCount: AVAudioFrameCount(min(Int64($1.frameCapacity), $0.length - $0.framePosition)))
+        })
+        #expect(cuts?.count == 1)
+        // Ten reads to a piece, so at least 20 ms of work before each rest.
+        #expect(rests.withLock { $0 }.count == 5 && rests.withLock { $0 }.allSatisfy { $0 >= .milliseconds(80) })
+        // Stopped while it rests, it ends without an answer.
+        #expect(await LongPauses.cuts(in: url, offset: 0, piece: 10, rest: { _ in throw CancellationError() }, read: { try $0.read(into: $1) }) == nil)
+    }
+
+    @Test func aFileThatCannotBeReadHasNoAnswer() async {
+        #expect(await LongPauses.cuts(in: URL(filePath: "/nowhere.m4a"), offset: 0) == nil)
     }
 }
 
