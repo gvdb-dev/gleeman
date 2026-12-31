@@ -86,6 +86,17 @@ import Testing
         #expect(whole[0].lowerBound > 504 && whole[0].upperBound < 505.5)
     }
 
+    /// Only a part of a file is searched. A pause belongs to the part it begins in, and one over the end of a part is found whole by it.
+    @Test func aPartOfAFileIsSearchedByItself() async throws {
+        let url = try file(sound([(4, -20), (1.5, -70), (13.5, -20), (2, -70), (18, -20), (2, -70), (5, -20)]))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let whole = try #require(await LongPauses.cuts(in: url, offset: 500))
+        #expect(whole.count == 3)
+        let first = try #require(await LongPauses.cuts(in: url, offset: 500, part: 0...20)), second = try #require(await LongPauses.cuts(in: url, offset: 500, part: 25...46))
+        #expect(close(first, Array(whole[0...1])) && close(second, [whole[2]]))
+        #expect(await LongPauses.cuts(in: url, offset: 500, part: 60...70) == [])
+    }
+
     /// What is after a damaged spot is read as if it were earlier, so a cut there could take a word. Nothing is left out, and that is an answer.
     @Test func aDamagedFileIsLeftAsItIs() async throws {
         let url = try file(sound([(4, -20), (2, -70), (18, -20), (2, -70), (5, -20)]))
@@ -109,7 +120,7 @@ import Testing
         })
         #expect(cuts?.count == 1)
         // Ten reads to a piece, so at least 20 ms of work before each rest.
-        #expect(rests.withLock { $0 }.count == 5 && rests.withLock { $0 }.allSatisfy { $0 >= .milliseconds(80) })
+        #expect(rests.withLock { $0 }.count == 6 && rests.withLock { $0 }.allSatisfy { $0 >= .milliseconds(80) })
         // Stopped while it rests, it ends without an answer.
         #expect(await LongPauses.cuts(in: url, offset: 0, piece: 10, rest: { _ in throw CancellationError() }, read: { try $0.read(into: $1) }) == nil)
     }
@@ -150,6 +161,64 @@ import Testing
         let cuts = PauseCuts(files: [], cuts: [90...110, 150...151])
         #expect(cuts.kept(of: 0...100) == [0...90] && cuts.kept(of: 100...200) == [110...150, 151...200])
         #expect(cuts.kept(of: 95...105).isEmpty)
+    }
+
+    private func files(_ names: [String], _ length: Double) -> [BookFile] { names.map { BookFile(name: $0, duration: length, fingerprint: $0) } }
+
+    /// The part about to be heard is searched first, then on to the end, then what came before.
+    @Test func theSearchBeginsAtThePlace() throws {
+        let files = files(["a.m4b"], 3000)
+        var cuts = PauseCuts(files: files, cuts: [], searched: []), order: [ClosedRange<Double>] = []
+        while let part = cuts.next(from: 1450, in: files) { order.append(part.range); cuts.add([], searched: part.range) }
+        #expect(order == [1450...2050, 2050...2650, 2650...3000, 0...600, 600...1200, 1200...1450])
+        #expect(cuts.isWhole(3000) && cuts.share(of: 3000) == 1)
+        // Moved to another place, it goes on from there.
+        cuts = PauseCuts(files: files, cuts: [], searched: [0...600])
+        #expect(cuts.next(from: 100, in: files)?.range == 600...1200 && cuts.next(from: 2000, in: files)?.range == 2000...2600)
+        #expect(cuts.ahead(of: 100) == 500 && cuts.ahead(of: 700) == 0 && cuts.share(of: 3000) == 0.2)
+    }
+
+    /// A damaged MP3 is only known by reading all of it, so each is searched whole. Those of a book in many files begin with the one being heard.
+    @Test func anMp3IsSearchedWhole() throws {
+        let files = files(["a.mp3", "b.MP3", "c.mp3"], 1000)
+        var cuts = PauseCuts(files: files, cuts: [], searched: []), order: [Int] = []
+        while let part = cuts.next(from: 1450, in: files) { order.append(part.file); cuts.add([], searched: part.range) }
+        #expect(order == [1, 2, 0] && cuts.isWhole(3000))
+    }
+
+    @Test func aPartNeverGoesIntoTheNextFile() {
+        let files = files(["a.m4b", "b.m4b"], 700), cuts = PauseCuts(files: files, cuts: [], searched: [])
+        #expect(cuts.next(from: 500, in: files)?.range == 500...700 && cuts.next(from: 700, in: files)?.file == 1)
+    }
+
+    /// One found from its middle on, as the search began in it, and then whole.
+    @Test func whatIsFoundTwiceIsOne() {
+        var cuts = PauseCuts(files: [], cuts: [], searched: [])
+        cuts.add([100.5...102, 200...201], searched: 100...300)
+        cuts.add([50...51, 99.4...102], searched: 0...100)
+        #expect(cuts.cuts == [50...51, 99.4...102, 200...201] && cuts.isWhole(300))
+    }
+
+    /// What was kept before the search was made in parts is of the whole book.
+    @Test func oneKeptBeforeIsWhole() throws {
+        #expect(PauseCuts(files: [], cuts: [1...2]).isWhole(900) && PauseCuts(files: [], cuts: []).ahead(of: 5) == .infinity)
+    }
+
+    /// The change is made when ten minutes ahead are ready, again only when they run out, and else while nobody listens.
+    @Test func whenToTakeWhatWasFound() {
+        let none = PauseCuts(files: [], cuts: [], searched: []), some = PauseCuts(files: [], cuts: [150...151], searched: [100...800])
+        let more = PauseCuts(files: [], cuts: [150...151, 900...901], searched: [100...3000]), all = PauseCuts(files: [], cuts: [150...151, 900...901, 5000...5001])
+        func wants(_ found: PauseCuts, over laid: PauseCuts?, at place: Double, playing: Bool = true) -> Bool { found.isWanted(over: laid, at: place, of: 9000, playing: playing) }
+        #expect(!wants(none, over: nil, at: 100) && wants(some, over: nil, at: 100) && !wants(some, over: nil, at: 700))
+        // Enough is laid already.
+        #expect(!wants(more, over: some, at: 200) && !wants(all, over: some, at: 200) && !wants(more, over: some, at: 200, playing: false))
+        #expect(wants(more, over: some, at: 700) && wants(all, over: some, at: 200, playing: false))
+        // Moved to a part that is not laid.
+        #expect(wants(all, over: some, at: 4000) && !wants(more, over: some, at: 4000))
+        // Nothing new to leave out.
+        #expect(!wants(all, over: all, at: 200, playing: false) && !wants(PauseCuts(files: [], cuts: [150...151]), over: some, at: 790))
+        // Near the end of the book there are not ten minutes.
+        #expect(PauseCuts(files: [], cuts: [8950...8951], searched: [8900...9000]).isWanted(over: nil, at: 8900, of: 9000, playing: true))
     }
 
     @Test func keptWithTheBookAndNotTakenForAnother() throws {

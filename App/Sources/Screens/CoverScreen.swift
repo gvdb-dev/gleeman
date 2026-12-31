@@ -591,7 +591,7 @@ struct CoverScreen: View {
             Toggle(isOn: $shortenPauses) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Shorten long pauses").font(.system(size: 17))
-                    Text("In every book." + (player.findingPauses ? " Finding them in this one." : player.pausesSaved.map { " \(Words.length($0 / player.speed)) saved in this one." } ?? ""))
+                    Text("In every book." + (player.pausesSearched.map { " Finding them in this one, \(Int($0 * 100))% so far." } ?? player.pausesSaved.map { " \(Words.length($0 / player.speed)) saved in this one." } ?? ""))
                         .font(.system(size: 13)).opacity(0.62).fixedSize(horizontal: false, vertical: true)
                 }
             }

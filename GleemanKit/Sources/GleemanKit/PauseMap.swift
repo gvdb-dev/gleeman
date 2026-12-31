@@ -8,10 +8,73 @@ public struct PauseCuts: Codable, Equatable, Sendable {
     private var version = Self.now
     private var files: [String]
     public private(set) var cuts: [ClosedRange<Double>]
+    /// The parts of the book looked through so far, in order. Nil for the whole of it.
+    private var searched: [ClosedRange<Double>]?
 
-    public init(files: [BookFile], cuts: [ClosedRange<Double>]) {
+    public init(files: [BookFile], cuts: [ClosedRange<Double>], searched: [ClosedRange<Double>]? = nil) {
         self.files = files.map(\.fingerprint)
         self.cuts = cuts.sorted { $0.lowerBound < $1.lowerBound }
+        self.searched = searched
+    }
+
+    // MARK: - Found in parts
+
+    /// Ranges in order, those that touch or overlap made one.
+    private static func joined(_ ranges: [ClosedRange<Double>], touching gap: Double = 0) -> [ClosedRange<Double>] {
+        var out: [ClosedRange<Double>] = []
+        for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = out.last, range.lowerBound <= last.upperBound + gap { out[out.count - 1] = last.lowerBound...max(last.upperBound, range.upperBound) } else { out.append(range) }
+        }
+        return out
+    }
+
+    /// What was found in one more part.
+    public mutating func add(_ found: [ClosedRange<Double>], searched part: ClosedRange<Double>) {
+        if !found.isEmpty { cuts = Self.joined(cuts + found) }
+        searched = searched.map { Self.joined($0 + [part], touching: 0.05) }
+    }
+
+    /// How many seconds from a place on have been looked through without a break.
+    public func ahead(of place: Double) -> Double {
+        guard let searched else { return .infinity }
+        return searched.first { $0.lowerBound <= place + 0.05 && $0.upperBound > place }.map { $0.upperBound - place } ?? 0
+    }
+
+    public func share(of duration: Double) -> Double {
+        guard let searched, duration > 0 else { return 1 }
+        return min(1, searched.reduce(0) { $0 + $1.upperBound - $1.lowerBound } / duration)
+    }
+
+    public func isWhole(_ duration: Double) -> Bool { searched == nil || ahead(of: 0) >= duration - 0.1 }
+
+    /// The part to look through next, ten minutes or what is left of a file: from the place on to the end of the book, then from its start.
+    /// An MP3 is looked through whole, as only that shows whether it is damaged. Nil when all is done.
+    public func next(from place: Double, in files: [BookFile]) -> (file: Int, range: ClosedRange<Double>)? {
+        guard let searched else { return nil }
+        let duration = files.reduce(0) { $0 + $1.duration }
+        for start in [min(max(0, place), duration), 0] {
+            let at = start + ahead(of: start)
+            guard at < duration - 0.1 else { continue }
+            var begins = 0.0
+            for (index, file) in files.enumerated() {
+                let ends = begins + file.duration
+                if at < ends - 0.1 {
+                    if (file.name as NSString).pathExtension.lowercased() == "mp3" { return (index, begins...ends) }
+                    let from = max(at, begins), until = min(ends, searched.first { $0.lowerBound > from }?.lowerBound ?? ends)
+                    return (index, from...min(until, from + 600))
+                }
+                begins = ends
+            }
+        }
+        return nil
+    }
+
+    /// Whether the book is to be laid out again with these, over those it is laid out with now. That may be heard as a short stop, so it is done when
+    /// what is laid is about to run out and there is a good stretch more, and else only while the book is paused.
+    public func isWanted(over laid: PauseCuts?, at place: Double, of duration: Double, playing: Bool) -> Bool {
+        let left = duration - place - 1, has = laid?.ahead(of: place) ?? 0
+        guard has < min(120, left) && ahead(of: place) >= min(600, left) || !playing && isWhole(duration) else { return false }
+        return cuts != (laid?.cuts ?? [])
     }
 
     /// Those kept for a book. Nil when there are none, or they are of other files or an older way of finding them.
