@@ -245,7 +245,7 @@ private struct UncheckedNote: @unchecked Sendable {
 @MainActor final class DetailedLog {
     static let shared = DetailedLog()
     nonisolated static let on = Atomic<Bool>(false)
-    func attach(player: AVPlayer, log: EventLog) {}
+    func attach(player: AVPlayer, log: EventLog, inBook: @escaping (Double) -> Double) {}
     func turn(_ on: Bool) {}
 }
 #endif
