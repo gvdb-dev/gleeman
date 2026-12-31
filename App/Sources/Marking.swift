@@ -101,9 +101,9 @@ struct Shortcuts: AppShortcutsProvider {
     }
 
     /// The words already made from a book's audio between two places, in book seconds, when the whole stretch has been made.
-    /// Off the main thread: a long book's file is tens of megabytes, and reading it there froze the app for a second a mark.
-    @concurrent nonisolated static func heard(in book: Book, folder: URL, from: Double, to: Double) async -> [TimedWord]? {
-        guard let kept = HeardWords.read(folder.appending(path: HeardWords.fileName)),
+    /// `held` are the newest, not all in the file yet. Off the main thread: a long book's file is tens of megabytes, and reading it there froze the app for a second a mark.
+    @concurrent nonisolated static func heard(in book: Book, folder: URL, held: HeardWords?, from: Double, to: Double) async -> [TimedWord]? {
+        guard let kept = held ?? HeardWords.read(folder.appending(path: HeardWords.fileName)),
               kept.made(chapters: book.chapters, duration: book.duration).contains(where: { $0.lowerBound <= from + 1 && $0.upperBound >= to - 1 }) else { return nil }
         return kept.words.filter { $0.start >= from && $0.start <= to }
     }
@@ -118,7 +118,7 @@ struct Shortcuts: AppShortcutsProvider {
         // Timed from the start of the file. Nil when there are none to be had.
         func spoken(from: Double, to: Double) async throws -> [TimedWord]? {
             // Words already made from the audio are used as they are: the mark has them at once, with no speech engine.
-            if let made = await Self.heard(in: book, folder: model.library.folder(for: book.id), from: from + offset, to: to + offset) {
+            if let made = await Self.heard(in: book, folder: model.library.folder(for: book.id), held: WordsFromAudio.shared.held(book.id), from: from + offset, to: to + offset) {
                 return made.map { TimedWord(text: $0.text, start: $0.start - offset, end: $0.end - offset, confidence: $0.confidence) }
             }
             // A phone that has said it cannot is not asked again at every mark.

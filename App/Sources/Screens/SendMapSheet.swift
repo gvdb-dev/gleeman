@@ -63,6 +63,7 @@ struct SendMapSheet: View {
     private func prepare() async {
         let door = MapDoor(model.books.first { $0.id == book.id } ?? book, in: model.library), load = load
         await CastLoad.settled(book.id)
+        await WordsFromAudio.shared.flush(model, book.id)
         ready = await Task.detached {
             door.going(listened: load.listened, place: load.place, words: HeardWords.recent(door.folder.appending(path: HeardWords.fileName))?.words,
                        people: load.state == .shown, edits: CastEdits.read(door.map))

@@ -319,7 +319,12 @@ import UIKit
                 if self.captions { WordsFromAudio.shared.wordsOpened(self) }
             }
         }
-        player.onPause = { [weak self] in self?.stats.stopped(); Task { await self?.activity.paused() } }
+        player.onPause = { [weak self] in
+            self?.stats.stopped()
+            Task { await self?.activity.paused() }
+            // The app may be stopped while the book is.
+            if let self { Task { await WordsFromAudio.shared.flushAll(self) } }
+        }
         player.onNextTrack = { [weak self] pressed in
             guard let self else { return }
             switch headsetPress(forward: true, marks: Settings.nextTrackMarks, skips: Settings.headsetSkips, carPlay: self.player.inCar) {
