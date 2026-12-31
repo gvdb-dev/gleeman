@@ -344,8 +344,8 @@ import UIKit
         }
         player.onWillOpen = { [weak self] book in await self?.withChapters(book) ?? book }
         player.onUnread = { [weak self] book, files, none in
-            // Said once, not each time the book is opened.
-            guard let self, toldUnread.insert(book.id).inserted else { return }
+            // Said once, not each time the book is opened. Under another message it would not be seen: then the next time.
+            guard let self, importProblem == nil, toldUnread.insert(book.id).inserted else { return }
             let names = "\u{201C}\(files[0])\u{201D}" + (files.count > 1 ? " and \(files.count - 1) more" : "")
             importProblem = none
                 ? ("\u{201C}\(book.title)\u{201D} cannot be played", "None of its files can be read. They may be damaged. Your place and your marks are kept: remove the book, then add its files again.")
