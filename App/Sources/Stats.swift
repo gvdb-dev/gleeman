@@ -146,6 +146,10 @@ enum QuillMood: String {
         // Away from the screen's own work: it looks at every mark and every day, each minute while a book plays.
         let won = await Task.detached { BadgeRules.earned(days: days, books: books, marks: marks, goals: goals, now: .now, calendar: Self.calendar) }.value
         let first = saved.object(forKey: "badgesEarned") == nil
+        let mistaken = BadgeRules.mistaken(earned, won: won, books: books)
+        for badge in mistaken { earned[badge] = nil }
+        unseen.removeAll(where: mistaken.contains)
+        if let fresh, mistaken.contains(fresh) { self.fresh = nil }
         let new = won.keys.filter { earned[$0] == nil }.sorted { (won[$0] ?? .now) < (won[$1] ?? .now) }
         if !new.isEmpty {
             for badge in new { earned[badge] = won[badge] ?? .now }
@@ -154,7 +158,7 @@ enum QuillMood: String {
                 fresh = new.last
             }
         }
-        if first || !new.isEmpty { save() }
+        if first || !new.isEmpty || !mistaken.isEmpty { save() }
         noteGoals()
     }
 
@@ -221,14 +225,14 @@ enum QuillMood: String {
     func story(_ badge: Badge) -> String {
         let name = Self.name, when = earned[badge] ?? .now
         let title = book(on: when)?.title
-        let lastFinished = books.filter(\.finished).max { ($0.finishedAt ?? .distantPast) < ($1.finishedAt ?? .distantPast) }
+        let lastFinished = books.filter(\.isFinishedHere).max { ($0.finishedAt ?? .distantPast) < ($1.finishedAt ?? .distantPast) }
         switch badge {
         case .firstBook: return "You finished \(lastFinished?.title ?? "your first book"). The first of many."
         case .nightOwl: return "You listened past midnight\(title.map { ", in \($0)" } ?? ""). \(name) stayed up too."
         case .earlyBird: return "You listened before 6 in the morning\(title.map { ", in \($0)" } ?? ""). \(name) is still yawning."
         case .tenBooks: return "Ten books finished in one year. \(name) has been counting."
         case .marginalia: return "A hundred marks made. The margins are getting full."
-        case .longHaul: return "You finished \(books.filter { $0.finished && $0.duration >= 72_000 }.min { ($0.finishedAt ?? .distantFuture) < ($1.finishedAt ?? .distantFuture) }?.title ?? "a long one"), all 20 hours and more of it."
+        case .longHaul: return "You finished \(books.filter { $0.isFinishedHere && $0.duration >= 72_000 }.min { ($0.finishedAt ?? .distantFuture) < ($1.finishedAt ?? .distantFuture) }?.title ?? "a long one"), all 20 hours and more of it."
         case .wholeSeries: return "Every book in a series, finished. \(name) is impressed."
         case .hundredHours: return "A hundred hours of stories. \(name) heard every one."
         case .goalMet: return "You met this year's goal of \(Self.goals.yearBooks) books."

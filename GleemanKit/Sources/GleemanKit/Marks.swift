@@ -1,5 +1,12 @@
 import Foundation
 
+extension Mark {
+    /// The longest stretch a mark can have, in seconds. They are a minute or two, and all of the sound in one is read for its words.
+    public static let longest = 3_600.0
+    /// From its start or the press, whichever is first, to its end or the press.
+    public var stretch: Double { max(end, pressed) - min(start, pressed) }
+}
+
 public enum TextSource: String, Codable, Sendable {
     /// No words yet, or none to be had.
     case none
@@ -34,6 +41,17 @@ public struct Mark: Codable, Equatable, Identifiable, Sendable {
     public var reach: Double { pressed - start }
 }
 
+/// What another device says of one mark. It is only taken when the mark here is still `was`, so a change made here meanwhile stays.
+public struct MarkNews: Sendable {
+    public var id: UUID
+    public var was: Mark?
+    /// Nil when it was emptied from the bin there.
+    public var now: Mark?
+    /// When it was emptied.
+    public var at: Date
+    public init(id: UUID, was: Mark?, now: Mark?, at: Date) { (self.id, self.was, self.now, self.at) = (id, was, now, at) }
+}
+
 public enum MarkError: Error, Equatable { case unreadable }
 
 /// Marks, one file a book, written whole and swapped in. A press returns only once it is on disk.
@@ -61,10 +79,40 @@ public actor MarkStore {
 
     public func deleted(for book: UUID) throws -> [UUID] { Array(try load(book).deleted.keys) }
 
+    /// Every mark of a book, binned ones too, and those emptied from the bin with when.
+    public func all(for book: UUID) throws -> (marks: [Mark], deleted: [UUID: Date]) {
+        let kept = try load(book)
+        return (kept.marks, kept.deleted)
+    }
+
+    /// Takes marks from another device exactly as they are. Gives the ids of those it took.
+    public func receive(_ news: [MarkNews], in book: UUID) throws -> Set<UUID> {
+        var kept = try load(book), taken: Set<UUID> = []
+        for one in news {
+            let index = kept.marks.firstIndex { $0.id == one.id }
+            guard index.map({ kept.marks[$0] }) == one.was else { continue }
+            if let now = one.now {
+                if let index { kept.marks[index] = now } else { kept.marks.append(now) }
+                kept.deleted[one.id] = nil
+            } else {
+                if let index { kept.marks.remove(at: index) }
+                kept.deleted[one.id] = one.at
+            }
+            taken.insert(one.id)
+        }
+        if !taken.isEmpty { try save(kept, book) }
+        return taken
+    }
+
+    /// When each book's marks were last written, without reading any.
+    public func stamps() -> [UUID: Date] { fileStamps(in: folder) }
+
     /// Makes a mark of the `length` seconds before `place`. A press within five seconds of the last, on the same book, extends that mark.
     public func press(book: UUID, place: Double, at: Date, length: Double = 30) throws -> (mark: Mark, isNew: Bool) {
         var kept = try load(book)
-        if let last = lastPress, last.book == book, abs(at.timeIntervalSince(last.at)) <= 5, let index = kept.marks.firstIndex(where: { $0.id == last.mark && $0.binned == nil }) {
+        if let last = lastPress, last.book == book, abs(at.timeIntervalSince(last.at)) <= 5, let index = kept.marks.firstIndex(where: { $0.id == last.mark && $0.binned == nil }),
+           // From another part of the book it is a mark of its own, not one with all between them.
+           max(kept.marks[index].end, place) - min(kept.marks[index].start, place - length) <= 600 {
             kept.marks[index].start = min(kept.marks[index].start, max(0, place - length))
             kept.marks[index].end = max(kept.marks[index].end, place)
             kept.marks[index].pressed = place
@@ -81,17 +129,24 @@ public actor MarkStore {
         return (mark, true)
     }
 
-    public func update(_ id: UUID, in book: UUID, _ change: @Sendable (inout Mark) -> Void) throws {
+    /// `byListener` is false for what the app does by itself, such as finding the words: that is no newer than a note made on another device.
+    public func update(_ id: UUID, in book: UUID, byListener: Bool = true, _ change: @Sendable (inout Mark) -> Void) throws {
         var kept = try load(book)
         guard let index = kept.marks.firstIndex(where: { $0.id == id }) else { return }
         let before = kept.marks[index]
         change(&kept.marks[index])
-        kept.marks[index].changed = max(Date.now, before.changed.addingTimeInterval(0.001))
+        if byListener { kept.marks[index].changed = max(Date.now, before.changed.addingTimeInterval(0.001)) }
         try save(kept, book)
     }
 
+    /// It was played: its new dot goes. That is no change to it, so one that is in the bin on another device stays there.
+    public func looked(at id: UUID, in book: UUID) throws {
+        try update(id, in: book, byListener: false) { $0.reviewed = true }
+    }
+
     public func bin(_ id: UUID, in book: UUID, at: Date) throws {
-        try update(id, in: book) { $0.binned = at }
+        // When it was binned says enough.
+        try update(id, in: book, byListener: false) { $0.binned = at }
     }
 
     public func restore(_ id: UUID, in book: UUID) throws {
@@ -190,4 +245,14 @@ public struct BookMarksPage: Sendable {
 /// a press while the book is paused is a slip, so it marks nothing.
 public enum MarkPress {
     public static func allowed(inApp: Bool, playing: Bool) -> Bool { inApp || playing }
+}
+
+/// When each book's file in a folder was last written.
+func fileStamps(in folder: URL) -> [UUID: Date] {
+    var stamps: [UUID: Date] = [:]
+    for url in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+        guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else { continue }
+        stamps[id] = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    }
+    return stamps
 }

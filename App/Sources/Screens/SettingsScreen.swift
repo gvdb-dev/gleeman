@@ -9,6 +9,13 @@ struct SettingsScreen: View {
     @AppStorage("skipForward") private var skipForward = 30.0
     @AppStorage("defaultSpeed") private var defaultSpeed = 1.0
     @AppStorage("sleepDefault") private var sleepDefault = 30
+    @AppStorage("sleepAtNight") private var sleepAtNight = false
+    @AppStorage("nightHours") private var nightHours = NightHours.usual.saved
+    @AppStorage("shakeForSleep") private var shakeForSleep = true
+    @AppStorage("shortenPauses") private var shortenPauses = false
+    @AppStorage("headsetSkips") private var headsetSkips = false
+    @AppStorage("wholeBookLine") private var wholeBookLine = false
+    @AppStorage("readAlongButton") private var readAlongButton = true
     @AppStorage("restartEarlier") private var restartEarlier = true
     @AppStorage("evenVolume") private var evenVolume = false
     @AppStorage("louder") private var louder = false
@@ -50,8 +57,11 @@ struct SettingsScreen: View {
                 group("Listening", [
                     ("Skip back", AnyView(choice("Skip back", $skipBack, lengths) { "\(Int($0)) s" }), nil),
                     ("Skip forward", AnyView(choice("Skip forward", $skipForward, lengths) { "\(Int($0)) s" }), "Hold either skip button to change chapter."),
+                    ("Back and next on headphones", AnyView(choice("Back and next on headphones", $headsetSkips, [false, true]) { $0 ? "Skip" : "Change chapter" }), headsetNote),
+                    ("Timeline shows", AnyView(choice("Timeline shows", $wholeBookLine, [false, true]) { $0 ? "Whole book" : "Chapter" }), nil),
+                    ("Read along button", AnyView(toggle("Read along button", $readAlongButton)), "When off, the words are still made for your marks."),
+                    ("Shorten long pauses", AnyView(toggle("Shorten long pauses", $shortenPauses).onChange(of: shortenPauses) { model.player.pausesChanged() }), "The rhythm stays. The file is not changed."),
                     ("Speed for new books", AnyView(choice("Speed for new books", $defaultSpeed, [0.8, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2]) { Words.speed($0) }), nil),
-                    ("Sleep timer starts at", AnyView(choice("Sleep timer starts at", $sleepDefault, [5, 15, 30, 45, 60]) { "\($0) min" }), nil),
                     ("When a book ends", AnyView(choice("When a book ends", $whenBookEnds, WhenBookEnds.allCases.map(\.rawValue), short: { WhenBookEnds(saved: $0).short }) { WhenBookEnds(saved: $0).name }.onChange(of: whenBookEnds) {
                         // One already lined up is let go of too.
                         if WhenBookEnds(saved: whenBookEnds) == .stop {
@@ -70,6 +80,11 @@ struct SettingsScreen: View {
                     ("Louder", AnyView(toggle("Louder", $louder).onChange(of: louder) { model.player.soundSettingsChanged() }), "For when full volume is not enough. The loudest moments are held back."),
                     ("Smart rewind", AnyView(toggle("Smart rewind", $restartEarlier)), "After a pause, start a few seconds earlier, more after a day."),
                 ])
+                group("Sleep timer", [
+                    ("Starts at", AnyView(choice("Sleep timer starts at", $sleepDefault, [5, 15, 30, 45, 60]) { "\($0) min" }), nil),
+                    ("On again at night", AnyView(toggle("Sleep timer on again at night", $sleepAtNight)), "Pressing play starts the last timer again."),
+                ] + (sleepAtNight ? [("Night is", AnyView(choice("Night is", $nightHours, NightHours.offered.map(\.saved)) { let words = nightWords(NightHours(saved: $0)); return "\(words.from) to \(words.to)" }), nil)] : [])
+                  + [("Shake for more time", AnyView(toggle("Shake for more sleep time", $shakeForSleep)), "As the sound fades, and just after.")])
                 group("Listening stats", [
                     ("Show the listening card", AnyView(toggle("Show the listening card", $listeningCard)), "Your time, goals and badges, at the bottom of the Library. Kept on this iPhone."),
                     ("A raven called \(quillName.isEmpty ? "Quill" : quillName)", AnyView(toggle("A raven called \(quillName.isEmpty ? "Quill" : quillName)", $quill)), "Says an odd fact each week."),
@@ -85,7 +100,7 @@ struct SettingsScreen: View {
                     ("Next track on headphones makes a mark", AnyView(toggle("Next track on headphones makes a mark", $nextTrackMarks)), "Instead of going to the next chapter."),
                     ("Mark button on the lock screen", AnyView(toggle("Mark button on the lock screen", $lockScreenMark).onChange(of: lockScreenMark) {
                         Task { lockScreenMark ? await model.activity.show(why: "setting") : await model.activity.hide() }
-                    }), "Off, the lock screen shows only the system\u{2019}s player. The Action Button and headphones can still make marks."),
+                    }), "When off, the lock screen shows only the system\u{2019}s player. The Action Button and headphones can still make marks."),
                 ])
                 group("Marks go to", [("VoxCarrel", AnyView(share("chevron.right")), "By AirDrop or a file. Marks join each book\u{2019}s other highlights on your Mac.")]
                       + model.extensions.marksGoTo.flatMap { $0(model) }.map { ($0.name, $0.control, $0.note) },
@@ -263,6 +278,10 @@ struct SettingsScreen: View {
         .tint(.secondary).accessibilityLabel("Linked folders").accessibilityValue(model.folders.isEmpty ? "None" : "\(model.folders.count)")
     }
 
+    private var headsetNote: String {
+        nextTrackMarks ? "Next makes a mark, as chosen under Marks." : headsetSkips ? "With CarPlay they still change chapter." : "By the seconds above, if you choose Skip."
+    }
+
     private var folderNote: String {
         if model.folders.isEmpty { return "Books stay in their folder. Gleeman copies one here when you start it." }
         if model.folders.count == 1, let only = model.folders.first { return only.inCloud == true ? "\(only.name), in iCloud Drive" : only.name }
@@ -298,8 +317,7 @@ struct SettingsScreen: View {
 
     /// The name is not drawn, as the row says it: VoiceOver reads it.
     private func toggle(_ name: String, _ value: Binding<Bool>) -> some View {
-        // Dark when on, never yellow: yellow means a mark.
-        Toggle(name, isOn: value).labelsHidden().tint(Color.primary.opacity(0.85))
+        Toggle(name, isOn: value).labelsHidden().toggleStyle(.plainSwitch)
     }
 
     private func choice<Value: Hashable>(_ title: String, _ value: Binding<Value>, _ options: [Value], short: ((Value) -> String)? = nil, _ name: @escaping (Value) -> String) -> some View {

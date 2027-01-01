@@ -229,3 +229,36 @@ struct MarkCircle: View {
         .accessibilityLabel("Mark")
     }
 }
+
+/// The app's switch: dark when on, never yellow, as yellow means a mark. In dark mode it is turned round, white with a dark knob: the system's
+/// white knob is lost on a white track.
+struct PlainSwitch: ToggleStyle {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.labelsVisibility) private var labels
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        if scheme == .dark {
+            Button { withAnimation(.snappy(duration: 0.2)) { configuration.isOn.toggle() } } label: {
+                HStack(spacing: 12) {
+                    if labels != .hidden { configuration.label; Spacer(minLength: 0) }
+                    Capsule().fill(configuration.isOn ? Color(white: 0.92) : Color(white: 0.36))
+                        .frame(width: 51, height: 31)
+                        .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                            Circle().fill(configuration.isOn ? Color(white: 0.08) : .white).frame(width: 27, height: 27).padding(2)
+                        }
+                        .opacity(isEnabled ? 1 : 0.4)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+        } else {
+            Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch).tint(Color.primary.opacity(0.85))
+        }
+    }
+}
+
+extension ToggleStyle where Self == PlainSwitch {
+    static var plainSwitch: PlainSwitch { PlainSwitch() }
+}

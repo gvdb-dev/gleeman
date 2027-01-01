@@ -91,6 +91,72 @@ struct MarksTests {
         #expect(await store.wordless(since: start.addingTimeInterval(3600)).isEmpty)
     }
 
+    // MARK: Kept in step with another device
+
+    private func one(_ note: String = "", id: UUID = UUID()) -> Mark {
+        Mark(id: id, book: book, start: 70, end: 100, pressed: 100, text: "", textFrom: .none, note: note, made: start, changed: start, reviewed: false, binned: nil)
+    }
+
+    @Test func aReceivedMarkIsWrittenAsItIs() async throws {
+        let store = MarkStore(folder: try emptyFolder()), mark = one("Theirs")
+        #expect(try await store.receive([MarkNews(id: mark.id, was: nil, now: mark, at: start)], in: book) == [mark.id])
+        #expect(try await store.marks(for: book) == [mark])
+        var later = mark
+        later.note = "Theirs, longer"
+        #expect(try await store.receive([MarkNews(id: mark.id, was: mark, now: later, at: start)], in: book) == [mark.id])
+        #expect(try await store.marks(for: book) == [later])
+    }
+
+    @Test func aReceivedMarkDoesNotCoverANewerChangeHere() async throws {
+        let store = MarkStore(folder: try emptyFolder()), mark = one()
+        _ = try await store.receive([MarkNews(id: mark.id, was: nil, now: mark, at: start)], in: book)
+        try await store.update(mark.id, in: book) { $0.note = "Mine" }
+        var theirs = mark
+        theirs.note = "Theirs"
+        #expect(try await store.receive([MarkNews(id: mark.id, was: mark, now: theirs, at: start), MarkNews(id: mark.id, was: mark, now: nil, at: start)], in: book).isEmpty)
+        #expect(try await store.marks(for: book).map(\.note) == ["Mine"])
+    }
+
+    @Test func anEmptiedMarkGoesAndIsRemembered() async throws {
+        let store = MarkStore(folder: try emptyFolder()), mark = one(), when = start.addingTimeInterval(9)
+        _ = try await store.receive([MarkNews(id: mark.id, was: nil, now: mark, at: start)], in: book)
+        #expect(try await store.receive([MarkNews(id: mark.id, was: mark, now: nil, at: when)], in: book) == [mark.id])
+        let all = try await store.all(for: book)
+        #expect(all.marks.isEmpty && all.deleted == [mark.id: when])
+        // And it can come back whole, from the device that still has it.
+        _ = try await store.receive([MarkNews(id: mark.id, was: nil, now: mark, at: start)], in: book)
+        let back = try await store.all(for: book)
+        #expect(back.marks == [mark] && back.deleted.isEmpty)
+    }
+
+    @Test func foundWordsAreNoChangeByTheListener() async throws {
+        let store = MarkStore(folder: try emptyFolder()), mark = try await store.press(book: book, place: 100, at: start).mark
+        try await store.update(mark.id, in: book, byListener: false) { $0.text = "Words"; $0.textFrom = .phone }
+        let after = try #require(try await store.marks(for: book).first)
+        #expect(after.text == "Words" && after.changed == mark.changed)
+    }
+
+    @Test func binningIsNoChangeAndPuttingBackIs() async throws {
+        let store = MarkStore(folder: try emptyFolder()), mark = try await store.press(book: book, place: 100, at: start).mark, when = start.addingTimeInterval(60)
+        try await store.bin(mark.id, in: book, at: when)
+        let gone = try #require(try await store.binned(for: book).first)
+        #expect(gone.binned == when && gone.changed == mark.changed)
+        try await store.restore(mark.id, in: book)
+        let back = try #require(try await store.marks(for: book).first)
+        #expect(back.binned == nil && back.changed > when)
+    }
+
+    @Test func whenEachBooksMarksWereLastWrittenIsKnownWithoutReadingThem() async throws {
+        let store = MarkStore(folder: try emptyFolder())
+        #expect(await store.stamps().isEmpty)
+        let mark = try await store.press(book: book, place: 100, at: start).mark
+        let first = await store.stamps(), again = await store.stamps()
+        #expect(Array(first.keys) == [book] && first == again)
+        try await store.update(mark.id, in: book) { $0.note = "x" }
+        let after = await store.stamps()
+        #expect(try #require(after[book]) > first[book]!)
+    }
+
     @Test func aBrokenMarksFileIsNotOverwritten() async throws {
         let folder = try emptyFolder(), file = folder.appending(path: "Marks/\(book.uuidString).json")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

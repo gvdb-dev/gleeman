@@ -36,6 +36,22 @@ private func switchedOn() -> Leveller {
 }
 
 @Suite struct LevellerTests {
+    /// An MP3 with shortened pauses plays from two tracks in turn, each with a leveller of its own.
+    @Test func twoThatTakeTurnsAreAsOne() {
+        let input = (0..<12).flatMap { tone($0 < 6 ? -30 : -14, 4) }
+        var one = Leveller(sampleRate: 8000), pair = [one, one]
+        one.on = true; pair[0].on = true; pair[1].on = true
+        let alone = run(&one, input)
+        var turns: [Float] = []
+        for part in 0..<12 {
+            if part > 0 { pair[part % 2].learned = pair[1 - part % 2].learned }
+            turns += run(&pair[part % 2], Array(input[part * 32000..<(part + 1) * 32000]))
+        }
+        for part in 0..<12 {
+            #expect(abs(loudness(Array(turns.prefix((part + 1) * 32000)), last: 2) - loudness(Array(alone.prefix((part + 1) * 32000)), last: 2)) < 0.5)
+        }
+    }
+
     @Test func louderTurnsTheBookUpBySixDecibelsWithTheVolumeSwitchOff() {
         var leveller = Leveller(sampleRate: 8000)
         leveller.louder = true

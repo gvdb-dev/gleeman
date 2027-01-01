@@ -101,16 +101,16 @@ struct Shortcuts: AppShortcutsProvider {
     }
 
     /// The words already made from a book's audio between two places, in book seconds, when the whole stretch has been made.
-    /// Off the main thread: a long book's file is tens of megabytes, and reading it there froze the app for a second a mark.
-    @concurrent nonisolated static func heard(in book: Book, folder: URL, from: Double, to: Double) async -> [TimedWord]? {
-        guard let kept = HeardWords.read(folder.appending(path: HeardWords.fileName)),
+    /// `held` are the newest, not all in the file yet. Off the main thread: a long book's file is tens of megabytes, and reading it there froze the app for a second a mark.
+    @concurrent nonisolated static func heard(in book: Book, folder: URL, held: HeardWords?, from: Double, to: Double) async -> [TimedWord]? {
+        guard let kept = held ?? HeardWords.read(folder.appending(path: HeardWords.fileName)),
               kept.made(chapters: book.chapters, duration: book.duration).contains(where: { $0.lowerBound <= from + 1 && $0.upperBound >= to - 1 }) else { return nil }
         return kept.words.filter { $0.start >= from && $0.start <= to }
     }
 
     private func findWords(for mark: Mark, in book: Book) {
         // A linked book whose copy has been freed waits until it is on this phone again.
-        guard !book.files.isEmpty, model.library.hasAudio(book), !model.notEnglish.contains(book.id) else { return }
+        guard !book.files.isEmpty, model.library.hasAudio(book), !model.notEnglish.contains(book.id), mark.stretch <= Mark.longest else { return }
         // In a book of several files the words are looked for in the file the mark was pressed in.
         let index = book.locate(max(0, mark.pressed - 0.001)).file, offset = book.offset(ofFile: index)
         let url = model.library.folder(for: book.id).appending(path: book.files[index].name)
@@ -118,7 +118,7 @@ struct Shortcuts: AppShortcutsProvider {
         // Timed from the start of the file. Nil when there are none to be had.
         func spoken(from: Double, to: Double) async throws -> [TimedWord]? {
             // Words already made from the audio are used as they are: the mark has them at once, with no speech engine.
-            if let made = await Self.heard(in: book, folder: model.library.folder(for: book.id), from: from + offset, to: to + offset) {
+            if let made = await Self.heard(in: book, folder: model.library.folder(for: book.id), held: WordsFromAudio.shared.held(book.id), from: from + offset, to: to + offset) {
                 return made.map { TimedWord(text: $0.text, start: $0.start - offset, end: $0.end - offset, confidence: $0.confidence) }
             }
             // A phone that has said it cannot is not asked again at every mark.
@@ -139,7 +139,7 @@ struct Shortcuts: AppShortcutsProvider {
                     guard let words = try await spoken(from: max(0, from - 2), to: min(end + 2, book.files[index].duration)) else { return }
                     guard !Task.isCancelled, let held = WordTrim(words: words, start: from, end: end) else { return }
                     let line = held.text, start = mark.start, last = mark.end
-                    try await model.marks.update(mark.id, in: book.id) { kept in
+                    try await model.marks.update(mark.id, in: book.id, byListener: false) { kept in
                         guard kept.textFrom == .none, kept.start == start, kept.end == last else { return }
                         kept.text = line
                         kept.textFrom = .phone
@@ -156,7 +156,7 @@ struct Shortcuts: AppShortcutsProvider {
                 let start = markStart(pressed: pressed, words: words, length: length)
                 let last = max(end, markEnd(pressed: end, words: words))
                 let line = text(of: words, from: start, to: last)
-                try await model.marks.update(mark.id, in: book.id) { kept in
+                try await model.marks.update(mark.id, in: book.id, byListener: false) { kept in
                     guard kept.textFrom != .edited, kept.trimmed != true else { return }
                     kept.start = start + offset
                     kept.end = max(kept.end, last + offset)

@@ -42,6 +42,23 @@ public struct Leveller: Sendable {
     /// The change being made right now, in dB. Zero is the file as it is.
     public private(set) var gain = 0.0
 
+    /// What it has learned of how loud the reading is, for one that goes on with the same reading.
+    public struct Learned: Equatable, Sendable {
+        fileprivate var phrasePower = 0.0, slowLevel = 0.0, fastPower = 0.0, gain = 0.0
+        /// Seconds of sound it is made from, silences not counted.
+        public fileprivate(set) var heard = 0.0
+
+        public init() {}
+    }
+    public var learned: Learned {
+        get {
+            var known = Learned()
+            (known.phrasePower, known.slowLevel, known.fastPower, known.gain, known.heard) = (phrasePower, slowLevel, fastPower, gain, heard)
+            return known
+        }
+        set { (phrasePower, slowLevel, fastPower, gain, heard) = (newValue.phrasePower, newValue.slowLevel, newValue.fastPower, newValue.gain, newValue.heard) }
+    }
+
     private let rate: Double
     private let chunk: Int
     private var phrasePower = 0.0, slowLevel = 0.0, fastPower = 0.0, heard = 0.0, hurry = 0.0

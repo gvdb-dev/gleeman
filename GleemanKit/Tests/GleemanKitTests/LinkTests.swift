@@ -173,6 +173,29 @@ struct FetchedBookTests {
         do { return (library, book, .success(try await importer.fill(book.id, size: 5, modified: Date(timeIntervalSince1970: 9)))) } catch { return (library, book, .failure(error)) }
     }
 
+    @Test func pausesFoundInAnEarlierFileAreNotUsedForTheNewOne() async throws {
+        let library = try Library(folder: try emptyFolder()), book = linked(), home = library.folder(for: book.id)
+        try await library.add(book)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try Data("audio".utf8).write(to: home.appending(path: "A Book.m4b"))
+        try PauseCuts(files: book.files, cuts: [100...104]).write(home)
+        #expect(PauseCuts.read(home, files: book.files) != nil)
+        let filled = try await Importer(library: library, reader: FakeReader(found: Found(title: "Walden", duration: 600))).fill(book.id, size: 6, modified: Date(timeIntervalSince1970: 9))
+        #expect(PauseCuts.read(home, files: filled.files) == nil)
+    }
+
+    @Test func pausesAreKeptWhenTheSameFileIsFetchedAgain() async throws {
+        let library = try Library(folder: try emptyFolder()), book = linked(), home = library.folder(for: book.id), day = Date(timeIntervalSince1970: 9)
+        try await library.add(book)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try Data("audio".utf8).write(to: home.appending(path: "A Book.m4b"))
+        let importer = Importer(library: library, reader: FakeReader(found: Found(title: "Walden", duration: 600)))
+        let first = try await importer.fill(book.id, size: 5, modified: day)
+        try PauseCuts(files: first.files, cuts: [100...104]).write(home)
+        #expect(PauseCuts.read(home, files: try await importer.fill(book.id, size: 5, modified: day).files) != nil)
+        #expect(PauseCuts.read(home, files: try await importer.fill(book.id, size: 6, modified: day).files) == nil)
+    }
+
     @Test func aFetchedBookTakesItsDetailsFromTheFile() async throws {
         let found = Found(title: "Walden", author: "Thoreau", narrator: "A Reader", chapters: [RawChapter(title: "One", start: 0), RawChapter(title: "Two", start: 300)], duration: 600, cover: Data("jpg".utf8))
         let (library, before, result) = try await fetched(found)

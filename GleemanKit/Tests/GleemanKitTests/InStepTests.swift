@@ -211,7 +211,7 @@ private func date(_ seconds: Double) -> Date { Date(timeIntervalSince1970: 1_800
         #expect(merged.count == 1)
         #expect(merged[0].text == "The mass of men lead lives of quiet desperation.")
         #expect(merged[0].textFrom == .book)
-        #expect(merged[0].changed == date(9))
+        #expect(merged[0].changed == date(0))
     }
     @Test func wordsTheListenerCorrectedAreKept() {
         let mine = mark("My own correction.", from: .edited)

@@ -54,6 +54,13 @@ public struct Importer: Sendable {
         return book
     }
 
+    /// A picture beside a book's files. One of more than 50 MB is no cover, and reading it whole could take all the memory there is.
+    private static func picture(_ url: URL) -> Data? {
+        let url = url.resolvingSymlinksInPath()
+        guard let about = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), about.isRegularFile == true, let size = about.fileSize, size <= 50 << 20 else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
     /// Adds files, already in order, as one book: each file a chapter. All of them, or none.
     public func add(together urls: [URL], move: Bool) async throws -> Book {
         let prints = try urls.map(fingerprint(of:))
@@ -69,7 +76,7 @@ public struct Importer: Sendable {
         let names = urls.map(\.lastPathComponent), source = urls[0].deletingLastPathComponent()
         let title = founds.compactMap(\.title).first ?? Parts.title(names: names, directory: source.lastPathComponent)
         // The files' own picture, else one beside them.
-        let cover = founds.compactMap(\.cover).first ?? ["cover.jpg", "folder.jpg", "cover.png", "folder.png"].lazy.compactMap { try? Data(contentsOf: source.appending(path: $0)) }.first
+        let cover = founds.compactMap(\.cover).first ?? ["cover.jpg", "folder.jpg", "cover.png", "folder.png"].lazy.compactMap { Self.picture(source.appending(path: $0)) }.first
         var book = Book(id: id, title: title, author: founds.compactMap(\.author).first ?? "", narrator: founds.compactMap(\.narrator).first ?? "",
                         series: founds.compactMap(\.series).first, seriesNumber: founds.compactMap(\.seriesNumber).first,
                         files: zip(names, zip(founds, prints)).map { BookFile(name: $0, duration: $1.0.duration, fingerprint: $1.1) },
@@ -138,7 +145,7 @@ public struct Importer: Sendable {
             guard let print = prints[url] ?? nil else { left.append(url); continue }
             let homes = owners[print] ?? named[url].map { [$0] } ?? []
             guard !homes.isEmpty else { left.append(url); continue }
-            var problem: (any Error)?
+            var problem: (any Error)?, differs = false
             for (_, book, name) in homes {
                 let folder = library.folder(for: book.id), home = folder.appending(path: name)
                 // Under another name until it is whole, so half a file is never taken for the book's.
@@ -149,7 +156,10 @@ public struct Importer: Sendable {
                         for old in try files.contentsOfDirectory(atPath: folder.path) where old.hasPrefix("coming-") { try? files.removeItem(at: folder.appending(path: old)) }
                     }
                     // Another file under its name is not the book's, as this one is.
-                    if (try? fingerprint(of: home)) != print {
+                    if (try? fingerprint(of: home)) == print {
+                        // Only looks like the one that is here. Which of the two is damaged is not known, so both stay.
+                        guard !move || sameBytes(home, url) else { differs = true; continue }
+                    } else {
                         try files.copyItem(at: url, to: half)
                         try? files.removeItem(at: home)
                         try files.moveItem(at: half, to: home)
@@ -163,7 +173,7 @@ public struct Importer: Sendable {
                 if book.hasCover, !files.fileExists(atPath: picture.path), let cover = try? await reader.read(url).cover { try? cover.write(to: picture, options: .atomic) }
                 if !books.contains(book) { books.append(book) }
             }
-            if let problem { failed.append((url, problem)) } else if move { try? files.removeItem(at: url) }
+            if let problem { failed.append((url, problem)) } else if differs { left.append(url) } else if move { try? files.removeItem(at: url) }
         }
         return (books, left, failed)
     }
@@ -175,12 +185,19 @@ public struct Importer: Sendable {
     }
 
     /// Takes away files that are in the library already, each as part of any book. Not when that book's own are missing: then it is no copy.
-    @concurrent public func clearCopies(_ urls: [URL]) async {
+    /// Every byte is compared first, as one of the two may be damaged. Answers those that only looked the same: they are still there.
+    @discardableResult @concurrent public func clearCopies(_ urls: [URL]) async -> [URL] {
         let books = await library.books()
+        var different: [URL] = []
         for url in urls {
-            guard let print = try? fingerprint(of: url), books.contains(where: { $0.files.contains { $0.fingerprint == print } && library.hasAudio($0) }) else { continue }
-            try? FileManager.default.removeItem(at: url)
+            guard let print = try? fingerprint(of: url) else { continue }
+            // The fingerprint first: whether a book's files are there is asked of the disk, which takes long for a whole library.
+            let alike = books.filter { $0.files.contains { $0.fingerprint == print } }.filter(library.hasAudio)
+                .flatMap { book in book.files.filter { $0.fingerprint == print }.map { library.folder(for: book.id).appending(path: $0.name) } }
+            guard !alike.isEmpty else { continue }
+            if alike.contains(where: { sameBytes($0, url) }) { try? FileManager.default.removeItem(at: url) } else { different.append(url) }
         }
+        return different
     }
 
     private static func chapters(names: [String], founds: [Found], title: String) -> [Chapter] {
@@ -193,6 +210,8 @@ public struct Importer: Sendable {
     public func fill(_ id: UUID, size: Int64, modified: Date?) async throws -> Book {
         guard let book = await library.book(id), !book.files.isEmpty else { throw ImportError.notAudio }
         let folder = library.folder(for: id)
+        // The same file as before keeps the pauses that were found in it.
+        if modified == nil || book.link?.size != size || book.link?.modified != modified { PauseCuts.forget(folder) }
         do {
             var founds: [Found] = []
             for file in book.files {
@@ -245,6 +264,25 @@ public func fingerprint(of url: URL) throws -> String {
         hash.update(data: try handle.read(upToCount: piece) ?? Data())
     }
     return "\(size)-" + hash.finalize().map { String(format: "%02x", $0) }.joined()
+}
+
+/// Whether two files hold the same, read from end to end. No when either cannot be read.
+func sameBytes(_ one: URL, _ other: URL) -> Bool {
+    guard let a = try? FileHandle(forReadingFrom: one), let b = try? FileHandle(forReadingFrom: other) else { return false }
+    defer { try? a.close(); try? b.close() }
+    guard let size = try? a.seekToEnd(), (try? b.seekToEnd()) == size, (try? a.seek(toOffset: 0)) != nil, (try? b.seek(toOffset: 0)) != nil else { return false }
+    var left = size
+    while left > 0 {
+        // Each piece is let go of before the next is read.
+        let got = autoreleasepool { () -> Int in
+            let count = Int(min(left, 1 << 20))
+            guard let mine = try? a.read(upToCount: count), let theirs = try? b.read(upToCount: count), mine == theirs else { return 0 }
+            return mine.count
+        }
+        guard got > 0 else { return false }
+        left -= UInt64(got)
+    }
+    return true
 }
 
 /// Chapters in order, the first starting at zero, each with a title. Never empty.

@@ -57,12 +57,13 @@ struct SendMapSheet: View {
 
     private func choice(_ title: String, _ count: String?, _ on: Binding<Bool>) -> some View {
         Toggle(isOn: count == nil ? .constant(false) : on) { words(title, count ?? (ready == nil ? " " : "None yet")) }
-            .tint(Color.primary.opacity(0.85)).disabled(count == nil).padding(.vertical, 11)
+            .toggleStyle(.plainSwitch).disabled(count == nil).padding(.vertical, 11)
     }
 
     private func prepare() async {
         let door = MapDoor(model.books.first { $0.id == book.id } ?? book, in: model.library), load = load
         await CastLoad.settled(book.id)
+        await WordsFromAudio.shared.flush(model, book.id)
         ready = await Task.detached {
             door.going(listened: load.listened, place: load.place, words: HeardWords.recent(door.folder.appending(path: HeardWords.fileName))?.words,
                        people: load.state == .shown, edits: CastEdits.read(door.map))

@@ -29,13 +29,21 @@ public actor PlaceStore {
         return Place(saved: .distantPast)
     }
 
+    /// When each book's place was last written, without reading any.
+    public func stamps() -> [UUID: Date] { fileStamps(in: folder) }
+
+    /// The place kept, or nil when it is there and cannot be read now. A book never begun has one of the distant past.
+    public func known(for book: UUID) -> Place? {
+        switch SavedFile.read(Place.self, from: file(book)) {
+        case .kept(let place): place
+        case .missing: Place(saved: .distantPast)
+        case .unreadable: nil
+        }
+    }
+
     /// How far into each of these books the listener is. For the whole library at once: a file is read only when it has changed.
     public func seconds(for books: [UUID]) -> [UUID: Double] {
-        var changed: [UUID: Date] = [:]
-        for url in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
-            guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else { continue }
-            changed[id] = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        }
+        let changed = stamps()
         var all: [UUID: Double] = [:]
         for id in books {
             guard let date = changed[id] else { all[id] = 0; continue }
@@ -57,6 +65,13 @@ public actor PlaceStore {
         }
     }
 
+    /// Where another device was, for a book with no place here. False when there is one, or one that cannot be read.
+    @discardableResult public func begin(_ book: UUID, at place: Place) throws -> Bool {
+        guard case .missing = SavedFile.read(Place.self, from: file(book)) else { return false }
+        try save(place, for: book)
+        return true
+    }
+
     public func save(_ place: Place, for book: UUID) throws {
         guard !unreadable.contains(book) else { throw SavedFileUnreadable(file(book)) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -67,8 +82,9 @@ public actor PlaceStore {
 }
 
 /// Notes that the book has played to `place`. A jump, forward or back, starts a new stretch.
-public func hear(_ place: Double, in heard: inout [ClosedRange<Double>]) {
-    if let last = heard.last, place >= last.upperBound, place - last.upperBound < 10 {
+/// `leftOut` is how much of the way was a pause that was shortened, which is no jump.
+public func hear(_ place: Double, in heard: inout [ClosedRange<Double>], leftOut: Double = 0) {
+    if let last = heard.last, place >= last.upperBound, place - last.upperBound - leftOut < 10 {
         heard[heard.count - 1] = last.lowerBound...place
     } else {
         heard.append(place...place)

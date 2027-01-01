@@ -127,12 +127,12 @@ import SwiftUI
     }
 
     /// Keeps what was heard: here at once, and in the book's folder off the main thread. `soon` is a piece made while the
-    /// making goes on: it is written with the others at most every 2 minutes, not on its own.
+    /// making goes on: it is written with the others now and then, not on its own.
     private func keep(_ words: HeardWords, _ model: Model, _ book: UUID, seconds: Double? = nil, soon: Bool = false) async throws {
         remember(words, book, seconds: seconds)
         changes += 1
         dirty.insert(book)
-        let wait = WordsSaving.wait(lastWrite: lastWrite[book], now: .now, force: !soon)
+        let wait = WordsSaving.wait(lastWrite: lastWrite[book], now: .now, force: !soon, words: words.words.count)
         if wait <= 0 {
             try await writeNow(model, book)?.value
         } else if waitingWrite[book] == nil {
@@ -180,7 +180,7 @@ import SwiftUI
         forget(model, id)
     }
 
-    /// Writes every book's words not yet written: when the app goes to the background.
+    /// Writes every book's words not yet written: when the book is paused, or the app goes to the background.
     func flushAll(_ model: Model) async {
         for id in dirty { writeNow(model, id) }
         for write in writes.values { _ = try? await write.value }
@@ -421,8 +421,9 @@ import SwiftUI
             while !Task.isCancelled {
                 phase = .making
                 let (made, ending) = await make(model, id)
-                // The making ended, paused, rests or was stopped: what was made is written now.
-                writeNow(model, id)
+                // The making ended, paused, begins its rest or was stopped: what was made is written now. Resting beside the listening it
+                // makes a piece every half minute, and those are written now and then, and when the book is paused.
+                if !rested || ending != .restWaits || Task.isCancelled || !model.player.isPlaying { writeNow(model, id) }
                 // The making ended or paused: the story is made again with what was made. A piece made after a rest follows
                 // the listening, and is left to the story's own pace.
                 if made > 0, !rested, let book = await model.library.book(id) { StoryService.shared.ask(model, book, .ended) }
@@ -476,7 +477,7 @@ import SwiftUI
             let listened = Listened.read(model.library.folder(for: id).appending(path: Listened.fileName)) ?? Listened()
             // With the open book's words showing, the piece at the place is made first, ahead of what was heard.
             let found = await Self.next(kept, of: book, failed: failed[id] ?? [], marks: marks, listened: listened, place: place,
-                                        charging: Self.charging && !kept.paused, reading: stop == nil && (model.player.book.map { $0.readsAlong ?? model.captions } ?? false))
+                                        charging: Self.charging && !kept.paused, reading: stop == nil && (model.player.book.map { ($0.readsAlong ?? model.captions) || Settings.showsCaptions } ?? false))
             guard !Task.isCancelled else { return (count, .stopped) }
             guard let next = found.next else { return (count, found.restWaits ? .restWaits : .done) }
             if let why = reading.waiting(for: book) {

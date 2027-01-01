@@ -74,11 +74,11 @@ public enum BadgeRules {
     /// A minute in an hour or a day counts as listening then.
     static let aMinute = 60.0
 
-    /// Each badge earned, with when.
+    /// Each badge earned, with when. A book counts as finished only when it was finished in Gleeman.
     public static func earned(days: [String: TimeDay], books: [Book], marks: [Mark], goals: Goals, now: Date, calendar: Calendar = .current) -> [Badge: Date] {
         var won: [Badge: Date] = [:]
         let ordered = days.sorted { $0.key < $1.key }.compactMap { key, day in date(key, calendar).map { (date: $0, day: day) } }
-        let finished = books.filter(\.finished).compactMap { b in b.finishedAt.map { (book: b, at: $0) } }.sorted { $0.at < $1.at }
+        let finished = books.filter(\.isFinishedHere).compactMap { b in b.finishedAt.map { (book: b, at: $0) } }.sorted { $0.at < $1.at }
         let kept = marks.filter { $0.binned == nil }.sorted { $0.made < $1.made }
 
         if let first = finished.first { won[.firstBook] = first.at }
@@ -94,7 +94,7 @@ public enum BadgeRules {
             Set(day.zones.filter { $0.value >= aMinute }.compactMap { TimeZone(identifier: $0.key)?.secondsFromGMT(for: date) }).count >= 2
         }?.date
         won[.witchingHour] = books.compactMap(\.firstPlayed).filter { calendar.component(.hour, from: $0) == 3 }.min()
-        won[.reReader] = books.compactMap { ($0.finishes ?? []).dropFirst().first }.min()
+        won[.reReader] = books.filter { $0.finishedHere != nil || !$0.isFromElsewhere }.compactMap { ($0.finishes ?? []).dropFirst().first }.min()
         won[.newYear] = ordered.first { calendar.component(.month, from: $0.date) == 1 && calendar.component(.day, from: $0.date) == 1 && $0.day.total >= aMinute }?.date
 
         var hours = Set<Int>(), listenedDays = 0, total = 0.0
@@ -123,11 +123,20 @@ public enum BadgeRules {
         }
 
         let series = Dictionary(grouping: books.filter { ($0.series ?? "").trimmingCharacters(in: .whitespaces).isEmpty == false }) { $0.series! }
-        won[.wholeSeries] = series.values.filter { $0.count >= 2 && $0.allSatisfy(\.finished) }.compactMap { $0.compactMap(\.finishedAt).max() }.min()
+        won[.wholeSeries] = series.values.filter { $0.count >= 2 && $0.allSatisfy(\.isFinishedHere) }.compactMap { $0.compactMap(\.finishedAt).max() }.min()
 
         if kept.count >= 100 { won[.marginalia] = kept[99].made }
         won[.midnightMark] = kept.first { calendar.component(.hour, from: $0.made) == 0 && calendar.component(.minute, from: $0.made) == 0 }?.made
         return won
+    }
+
+    /// Badges given for a book that was finished on another device, before only those finished here counted. One of a book that is gone stays.
+    public static func mistaken(_ given: [Badge: Date], won: [Badge: Date], books: [Book]) -> Set<Badge> {
+        let elsewhere = books.filter { $0.finishedHere == nil && $0.isFromElsewhere }.flatMap { ($0.finishes ?? []) + ($0.finished ? [$0.finishedAt].compactMap { $0 } : []) }
+        return Set([Badge.firstBook, .tenBooks, .longHaul, .wholeSeries, .goalMet, .manyVoices].filter { badge in
+            guard won[badge] == nil, let when = given[badge] else { return false }
+            return elsewhere.contains { abs($0.timeIntervalSince(when)) < 1 }
+        })
     }
 
     /// The day ten hours were reached between Friday at five in the afternoon and the end of Sunday.
@@ -161,7 +170,7 @@ public enum BadgeRules {
     /// How close a badge that counts up is, from 0 to 1. Nil for one that does not count.
     public static func progress(_ badge: Badge, days: [String: TimeDay], books: [Book], marks: [Mark], goals: Goals, now: Date, calendar: Calendar = .current) -> Double? {
         let year = calendar.component(.year, from: now)
-        let finishedThisYear = books.filter { $0.finished && $0.finishedAt.map { calendar.component(.year, from: $0) == year } == true }.count
+        let finishedThisYear = books.filter { $0.isFinishedHere && $0.finishedAt.map { calendar.component(.year, from: $0) == year } == true }.count
         switch badge {
         case .hundredHours: return min(1, days.values.reduce(0) { $0 + $1.total } / (100 * 3600))
         case .goalMet: return goals.yearBooks > 0 ? min(1, Double(finishedThisYear) / Double(goals.yearBooks)) : nil

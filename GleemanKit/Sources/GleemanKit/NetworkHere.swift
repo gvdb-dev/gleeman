@@ -105,3 +105,19 @@ extension Connection {
         notOn = Array((yes ? not : not + [network]).suffix(100))
     }
 }
+
+/// Tells a change of network from the same one said again: out on mobile data iOS says every few seconds that it is there.
+public struct NetworkChanges: Sendable {
+    private struct Seen: Equatable { var here: NetworkHere, wifi: Bool, costly: Bool }
+    private var last: Seen?
+
+    public init() {}
+
+    /// Whether the phone is on another network than last time, or on one again after none. Being on none is not a change to act on.
+    public mutating func changed(to here: NetworkHere, up: Bool, wifi: Bool, costly: Bool) -> Bool {
+        guard up else { last = nil; return false }
+        let seen = Seen(here: here, wifi: wifi, costly: costly)
+        defer { last = seen }
+        return seen != last
+    }
+}

@@ -137,14 +137,21 @@ struct SoundPanel: View {
 }
 
 /// A switch on the dark panel: dark when on, as the app's other switches are, with a rim so it reads against the panel.
-private struct PanelSwitch: ToggleStyle {
+struct PanelSwitch: ToggleStyle {
+    /// With the words of the switch before it.
+    var words = false
+
     func makeBody(configuration: Configuration) -> some View {
         Button { withAnimation(.snappy(duration: 0.2)) { configuration.isOn.toggle() } } label: {
+            HStack(spacing: 12) {
+            if words { configuration.label.multilineTextAlignment(.leading); Spacer(minLength: 0) }
             Capsule().fill(configuration.isOn ? Color(white: 0.05) : Color.white.opacity(0.22))
                 .overlay { if configuration.isOn { Capsule().strokeBorder(.white.opacity(0.5), lineWidth: 1.5) } }
                 .frame(width: 51, height: 31)
                 .overlay(alignment: configuration.isOn ? .trailing : .leading) { Circle().fill(.white).frame(width: 27, height: 27).padding(2) }
-                .frame(minHeight: 44).contentShape(.rect)
+                .frame(minHeight: 44)
+            }
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }

@@ -285,7 +285,9 @@ public enum Shelf {
         let tracks = (media["tracks"] as? [[String: Any]] ?? []).sorted { (number($0["index"]) ?? 0) < (number($1["index"]) ?? 0) }
         var used: Set<String> = []
         for (index, track) in tracks.enumerated() {
-            guard let path = track["contentUrl"] as? String else { continue }
+            guard var path = track["contentUrl"] as? String else { continue }
+            // It is put behind the server's address, where "@elsewhere.example/a" would name another server.
+            if !path.hasPrefix("/") { path = "/" + path }
             // Only the last part of a name is used, so a file can never land outside the book's own folder.
             // And only an audio file's name: another could take the place of what Gleeman keeps there.
             var name = ((text((track["metadata"] as? [String: Any])?["filename"]) as NSString).lastPathComponent)
@@ -341,10 +343,10 @@ public enum Shelf {
         return (ShelfPass(access: token, renewal: renewal), said["userDefaultLibraryId"] as? String)
     }
 
-    private static func key(_ text: String) -> String {
+    static func key(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).filter { $0.isLetter || $0.isNumber }
     }
-    private static func names(_ author: String) -> Set<String> {
+    static func names(_ author: String) -> Set<String> {
         Set(author.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).split { !$0.isLetter }.map(String.init).filter { $0.count > 1 })
     }
 
@@ -553,7 +555,8 @@ public enum Step {
             // A note that was never sent has nothing on the Mac to lose to.
             if let sent = sentNotes[mark.id], let note = settle(base: sent, mine: mark.note, theirs: other.note).value { next.note = note }
             guard next != mark else { return nil }
-            next.changed = now
+            // The listener wrote the note. The book's own words are nobody's change, or they would win over a real one on another device.
+            if next.note != mark.note { next.changed = now }
             return next
         }
     }

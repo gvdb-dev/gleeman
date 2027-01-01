@@ -32,13 +32,15 @@ public actor Transcriber {
 
     /// The words between two places, timed in seconds from the start of the file.
     public func words(in url: URL, from: Double, to: Double) async throws -> [TimedWord] {
-        let piece = URL.temporaryDirectory.appending(path: "piece-\(UUID().uuidString).caf")
-        defer { try? FileManager.default.removeItem(at: piece) }
-        try Self.copy(url, from: from, to: to, into: piece)
         let transcriber = Self.module(), analyzer = SpeechAnalyzer(modules: [transcriber])
+        let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) ?? AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
+        // Held in memory, 32 KB for a second. Written to a file, an hour of listening came to more than a gigabyte.
+        let (sound, more) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        try Self.sound(url, from: from, to: to, as: format) { more.yield(AnalyzerInput(buffer: $0)) }
+        more.finish()
         return try await withTaskCancellationHandler {
             async let words = Self.collect(transcriber, offset: from)
-            if let last = try await analyzer.analyzeSequence(from: AVAudioFile(forReading: piece)) {
+            if let last = try await analyzer.analyzeSequence(sound) {
                 try await analyzer.finalizeAndFinish(through: last)
             } else {
                 await analyzer.cancelAndFinishNow()
@@ -68,17 +70,31 @@ public actor Transcriber {
         return words
     }
 
-    private static func copy(_ url: URL, from: Double, to: Double, into piece: URL) throws {
-        let file = try AVAudioFile(forReading: url), format = file.processingFormat
-        file.framePosition = min(file.length, AVAudioFramePosition(from * format.sampleRate))
-        let out = try AVAudioFile(forWriting: piece, settings: format.settings)
-        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 65536)!
-        var left = min(AVAudioFramePosition((to - from) * format.sampleRate), file.length - file.framePosition)
-        while left > 0 {
-            try file.read(into: buffer, frameCount: AVAudioFrameCount(min(left, 65536)))
-            guard buffer.frameLength > 0 else { break }
-            try out.write(from: buffer)
-            left -= AVAudioFramePosition(buffer.frameLength)
+    /// The sound between two places of a file, in the form asked for, a second at a time.
+    static func sound(_ url: URL, from: Double, to: Double, as format: AVAudioFormat, _ give: (AVAudioPCMBuffer) -> Void) throws {
+        let file = try AVAudioFile(forReading: url), own = file.processingFormat
+        file.framePosition = min(file.length, AVAudioFramePosition(from * own.sampleRate))
+        guard let converter = AVAudioConverter(from: own, to: format), let read = AVAudioPCMBuffer(pcmFormat: own, frameCapacity: 65536) else { throw CocoaError(.fileReadCorruptFile) }
+        // Both channels are heard. Without this only the first would be.
+        converter.downmix = true
+        // The converter asks for more while `convert` runs, on this thread, and never after.
+        nonisolated(unsafe) var left = min(AVAudioFramePosition((to - from) * own.sampleRate), file.length - file.framePosition)
+        nonisolated(unsafe) var failed: (any Error)?
+        nonisolated(unsafe) let source = file, buffer = read
+        while true {
+            guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(format.sampleRate)) else { throw CocoaError(.fileReadCorruptFile) }
+            var trouble: NSError?
+            let status = converter.convert(to: out, error: &trouble) { _, state in
+                guard left > 0, failed == nil else { state.pointee = .endOfStream; return nil }
+                do { try source.read(into: buffer, frameCount: AVAudioFrameCount(min(left, 65536))) } catch { failed = error }
+                guard failed == nil, buffer.frameLength > 0 else { left = 0; state.pointee = .endOfStream; return nil }
+                left -= AVAudioFramePosition(buffer.frameLength)
+                state.pointee = .haveData
+                return buffer
+            }
+            if let error = failed ?? trouble { throw error }
+            if out.frameLength > 0 { give(out) }
+            guard status == .haveData else { return }
         }
     }
 }

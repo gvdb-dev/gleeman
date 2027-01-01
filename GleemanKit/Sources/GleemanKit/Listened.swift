@@ -108,10 +108,11 @@ public struct ListeningStretch: Equatable, Sendable {
     public mutating func begin(at place: Double) { last = place }
 
     /// The player reached `time`. Returns the span just played, or nil when there is none to add.
-    public mutating func reached(_ time: Double, speed: Double) -> ClosedRange<Double>? {
+    /// `leftOut` is how much of it was a pause that was shortened, which is no jump.
+    public mutating func reached(_ time: Double, speed: Double, leftOut: Double = 0) -> ClosedRange<Double>? {
         guard let from = last else { return nil }
         last = time
-        guard time.isFinite, from.isFinite, time > from, time - from <= Self.stepPerSpeed * max(speed, 1) else { return nil }
+        guard time.isFinite, from.isFinite, time > from, time - from - leftOut <= Self.stepPerSpeed * max(speed, 1) else { return nil }
         return from...time
     }
 

@@ -4,6 +4,12 @@ import SwiftUI
 /// The listening screen: the cover, and the control area everything else sits on.
 struct CoverScreen: View {
     @Bindable var model: Model
+    @AppStorage("sleepAtNight") private var sleepAtNight = false
+    @AppStorage("nightHours") private var nightHours = NightHours.usual.saved
+    @AppStorage("shortenPauses") private var shortenPauses = false
+    @AppStorage("captionsOn") private var captionsOn = false
+    @AppStorage("wholeBookLine") private var wholeBookLine = false
+    @AppStorage("readAlongButton") private var readAlongButton = true
     /// The app's own light or dark, for the sheets this dark screen opens.
     let outer: ColorScheme
     @Environment(\.dismiss) private var dismiss
@@ -34,7 +40,7 @@ struct CoverScreen: View {
 
     enum Popup { case speed, sleep, sound }
     enum Sheet: String, Identifiable {
-        case chapters, marks, readAlong, whereWasI, who
+        case chapters, marks, readAlong, whereWasI, who, spot
         var id: String { rawValue }
     }
 
@@ -45,7 +51,8 @@ struct CoverScreen: View {
             // The words take the cover's place when the listener has them open, or has the iPhone's captions on and has not closed them.
             let reading = book.wordsOpen(captions: model.captions) && model.readAlong.text != nil && model.justFinished != book.id
             // After a break, the card on the cover takes Read along's place until it goes.
-            let comeback = !reading && model.comeback.showsCard(model, book)
+            // The morning after the sleep timer, or just after it stopped the book, there is another card in the same place.
+            let comeback = !reading && (model.comeback.showsCard(model, book) || model.comeback.showsMorning(model, book) || player.shake.offered)
             let ended = model.justFinished == book.id
             GeometryReader { geo in
                 ZStack(alignment: .top) {
@@ -91,16 +98,31 @@ struct CoverScreen: View {
                             // Only the button opens the words: a touch on the cover as the phone locks could open them unseen.
                             Color.clear
                                 .overlay(alignment: .bottomTrailing) {
-                                    if book.text != nil, model.readAlong.text != nil, model.justFinished != book.id, !comeback {
-                                        Button {
-                                            player.setText(book.text, readsAlong: true, why: "read along button")
-                                            WordsFromAudio.shared.wordsOpened(model)
-                                            // The first time for a book of one's own, say where the words come from. The sample's card already has.
-                                            if book.sample != true, !Model.readAlongShown, model.firstMark == nil { sheet = .readAlong }
-                                        } label: {
-                                            Label("Read along", systemImage: "text.alignleft").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).frame(height: 40)
+                                    if readAlongButton, book.text != nil, model.readAlong.text != nil, model.justFinished != book.id, !comeback {
+                                        VStack(alignment: .trailing, spacing: 24) {
+                                            if captionsOn { CaptionsView(model: model).padding(.leading, 28).padding(.trailing, 8).transition(.opacity) }
+                                            HStack(spacing: 10) {
+                                                Button {
+                                                    captionsOn.toggle()
+                                                    if captionsOn { WordsFromAudio.shared.wordsOpened(model) }
+                                                } label: {
+                                                    Image(systemName: "captions.bubble").font(.system(size: 16, weight: .semibold)).frame(width: 40, height: 40)
+                                                        .foregroundStyle(captionsOn ? Color.black : Color.white).background(captionsOn ? Color.white : Color.clear, in: .circle)
+                                                }
+                                                .glassEffect(.regular.tint(.black.opacity(0.4)).interactive(), in: .circle)
+                                                .accessibilityLabel("Captions").accessibilityValue(captionsOn ? "On" : "Off")
+                                                Button {
+                                                    player.setText(book.text, readsAlong: true, why: "read along button")
+                                                    WordsFromAudio.shared.wordsOpened(model)
+                                                    // The first time for a book of one's own, say where the words come from. The sample's card already has.
+                                                    if book.sample != true, !Model.readAlongShown, model.firstMark == nil { sheet = .readAlong }
+                                                } label: {
+                                                    Label("Read along", systemImage: "text.alignleft").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).frame(height: 40)
+                                                }
+                                                .glassEffect(.regular.tint(.black.opacity(0.4)).interactive(), in: .capsule)
+                                            }
                                         }
-                                        .glassEffect(.regular.tint(.black.opacity(0.4)).interactive(), in: .capsule)
+                                        .animation(.easeOut(duration: 0.2), value: captionsOn)
                                         .padding(.trailing, 20).padding(.bottom, 84)
                                     }
                                 }
@@ -194,6 +216,7 @@ struct CoverScreen: View {
                 case .chapters: ChapterList(model: model).preferredColorScheme(outer)
                 case .marks: MarksScreen(model: model).preferredColorScheme(outer)
                 case .whereWasI: WhereWasIWithCast(model: model, book: book, back: { sheet = nil }, done: { sheet = nil }).presentationDragIndicator(.visible).preferredColorScheme(outer)
+                case .spot: SpotFinder(model: model, book: book, done: { sheet = nil }).presentationDragIndicator(.visible).preferredColorScheme(outer)
                 case .readAlong: ReadAlongTip().preferredColorScheme(outer)
                 case .who:
                     KeepSheet(model: model, book: book, place: whoAt, playing: player.isPlaying) { kept in
@@ -214,6 +237,12 @@ struct CoverScreen: View {
         }
     }
 
+    /// What the timeline covers: the chapter, or the whole book for those who chose that.
+    private var line: PlayerLine {
+        let player = model.player
+        return PlayerLine(whole: wholeBookLine, chapter: player.chapterStart...max(player.chapterStart, player.chapterEnd), length: player.book?.duration ?? 0)
+    }
+
     /// The mark that was just made, and not one that only came with a book opened since.
     private func isNew(_ mark: Mark, _ marked: Date) -> Bool { abs(marked.timeIntervalSince(mark.made)) < 3 }
 
@@ -222,8 +251,8 @@ struct CoverScreen: View {
         let player = model.player, new = Set(now).subtracting(before)
         // Not for the marks of a book opened just after, nor for one that came from the Mac, nor from a button that is hidden.
         guard let marked = model.justMarked, !still, player.markButton != .hidden, new.count == 1, markAt != .zero, lineAt != .zero,
-              let mark = model.openMarks.first(where: { new.contains($0.id) && isNew($0, marked) }), mark.pressed >= player.chapterStart, mark.pressed < player.chapterEnd else { return }
-        let fraction = (mark.pressed - player.chapterStart) / max(1, player.chapterEnd - player.chapterStart)
+              let mark = model.openMarks.first(where: { new.contains($0.id) && isNew($0, marked) }), line.holds(mark.pressed) else { return }
+        let fraction = line.fraction(of: mark.pressed)
         flight = Flight(id: mark.id, from: CGPoint(x: markAt.midX, y: markAt.midY), to: CGPoint(x: lineAt.minX + lineAt.width * fraction, y: lineAt.midY))
     }
 
@@ -262,7 +291,7 @@ struct CoverScreen: View {
                             } else { Text(skipping ? "NEXT ON THIS IPHONE" : "NEXT") }
                         }
                         .font(.system(size: 12.5, weight: .semibold)).kerning(1).opacity(0.65).lineLimit(1).minimumScaleFactor(0.7)
-                        Text(next.title).font(.system(size: 17.5, weight: .bold)).lineLimit(2)
+                        Text(next.title).font(.system(size: 17.5, weight: .bold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         Text([next.seriesNumber.map { "Book \(numberWords($0))" }, Words.length(next.duration)].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 14)).opacity(0.7).monospacedDigit()
                     }
                     Spacer(minLength: 0)
@@ -295,18 +324,21 @@ struct CoverScreen: View {
 
     private func low(_ book: Book, card: Bool, tone: Color, reading: Bool) -> some View {
         let player = model.player
-        let length = max(1, player.chapterEnd - player.chapterStart)
-        let fraction = scrub ?? min(1, max(0, (player.place - player.chapterStart) / length))
-        let ticks = model.openMarks.filter { $0.pressed >= player.chapterStart && $0.pressed < player.chapterEnd }.map { (id: $0.id, at: ($0.pressed - player.chapterStart) / length) }
+        let line = line, fraction = scrub ?? line.fraction(of: player.place)
+        let ticks = model.openMarks.filter { line.holds($0.pressed) }.map { (id: $0.id, at: line.fraction(of: $0.pressed)) }
         // The one just made, whose tick waits for the spark.
         let newest = still ? nil : model.justMarked.flatMap { marked in model.openMarks.max { $0.made < $1.made }.flatMap { isNew($0, marked) ? $0.id : nil } }
         let held = scrub != nil
-        let shown = player.chapterStart + fraction * length
+        let shown = line.place(at: fraction)
         return VStack(alignment: .leading, spacing: 0) {
             if let card = model.extensions.playerCard?(model, book) { card.padding(.bottom, 16) }
             VStack(alignment: .leading, spacing: 0) {
             if card {
-                WhereWasICard(model: model, book: book, tone: tone, more: { sheet = .whereWasI })
+                Group {
+                    if player.shake.offered { ShakeCard(length: player.lastSleepWords, tone: tone) }
+                    else if model.comeback.showsMorning(model, book) { MorningCard(model: model, book: book, tone: tone, find: { sheet = .spot }) }
+                    else { WhereWasICard(model: model, book: book, tone: tone, more: { sheet = .whereWasI }) }
+                }
                     .padding(.horizontal, -14).padding(.bottom, 18)
                     .transition(.opacity.combined(with: .offset(y: 8)))
             }
@@ -380,20 +412,22 @@ struct CoverScreen: View {
                     .updating($scrubbing) { _, scrubbing, _ in scrubbing = true }
                     .onChanged { scrub = min(1, max(0, $0.location.x / w)) }
                     .onEnded {
-                        player.seek(to: player.chapterStart + min(1, max(0, $0.location.x / w)) * length, why: "timeline")
+                        player.seek(to: line.place(at: $0.location.x / w), why: "timeline")
                         scrub = nil
                     })
             }
             .frame(height: 30)
-            .accessibilityElement().accessibilityLabel("Place in chapter").accessibilityValue(Words.clock(shown - player.chapterStart))
+            .accessibilityElement().accessibilityLabel(line.whole ? "Place in book" : "Place in chapter")
+            .accessibilityValue(line.whole ? "\(bookPercentWords(fraction)), \(book.chapter(at: shown).title)" : Words.clock(shown - line.start))
             .accessibilityAdjustableAction { direction in
-                guard let to = chapterStep(from: player.place, start: player.chapterStart, end: player.chapterEnd, forward: direction == .increment) else { return }
+                guard let to = line.step(from: player.place, forward: direction == .increment) else { return }
                 player.seek(to: to, why: "timeline")
             }
             HStack {
-                Text(Words.clock(shown - player.chapterStart))
-                Spacer()
-                Text("\(Words.length((player.chapterEnd - shown) / player.speed)) left")
+                // While a finger moves over the whole book, where it is: a chapter is easier to find than a percentage.
+                Text(!line.whole ? Words.clock(shown - line.start) : held ? book.chapter(at: shown).title : bookPercentWords(fraction)).lineLimit(1)
+                Spacer(minLength: 12)
+                Text("\(Words.length((line.end - shown) / player.speed)) left").fixedSize()
             }
             .font(.system(size: 14)).monospacedDigit().opacity(0.72)
             controls.highPriorityGesture(slide(book, reading: reading)).padding(.top, 26)
@@ -553,6 +587,15 @@ struct CoverScreen: View {
             Divider().overlay(.white.opacity(0.2))
             Toggle("Use for all books", isOn: $forAll).tint(.white.opacity(0.55)).font(.system(size: 17))
                 .onChange(of: forAll) { if forAll { player.setSpeed(player.speed, forAllBooks: true) } }
+            Divider().overlay(.white.opacity(0.2))
+            Toggle(isOn: $shortenPauses) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Shorten long pauses").font(.system(size: 17))
+                    Text("In every book." + (player.pausesSearched.map { " Finding them in this one, \(Int($0 * 100))% so far." } ?? player.pausesSaved.map { " \(Words.length($0 / player.speed)) saved in this one." } ?? ""))
+                        .font(.system(size: 13)).opacity(0.62).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(PanelSwitch(words: true)).onChange(of: shortenPauses) { player.pausesChanged() }
         }
         .padding(18).frame(width: 300)
         .background(.ultraThinMaterial.opacity(0.98), in: .rect(cornerRadius: 28))
@@ -575,9 +618,17 @@ struct CoverScreen: View {
             }
             Divider().overlay(.white.opacity(0.2)).padding(.vertical, 6).padding(.horizontal, 12)
             sleepRow("End of chapter", on: player.sleepLength == .chapterEnd) { player.sleep(.chapterEnd) }
-            if player.sleepLength != nil { sleepRow("Turn off", on: false) { player.sleep(nil) } }
+            if player.sleepLength != nil { sleepRow("Turn off", on: false) { player.turnSleepOff() } }
+            Divider().overlay(.white.opacity(0.2)).padding(.vertical, 6).padding(.horizontal, 12)
+            Toggle(isOn: $sleepAtNight) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("On again at night").font(.system(size: 17))
+                    Text("Pressing play after \(nightWords(NightHours(saved: nightHours)).from) starts this timer again.").font(.system(size: 13)).opacity(0.62).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(PanelSwitch(words: true)).padding(.horizontal, 16).padding(.vertical, 6)
         }
-        .padding(8).frame(width: 262)
+        .padding(8).frame(width: 282)
         .background(.ultraThinMaterial.opacity(0.98), in: .rect(cornerRadius: 28))
         .environment(\.colorScheme, .dark)
     }

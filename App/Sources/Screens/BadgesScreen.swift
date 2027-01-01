@@ -87,7 +87,7 @@ struct GoalsScreen: View {
     }
 
     private func toggle(_ name: String, _ value: Binding<Bool>) -> some View {
-        Toggle(name, isOn: value).labelsHidden().tint(Color.primary.opacity(0.85))
+        Toggle(name, isOn: value).labelsHidden().toggleStyle(.plainSwitch)
     }
 }
 

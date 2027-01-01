@@ -398,7 +398,7 @@ struct MarksScreen: View {
     /// Playing a mark is looking at it: its new dot goes.
     private func seen(_ mark: Mark, in book: Book) async {
         guard !mark.reviewed else { return }
-        try? await model.marks.update(mark.id, in: book.id) { $0.reviewed = true }
+        try? await model.marks.looked(at: mark.id, in: book.id)
         await load(book)
     }
 
@@ -512,6 +512,8 @@ private struct MarkRow: View {
             kept = mark.note
         }
         .onChange(of: note) { if note != kept { noted = true } }
+        // One that came from another device while this was on the screen. One being written here is joined with it when it is saved.
+        .onChange(of: mark.note) { if note == kept { (note, kept) = (mark.note, mark.note) } }
         // Saved at each short pause, not at every letter.
         .task(id: note) {
             guard note != kept, (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
@@ -539,8 +541,13 @@ private struct MarkRow: View {
 
     private func keep(_ note: String) async -> Bool {
         if note == kept { return true }
-        guard (try? await model.marks.update(mark.id, in: book.id) { $0.note = note }) != nil else { return false }
+        let shown = kept
+        guard (try? await model.marks.update(mark.id, in: book.id) { $0.note = noteKept(typed: note, over: $0.note, shown: shown) }) != nil else { return false }
         kept = note
+        guard let now = try? await model.marks.all(for: book.id).marks.first(where: { $0.id == mark.id })?.note, now != note else { return true }
+        // Joined with one that came meanwhile. What was typed since goes after it too.
+        self.note = now.hasSuffix(note) ? now.dropLast(note.count) + self.note : now
+        kept = now
         return true
     }
 

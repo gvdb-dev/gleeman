@@ -16,16 +16,19 @@ import UIKit
 
     private var log: EventLog?
     private weak var player: AVPlayer?
+    private var inBook: (Double) -> Double = { $0 }
     private var observers: [NSObjectProtocol] = []
     private var watching: NSKeyValueObservation?
     private var beat: Task<Void, Never>?
     private var freezes: Task<Void, Never>?
     private var path: NWPathMonitor?
-    private var lastNetwork: String?
+    private var lastNetwork: [String: String]?
     private var last: (book: Double, clock: ContinuousClock.Instant)?
 
     /// Called once the player exists. Starts watching if the log was left on.
-    func attach(player: AVPlayer, log: EventLog) {
+    /// `inBook` gives the place in the book for one of the player's, which differ when long pauses are shortened.
+    func attach(player: AVPlayer, log: EventLog, inBook: @escaping (Double) -> Double) {
+        self.inBook = inBook
         self.player = player
         self.log = log
         refresh()
@@ -100,12 +103,13 @@ import UIKit
         }
         freezes = Task.detached {
             // The main thread is asked to answer four times a second. A late answer means the app was too busy to.
+            // An iPhone that puts the app to sleep makes it late too, so what it did meanwhile is written with it.
+            var last = await MainActor.run { HeldUp.Answer.now() }
             while DetailedLog.on.load(ordering: .relaxed), !Task.isCancelled {
-                let asked = ContinuousClock.now
-                await MainActor.run {}
-                let waited = asked.duration(to: .now)
-                if waited > .milliseconds(500) {
-                    await log.write("froze", ["seconds": String(format: "%.2f", Double(waited.components.attoseconds) / 1e18 + Double(waited.components.seconds))])
+                let (held, answer) = await HeldUp.ask(since: last) { await MainActor.run { HeldUp.Answer.now() } }
+                last = answer
+                if held.seconds > 0.5 {
+                    await log.write("froze", ["seconds": String(format: "%.2f", held.seconds), "worked": String(format: "%.2f", held.worked), "awake": String(format: "%.2f", held.awake), "why": held.kind])
                 }
                 try? await Task.sleep(for: .milliseconds(250))
             }
@@ -128,9 +132,8 @@ import UIKit
     }
 
     private func networkChanged(_ facts: [String: String]) {
-        let said = facts.description
-        guard said != lastNetwork else { return }
-        lastNetwork = said
+        guard facts != lastNetwork else { return }
+        lastNetwork = facts
         write("network", facts)
     }
 
@@ -143,7 +146,7 @@ import UIKit
         let clock = last.clock.duration(to: now)
         let seconds = Double(clock.components.seconds) + Double(clock.components.attoseconds) / 1e18
         let heard = book - last.book, expected = seconds * Double(player.rate)
-        var fields = ["heard": String(format: "%.1f", heard), "expected": String(format: "%.1f", expected), "at": Self.time(book)]
+        var fields = ["heard": String(format: "%.1f", heard), "expected": String(format: "%.1f", expected), "at": Self.time(inBook(book))]
         if let load = SoundTap.takeLoad() {
             fields["sound load"] = String(format: "%.0f%%", load.average * 100)
             fields["sound worst"] = String(format: "%.0f%%", load.worst * 100)
@@ -242,7 +245,7 @@ private struct UncheckedNote: @unchecked Sendable {
 @MainActor final class DetailedLog {
     static let shared = DetailedLog()
     nonisolated static let on = Atomic<Bool>(false)
-    func attach(player: AVPlayer, log: EventLog) {}
+    func attach(player: AVPlayer, log: EventLog, inBook: @escaping (Double) -> Double) {}
     func turn(_ on: Bool) {}
 }
 #endif

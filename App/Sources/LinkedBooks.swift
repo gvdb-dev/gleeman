@@ -290,6 +290,7 @@ extension Model {
                 }
                 // From here Play waits, until the new files are read.
                 refetching.remove(book.id)
+                PauseCuts.forget(home)
                 for (pair, file) in zip(pairs, book.files) { _ = try FileManager.default.replaceItemAt(home.appending(path: file.name), withItemAt: pair.to) }
                 try? FileManager.default.removeItem(at: beside)
             }

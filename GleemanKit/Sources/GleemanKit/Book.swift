@@ -44,6 +44,8 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     public var finished: Bool
     /// When "finished" was last set or cleared, here or on another device. Nil for a book it was never set on.
     public var finishedAt: Date?
+    /// Whether it was last finished in Gleeman, and not on another device. Nil for one finished before this was kept.
+    public var finishedHere: Bool?
     /// When it was first played here, from its beginning. Nil for one started before this was kept, or already under way elsewhere.
     public var firstPlayed: Date?
     /// Each time it was finished after being started from the beginning. Nil before the first, and for one finished before this was kept.
@@ -126,22 +128,35 @@ public struct Book: Codable, Equatable, Identifiable, Sendable {
     /// Marks the book finished, or not, and notes when. Saying what it already is changes nothing.
     public mutating func setFinished(_ now: Bool, at: Date = .now) {
         guard now != finished else { return }
-        take(finished: now, at: at)
+        finished = now
+        finishedAt = at
+        guard now else { return }
+        finishedHere = true
+        if finishes?.isEmpty != false { finishes = [at] } else if begunAgain == true { finishes?.append(at) }
+        begunAgain = nil
     }
 
-    /// What another device says of it, with when it was said there.
+    /// Finished on another device, as far as can be told: one from a server or a folder that was never played here did not get there by itself.
+    var isFromElsewhere: Bool { finishedHere.map { !$0 } ?? (link != nil && lastPlayed == nil) }
+
+    /// Finished in Gleeman. Only these count for the badges.
+    public var isFinishedHere: Bool { finished && !isFromElsewhere }
+
+    /// What another device says of it, with when it was said there. It is not counted among the times it was finished here.
     public mutating func take(finished now: Bool, at: Date) {
         finished = now
         finishedAt = at
         guard now else { return }
-        if finishes?.isEmpty != false { finishes = [at] } else if begunAgain == true { finishes?.append(at) }
+        finishedHere = false
         begunAgain = nil
     }
 
     /// The listener pressed play at `place`.
     public mutating func played(from place: Double, at now: Date = .now) {
         if lastPlayed == nil, firstPlayed == nil, !finished, place < 60 { firstPlayed = now }
-        if finished, finishes == nil { finishes = [finishedAt ?? lastPlayed ?? now] }
+        // What was counted before it was kept where a book was finished.
+        if finishedHere == nil, isFromElsewhere { finishes = nil }
+        if finished, !isFromElsewhere, finishes == nil { finishes = [finishedAt ?? lastPlayed ?? now] }
         // The opening credits may be skipped before play is pressed.
         if finishes?.isEmpty == false, place < max(60, duration * 0.05) { begunAgain = true }
         lastPlayed = now

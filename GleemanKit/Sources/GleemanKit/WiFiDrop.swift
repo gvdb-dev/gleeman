@@ -69,6 +69,9 @@ public struct DropDoor: Sendable {
         if wrong >= 10 { closed = true }
         return false
     }
+
+    /// The page was closed on the phone.
+    public mutating func shut() { closed = true }
 }
 
 /// Which file of how many. Nil for one that cannot be: the first is 1, and none is past the last.

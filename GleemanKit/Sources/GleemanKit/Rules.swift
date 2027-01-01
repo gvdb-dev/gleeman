@@ -21,9 +21,12 @@ public func restartPlace(from place: Double, pausedFor: Double, chapters: [Chapt
     return max(start, place - restartBack(pausedFor: pausedFor))
 }
 
+/// How long before it stops the book the sleep timer turns the sound down.
+public let sleepFade = 20.0
+
 /// The sleep timer's volume: full until the last twenty seconds, then down to nothing.
 public func sleepVolume(secondsLeft: Double) -> Double {
-    min(1, max(0, secondsLeft / 20))
+    min(1, max(0, secondsLeft / sleepFade))
 }
 
 /// The speeds offered: 0.5 to 3.5 in steps of 0.05.

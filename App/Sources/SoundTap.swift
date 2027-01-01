@@ -47,15 +47,21 @@ enum SoundTap {
     }
 
     @MainActor private static func attach(to item: AVPlayerItem, log: EventLog) async {
-        guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first else { return }
-        guard let tap = makeTap(log: log) else {
-            await log.write("sound failed", ["why": "no tap"])
-            return
+        // An MP3 with its long pauses shortened is on two tracks, which play in turn.
+        guard let tracks = try? await item.asset.loadTracks(withMediaType: .audio), !tracks.isEmpty else { return }
+        var inputs: [AVMutableAudioMixInputParameters] = []
+        let together = tracks.count > 1 ? Together() : nil
+        for track in item.asset is AVComposition ? tracks : Array(tracks.prefix(1)) {
+            guard let tap = makeTap(log: log, together: together) else {
+                await log.write("sound failed", ["why": "no tap"])
+                return
+            }
+            let input = AVMutableAudioMixInputParameters(track: track)
+            input.audioTapProcessor = tap
+            inputs.append(input)
         }
-        let input = AVMutableAudioMixInputParameters(track: track)
-        input.audioTapProcessor = tap
         let mix = AVMutableAudioMix()
-        mix.inputParameters = [input]
+        mix.inputParameters = inputs
         item.audioMix = mix
     }
 
@@ -66,9 +72,9 @@ enum SoundTap {
         SoundState(packed: now).isIdle ? nil : makeTap(log: log, flags: kMTAudioProcessingTapCreationFlag_PreEffects)
     }
 
-    private nonisolated static func makeTap(log: EventLog, flags: MTAudioProcessingTapCreationFlags = kMTAudioProcessingTapCreationFlag_PostEffects) -> MTAudioProcessingTap? {
+    private nonisolated static func makeTap(log: EventLog, together: Together? = nil, flags: MTAudioProcessingTapCreationFlags = kMTAudioProcessingTapCreationFlag_PostEffects) -> MTAudioProcessingTap? {
         var callbacks = MTAudioProcessingTapCallbacks(
-            version: kMTAudioProcessingTapCallbacksVersion_0, clientInfo: Unmanaged.passRetained(Tap(log: log)).toOpaque(),
+            version: kMTAudioProcessingTapCallbacksVersion_0, clientInfo: Unmanaged.passRetained(Tap(log: log, together: together)).toOpaque(),
             init: tapStarted, finalize: tapEnded, prepare: tapPrepared, unprepare: nil, process: tapProcessed)
         var tap: MTAudioProcessingTap?
         let status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, flags, &tap)
@@ -116,6 +122,11 @@ private func tapProcessed(
     if share > SoundTap.worst.load(ordering: .relaxed) { SoundTap.worst.store(share, ordering: .relaxed) }
 }
 
+/// What the taps of two tracks that play in turn have learned of how loud the reading is, so that the volume goes on evenly from one to the other.
+private final class Together: Sendable {
+    let learned = Mutex(Leveller.Learned())
+}
+
 /// What one book's tap keeps. Only the sound thread touches the chain.
 private final class Tap: @unchecked Sendable {
     private let log: EventLog
@@ -128,7 +139,9 @@ private final class Tap: @unchecked Sendable {
     /// Frames a second, once known. Read by the detailed log's measuring.
     private(set) var rate = 0.0
 
-    init(log: EventLog) { self.log = log }
+    private let together: Together?
+
+    init(log: EventLog, together: Together?) { (self.log, self.together) = (log, together) }
 
     func prepare(largest: CMItemCount, format: AudioStreamBasicDescription) {
         let float = format.mFormatID == kAudioFormatLinearPCM && format.mFormatFlags & kAudioFormatFlagIsFloat != 0 && format.mBitsPerChannel == 32
@@ -176,9 +189,18 @@ private final class Tap: @unchecked Sendable {
             lift!.settle()
             for buffer in buffers { if let data = buffer.mData { lift!.apply(data.assumingMemoryBound(to: Float.self)) } }
         }
+        let before = leveller!.learned
         leveller!.begin(count)
         for buffer in buffers { if let data = buffer.mData { leveller!.look(UnsafePointer(data.assumingMemoryBound(to: Float.self))) } }
         leveller!.settle()
         for buffer in buffers { if let data = buffer.mData { leveller!.apply(data.assumingMemoryBound(to: Float.self)) } }
+        guard let together else { return }
+        // The one that is reading tells, the silent one takes over. Neither ever waits.
+        let after = leveller!.learned
+        if after.heard > before.heard {
+            _ = together.learned.withLockIfAvailable { $0 = after }
+        } else if let known = together.learned.withLockIfAvailable({ $0 }), known.heard > 0 {
+            leveller!.learned = known
+        }
     }
 }

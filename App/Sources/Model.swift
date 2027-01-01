@@ -7,7 +7,7 @@ import UIKit
     private static let saved = UserDefaults.standard
 
     static func register() {
-        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "lockScreenMark": true, "sleepDefault": 30, "evenVolume": false, "louder": false, "markButton": "large", "keepStarted": true, "freeFinished": true,
+        saved.register(defaults: ["skipBack": 30.0, "skipForward": 30.0, "defaultSpeed": 1.0, "restartEarlier": true, "markLength": 30.0, "markSound": true, "nextTrackMarks": false, "headsetSkips": false, "wholeBookLine": false, "readAlongButton": true, "captionsOn": false, "shortenPauses": false, "sleepAtNight": false, "nightHours": NightHours.usual.saved, "shakeForSleep": true, "lockScreenMark": true, "sleepDefault": 30, "evenVolume": false, "louder": false, "markButton": "large", "keepStarted": true, "freeFinished": true,
                                     "weekGoalHours": 7.0, "yearGoalBooks": 30, "showGoals": true, "showBadges": true, "goalNote": false,
                                     "listeningCard": true, "quill": true, "quillName": "Quill"])
     }
@@ -32,6 +32,8 @@ import UIKit
     static var markLength: Double { saved.double(forKey: "markLength") }
     static var markSound: Bool { saved.bool(forKey: "markSound") }
     static var nextTrackMarks: Bool { saved.bool(forKey: "nextTrackMarks") }
+    /// Next and previous on headphones skip seconds instead of changing chapter.
+    static var headsetSkips: Bool { saved.bool(forKey: "headsetSkips") }
     /// Gleeman's panel, with Mark, on the lock screen and in the Dynamic Island.
     static var lockScreenMark: Bool { saved.bool(forKey: "lockScreenMark") }
     /// The detailed log: on in development builds unless switched off, and never in an App Store build.
@@ -44,6 +46,23 @@ import UIKit
     static let detailedLog = false
     #endif
     static var sleepDefault: Int { saved.integer(forKey: "sleepDefault") }
+    /// Pressing play at night starts the last timer again.
+    static var sleepAtNight: Bool { saved.bool(forKey: "sleepAtNight") }
+    static var nightHours: NightHours { NightHours(saved: saved.string(forKey: "nightHours") ?? "") }
+    static var shortenPauses: Bool { saved.bool(forKey: "shortenPauses") }
+    /// The line being read shows over the cover. It goes with the Read along button, which is beside its own.
+    static var showsCaptions: Bool { saved.bool(forKey: "captionsOn") && saved.bool(forKey: "readAlongButton") }
+    static var shakeForSleep: Bool { saved.bool(forKey: "shakeForSleep") }
+    /// The last timer started: minutes, or 0 for the end of the chapter.
+    static var lastSleep: SleepLength? {
+        get { (saved.object(forKey: "lastSleep") as? Int).map { $0 > 0 ? .minutes($0) : .chapterEnd } }
+        set { if case .minutes(let minutes) = newValue { saved.set(minutes, forKey: "lastSleep") } else { saved.set(newValue == nil ? nil : 0, forKey: "lastSleep") } }
+    }
+    /// When the listener last turned a timer off, until one is started again.
+    static var sleepTurnedOff: Date? {
+        get { saved.object(forKey: "sleepTurnedOff") as? Date }
+        set { saved.set(newValue, forKey: "sleepTurnedOff") }
+    }
     /// What happens when a book has played to its end.
     static var whenBookEnds: WhenBookEnds { WhenBookEnds(saved: saved.string(forKey: "whenBookEnds")) }
     static var evenVolume: Bool { saved.bool(forKey: "evenVolume") }
@@ -112,6 +131,8 @@ import UIKit
     }
     /// True for two seconds after a mark, while the button says so.
     var marked: Bool { justMarked != nil }
+    /// The books of which it was said that some of their files cannot be read.
+    @ObservationIgnored private var toldUnread: Set<UUID> = []
     /// A message for the listener about a file that could not be added.
     var importProblem: (title: String, message: String)? { didSet { if importProblem != nil { rating.notThisVisit() } } }
     /// A map someone sent, opened and not yet answered.
@@ -300,10 +321,19 @@ import UIKit
                 if self.captions { WordsFromAudio.shared.wordsOpened(self) }
             }
         }
-        player.onPause = { [weak self] in self?.stats.stopped(); Task { await self?.activity.paused() } }
+        player.onPause = { [weak self] in
+            self?.stats.stopped()
+            Task { await self?.activity.paused() }
+            // The app may be stopped while the book is.
+            if let self { Task { await WordsFromAudio.shared.flushAll(self) } }
+        }
         player.onNextTrack = { [weak self] pressed in
             guard let self else { return }
-            if Settings.nextTrackMarks { Task { await self.marking.mark(from: .headphones, pressed: pressed) } } else { self.player.nextChapter() }
+            switch headsetPress(forward: true, marks: Settings.nextTrackMarks, skips: Settings.headsetSkips, carPlay: self.player.inCar) {
+            case .mark: Task { await self.marking.mark(from: .headphones, pressed: pressed) }
+            case .skip: self.player.skip(Settings.skipForward, why: "headset next")
+            case .chapter: self.player.nextChapter()
+            }
         }
         player.onChange = { [weak self] in Task { await self?.refresh() } }
         player.onFinish = { [weak self] book in
@@ -313,6 +343,16 @@ import UIKit
             self?.playingOn.finished(book)
         }
         player.onWillOpen = { [weak self] book in await self?.withChapters(book) ?? book }
+        player.onUnread = { [weak self] book, files, none in
+            // Said once, not each time the book is opened. Under another message it would not be seen: then the next time.
+            guard let self, importProblem == nil, toldUnread.insert(book.id).inserted else { return }
+            let names = "\u{201C}\(files[0])\u{201D}" + (files.count > 1 ? " and \(files.count - 1) more" : "")
+            // A linked book's files are fetched again; one that was removed would leave the list for good.
+            let mend = book.link == nil ? "remove the book, then add its files again." : "play another book, then turn Keep on this iPhone off and on again in this book\u{2019}s menu."
+            importProblem = none
+                ? ("\u{201C}\(book.title)\u{201D} cannot be played", "None of its files can be read. They may be damaged. Your place and your marks are kept. To put it right, \(mend)")
+                : ("Part of this book cannot be played", "\(names) of \u{201C}\(book.title)\u{201D} cannot be read, so Gleeman goes past \(files.count > 1 ? "them" : "it"). Your marks stay in their places. To put it right, \(mend)")
+        }
         player.onOpen = { [weak self] book in
             self?.playingOn.opened()
             // Joined or split, the open book is closed for a moment: its panel waits for what comes of it.
@@ -345,7 +385,7 @@ import UIKit
             settleTips()
             rating.settle()
             stats.celebrateIfDue(playing: player.isPlaying, covered: showingCover)
-            try? await marks.emptyBin(now: .now)
+            await emptyBin()
             for start in extensions.onStart { start(self) }
             await marking.findMissingWords()
         }
@@ -535,6 +575,12 @@ import UIKit
     /// Said when there was no room for the words and people of a removed book.
     static let notAllKept = ("Not all of the book map could be kept", "There was no room for the people Gleeman found. What you added, your marks and your place are kept.")
 
+    /// Marks a month in the bin go for good, unless something still has to hear of them first.
+    func emptyBin() async {
+        for may in extensions.mayEmptyBin { guard await may(self) else { return } }
+        try? await marks.emptyBin(now: .now)
+    }
+
     /// A book no longer here, with only its marks or map kept. It cannot be played.
     func isGone(_ id: UUID) -> Bool { removed.contains { $0.id == id } }
 
@@ -544,6 +590,9 @@ import UIKit
         // Added again while the question was up: it is a book here, and nothing of it goes.
         guard await library.book(gone.id) == nil else { return await refresh() }
         do {
+            // Marks that cannot be read can still be deleted.
+            let kept = (try? await marks.all(for: gone.id))?.marks.map(\.id) ?? []
+            for told in extensions.onForget { await told(self, kept) }
             try await marks.forget(gone.id)
             try await library.forget(gone.id)
             await log.write("removed book forgotten")
@@ -671,7 +720,11 @@ import UIKit
                 // New ones among them are added by themselves.
                 let new = await Importer(library: library, reader: AVBookReader()).new(group)
                 if new.isEmpty { refusal = ("Already in your library", "") } else if new.count < group.count { groups.append(new) }
-                if move { await Importer(library: library, reader: AVBookReader()).clearCopies(group) }
+                if move, let kept = await Importer(library: library, reader: AVBookReader()).clearCopies(group).first {
+                    // Not deleted, and the listener is told why it is still there.
+                    refuse(("Already in your library", "\u{201C}\(kept.lastPathComponent)\u{201D} is not quite the same as the copy in your library, so it was not deleted. One of the two may be damaged. To use this one, remove the book and add this file. Your place and your marks are kept."))
+                    await log.write("copy kept", ["why": "not the same"])
+                }
             } catch {
                 later.formUnion(group)
                 if noRoomLeft(error) { noRoom.formUnion(group) }
